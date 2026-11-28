@@ -5,18 +5,10 @@ Written 2026-11-28 (session 44 of the project). Overwritten at each handoff. For
 - Spawn count this session: 9 (resumes not counted).
 
 ## Checks waiting on the user
-Say what each one changes in plain words; do not use ticket labels alone.
-1. Test Map with the real WarMash (5 min, new, the only part nobody has run). In the HiveWE of the Tools folder: open a COPY of a map (Test Map saves it), Settings > Testing > "Another program" > "Set Up WarMash...", Browse to `d:\Stuff\Warcraft_3_All_Assets\Projects\WarMash`. Expected: Java `...jdk-21.0.12.101-hotspot\bin\javaw.exe`, "Java 21.0.12.1", "Installed build found". Fill In > OK > Test Map (Ctrl+T): WarMash opens that map, no console window, no error box. Close HiveWE: WarMash keeps running. Then pick "Warcraft III (default)" again; testing starts the game as before.
-2. Decision, "Another program" starts `.exe` files only (a batch file could run other commands). Reply "keep batch files" only if a `.bat` launcher is needed; otherwise nothing to do.
-3. Decision, Test Map button hover text still says "Save and launch Warcraft III test mode". Change to "Save and test the map"? Default: leave it.
-4. Decision, effect packs (`.wmpack`) in the Model Editor. Defaults: a pack with two models opens two tabs; the Model Browser shows one row per model; a texture missing from the pack comes from the map or game files, never from files beside the pack. Reply "pack defaults" or name a change.
-5. Model Browser folder picker (2 min). Open a map, open the Model Editor, click "Model Browser", click the folder button, pick `C:\Users\mauri\Desktop\Model -Conversions WIP\Storm_VFX`. Expected: folders and models listed, clicking one previews it.
-6. Storm effects by eye (5 min, optional, but that step stays unverified without it). Model Editor, orbit while playing Stand and Death: `...\Storm_VFX\fire\Shisui_BurningKunai_Glow` (glow stays centred on the blade), `...\fire\M006_Blue_Flame_Pillar` (pillar stays upright), `...\fire\Madara_DragonFlame_Projectile\Madara_M09_DragonHeadProjectile.mdx` (flames step), `...\explosions\Pein_VFX_BlackBurst\Pein_vfx_C_black_only.mdx` Death (burst pieces turn with the camera), Game > Units `footman.mdx` (round joint discs keep facing you). Compare with `designs/references/kunai/kunai_without_vs_with_glow.gif` (right side); stills in `designs/references/storm-r2/sheet-acc-oldnew.png`.
-7. VFX Sandbox, before stage 4. What does the "Composition" drop-down list when setups have no fixed folder: recent files (default), or remove the drop-down?
-8. VFX Sandbox, before stage 4. Dragging an effect's bar on the timeline: does its "Remove at" time move with it? Default: yes.
-9. VFX Sandbox, stage 2. Starting positions: default target in the middle, caster 500 map units west of it.
-10. Optional, explains Magos only: play Stand on the kunai in Magos. Blade visible with an orange tint = Magos ignored the layer fade; solid orange = probably draws the inner shell over the blade.
-11. Optional, 10 seconds: in Asana drag the columns into the order Next up, Roadmap, Backlog, Follow-ups, Done.
+Say what each one changes in plain words; do not use ticket labels alone. The user wants quick, simple steps with files prepared for them.
+1. Import mockups (`designs/proposals/model-import/`): layout A picked; defaults open. Reply "defaults" or name changes: starting choice "Files only" then last used (barrel / non-pathing prop as base); rename on same name with different content; textures at the path the model names; missing texture warns but imports, failed copy creates no object and removes new copies; version 1 without multi-import, `.mdl` and non-texture extras; Copy Script Path doubles backslashes.
+Passed (do not relist): Test Map starts WarMash (second try, Lua copy; no project code, as expected). First try crashed in WarMash on `BlzCreateItemWithSkin` (their fix planned, ticket 1220971049661618).
+2. Decision: should Ctrl+T also be able to start a `.bat` file such as WarMash's `welaunch.bat` (builds from source, then runs)? Default: no, `.exe` only.
 
 Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save script spot-check, former checks 6 to 15 of session 38, every Warcraft III load check until WarMash testing is done, and the World Editor save that shows which type byte it writes for item Equipment/Tag and unit Occlusion.
 
@@ -38,6 +30,9 @@ Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save s
 Asana "Backlog" and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-11-28, session 45): Model Browser folder picker passed (confirmed earlier; do not relist). Storm R2 effects approved by eye. Magos check dropped. Asana columns stay as they are (Backlog far right; do not ask again). Test Map hover text becomes "Save and test the map". Effect pack defaults accepted. VFX Sandbox: "Composition" lists recent files; dragging a bar moves "Remove at"; target in the middle, caster 500 west.
+User (2026-11-28, session 45): new feature 1220970799990460, import a previewed model into the open map (doodad, destructible or files only).
+User (2026-11-28, session 45, "order ok"): preview views 1220963821078869, then VS Code project Test Map 1220983037699003 (wait for the WarMash slice 5 commit hash), then model import 1220970799990460 (after mockup approval), then effect packs 1220963798776370. Test Map on `NCOW_Spell_Dev` runs without project code until 1220983037699003 ships.
 User (2026-11-28): Test Map Qt prototype approved with its defaults (native message boxes; relative paths count as not found; outer quotes stripped; full Java version; "Java version unknown." keeps Fill In enabled; Java search JAVA_HOME and Program Files only).
 User (2026-11-28): Storm preview views layout A approved with all defaults.
 Relayed by WarMash sessions, not confirmed here (2026-11-28): protection decisions 1 = WarMash key only in official builds (for now), 2 = warn once for another signer, 3 = key handover waits for the server layer, 4 = HiveWE restores the developer's own source backup after confirmation, shipped files stay closed; HiveWE and WarMash working together comes first.

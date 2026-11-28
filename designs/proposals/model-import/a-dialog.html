@@ -1,0 +1,13 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Import to Map / A - Files only and New destructible</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+const foot = '19 files, 1.0 MB. Written to the map folder at once.';
+const filesOnly = dialog({ h: 690, footer: foot, body: head() + destination(0, { hint: 'For triggers and abilities. No object is created.' }) + folderLine()
+  + files(NEWROWS, { scroll: 62, sel: 0 }) + texNote });
+const destructible = dialog({ h: 690, footer: foot, body: head() + destination(2)
+  + objectForm({ kind: 'destructible', name: 'Fire FI105 Fireball', base: 'Barrel (LTbr)', category: 'Trees/Destructibles', id: 'L000' })
+  + folderLine() + files(NEWROWS, { scroll: 40 }) + texNote });
+document.body.innerHTML = `<div class="sheet"><div class="cells"><div class="cell"><div class="cap">Files only (effects used by scripts)</div>${filesOnly}</div>
+<div class="cell"><div class="cap">New destructible (New doodad has the same fields)</div>${destructible}</div></div></div>`;
+</script></body></html>

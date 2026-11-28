@@ -1,0 +1,20 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Model Editor / B - Import to Map dock</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+const rows = NEWROWS.map((r, i) => `<div class="tr ${i % 2 ? 'alt' : ''}"><div class="td flex">${i ? r[0] : MODEL}</div><div class="td" style="width:68px">Will copy</div></div>`).join('');
+const list = `<div class="view grow files" style="padding-right:12px"><div class="hdr"><div class="td flex">File</div><div class="td" style="width:68px">State</div></div>${rows}<div class="vscroll" style="top:23px"><i style="top:2px;height:50%"></i></div></div>`;
+const dock = `<div class="dock" style="width:320px;flex:none"><div class="dtitle">Import to Map<span class="dbtns">&#10064; &#10005;</span></div><div class="dbody imp">
+  <div class="strong elide" style="flex:none">${MODEL}</div><div class="muted elide" style="flex:none">...\\fire\\FI105_Fireball</div>
+  ${fr('Import as', combo('New destructible', 0))}${fr('Name', edit('Fire FI105 Fireball', '', 'flex:1 1 0'))}${fr('Based on', combo('Barrel (LTbr)', 0))}
+  ${fr('Category', combo('Trees/Destructibles', 0))}${fr('ID', edit('L000', 'id'))}
+  ${fr('Folder', combo('war3mapImported', 0))}${list}
+  <div class="note">Textures go to the path the model names (here the top of the map folder).</div>
+  <div class="muted" style="flex:none">19 files, 1.0 MB into NCOW.w3x</div>${btn('Import', 'default wide')}</div></div>`;
+document.body.innerHTML = `<div class="window">${titlebar('Model Editor')}${importToolbar({ b: 1, checked: 1 })}
+<div class="row grow" style="align-items:stretch">
+ ${browserDock()}<div class="splitv"></div>
+ <div class="col grow">${tabs()}${glEffect('fire', 18)}${viewBar()}${timeline()}</div><div class="splitv"></div>
+ ${dock}
+</div>${statusbar('Ready', SB)}</div>`;
+</script></body></html>

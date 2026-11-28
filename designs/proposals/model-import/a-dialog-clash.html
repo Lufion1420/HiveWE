@@ -1,0 +1,23 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Import to Map / A - Names already in the map, missing texture</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+const rows = [
+  ['war3mapImported\\Fire_FI105_Fireball_2.mdx', 'Model', 'Other file', 'warning', 'Rename'],
+  ['FI105_fire01_1_2.blp', 'Model folder', 'Other file', 'warning', 'Rename'],
+  ['FI105_fire03_1.blp', 'Model folder', 'Other file', 'warning', 'Replace'],
+  ['FI105_ring17_1.blp', 'Model folder', 'Other file', 'warning', 'Skip'],
+  ['FI105_part14_1.blp', 'Model folder', 'Same in map', 'ok'],
+  ['FI105_9kkjeff1_part00_1.blp', 'Model folder', 'Same in map', 'ok'],
+  ['Textures\\GenericGlow1.blp', 'Game files', 'Not copied', 'ok'],
+  ['FI105_glowDeath_2.blp', '-', 'Missing', 'error'],
+  ...[TEX[0], TEX[1], TEX[2], TEX[4]].map(t => [t, 'Model folder', 'Will copy'])];
+const clash = dialog({ w: 664, h: 748, footer: '15 files to copy, 983.6 KB. Written to the map folder at once.', body: head() + destination(2)
+  + objectForm({ kind: 'destructible', name: 'Fire FI105 Fireball', base: 'Barrel (LTbr)', category: 'Trees/Destructibles', id: 'L001', note: false })
+  + folderLine() + files(rows, { action: 1, scroll: 55, sel: 1, srcW: 96, stW: 112 })
+  + line('warning', 'Rename: the model copy in the map is changed to name the new file. Your own files are not touched.')
+  + line('warning', 'Replace: FI105_fire03_1.blp changes for everything in the map that already uses it.')
+  + line('warning', 'Skip: the model uses the file the map already has, which may look different.')
+  + line('error', '1 texture is missing. The model will show it untextured.') });
+document.body.innerHTML = `<div class="sheet"><div class="cell"><div class="cap">Other files with the same names are already in the map (mock)</div>${clash}</div></div>`;
+</script></body></html>

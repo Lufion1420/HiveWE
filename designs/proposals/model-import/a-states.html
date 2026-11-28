@@ -1,0 +1,34 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Import to Map / A - States</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+const cell = (cap, body, w) => `<div class="cell" style="width:${w}px"><div class="cap">${cap}</div>${body}</div>`;
+const frag = (body, w, footer, off) => dialog({ w, body, footer, importOff: off });
+const bar = (o) => `<div style="border:1px solid var(--color-border);width:100%;overflow:hidden">${importToolbar({ ...o, noSeq: 1 })}</div>`;
+const obj = (o) => objectForm({ name: 'Fire FI105 Fireball', note: false, ...o });
+const same = (n) => [n, 'Model folder', 'Same in map', 'ok'];
+
+const r1 = [
+  cell('No model shown, or the model failed to load', bar({ off: true }) + '<div class="tooltip">Open a model to import it</div>', 668),
+  cell('The model is an .mdl file', bar({ importOff: true }) + '<div class="tooltip">Only .mdx can be imported. Use Save to MDX, then open that file.</div>', 668)].join('');
+const r2 = [
+  cell('Map not saved yet (new map, or the blank start map)', msgbox('Import to Map', 'warning', 'Save the map first.',
+    'This map has no folder of its own, so there is nowhere to put the files.', ['Save As...', 'Cancel'], 440), 440),
+  cell('Writing a file failed', msgbox('Import failed', 'error', 'Could not write FI105_fire03_1.blp: could not replace the file (Access is denied).',
+    'No object was created. The 3 new files already copied were removed.', ['OK'], 440), 440),
+  cell('ID already in use (as in the Object Editor)', frag(obj({ kind: 'destructible', base: 'Barrel (LTbr)', category: 'Trees/Destructibles', id: 'L000', idBad: 1 }), 444, '', true)
+    + '<div class="tooltip" style="margin-left:auto;margin-top:-2px">ID \'L000\' is already in use.</div>', 444)].join('');
+const r3 = [
+  cell('Model from the Game tab', frag(destination(1, { filesOff: 1, hint: 'Part of the game, so nothing is copied. The object points to<br>units\\creeps\\archnathid\\archnathid.mdx' }), 440, 'No files to copy.', false), 440),
+  cell('Model from the Map tab', frag(destination(2, { filesOff: 1, hint: 'Already in the map, so nothing is copied. The object points to<br>war3mapImported\\sorceress.mdx' }), 440, 'No files to copy.', false), 440),
+  cell('New doodad (base name and ID are sample values)', frag(obj({ kind: 'doodad', base: 'Rock Chunks (sample)', category: 'Props', id: 'D000' }), 444, '', false), 444)].join('');
+const r4 = [
+  cell('Files only, everything already imported', frag(files([[`war3mapImported\\${MODEL}`, 'Model', 'Same in map', 'ok'], same(TEX[0]), same(TEX[1])], { h: 91, stW: 112 }), 668,
+    'Everything is already in the map.', true), 668),
+  cell('A texture path that leaves the map folder is never copied', frag(files([[`war3mapImported\\${MODEL}`, 'Model', 'Will copy'], ['..\\..\\shared\\glow.blp', '-', 'Bad path', 'error'],
+    [TEX[0], 'Model folder', 'Will copy']], { h: 91, stW: 112 }), 668, '2 files to copy, 1 left out.', false), 668)].join('');
+const r5 = [
+  cell('Result strip after Files only', `<div style="border:1px solid var(--color-border)">${importBar('Imported <b>Fire_FI105_Fireball.mdx</b> and 18 textures. Save the map to update its import list.', ['Copy Script Path'])}</div>`, 668),
+  cell('What Copy Script Path puts on the clipboard', '<div class="tooltip" style="font-family:Consolas,monospace">war3mapImported\\\\Fire_FI105_Fireball.mdx</div>', 668)].join('');
+document.body.innerHTML = `<div class="sheet">${[r1, r2, r3, r4, r5].map(r => `<div class="cells">${r}</div>`).join('')}</div>`;
+</script></body></html>

@@ -1,0 +1,13 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Model Editor / A - Imported, result strip</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+const bar = importBar('Imported <b>Fire_FI105_Fireball.mdx</b> and 18 textures. Created destructible <b>Fire FI105 Fireball (L000)</b>. Save the map to keep the new object.',
+  ['Copy Script Path', 'Show in Object Editor']);
+document.body.innerHTML = `<div class="window">${titlebar('Model Editor')}${importToolbar()}
+<div class="row grow" style="align-items:stretch">
+ ${browserDock()}<div class="splitv"></div>
+ <div class="col grow">${bar}${tabs()}${glEffect('fire', 18)}${viewBar()}${timeline()}</div><div class="splitv"></div>
+ ${inspector()}
+</div>${statusbar('Imported 19 files into NCOW.w3x', SB)}</div>`;
+</script></body></html>

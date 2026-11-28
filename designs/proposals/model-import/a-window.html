@@ -1,0 +1,13 @@
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><title>Model Editor / A - Import to Map button and list menu</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><link rel="stylesheet" href="import.css"></head><body>
+<script src="icons.js"></script><script src="common.js"></script><script src="import.js"></script>
+<script>
+document.body.innerHTML = `<div class="window">${titlebar('Model Editor')}${importToolbar()}
+<div class="row grow" style="align-items:stretch">
+ ${browserDock()}<div class="splitv"></div>
+ <div class="col grow">${tabs()}${glEffect('fire', 18)}${viewBar()}${timeline()}</div><div class="splitv"></div>
+ ${inspector()}
+</div>${statusbar('Ready', SB)}</div>
+<div class="menu" style="left:190px;top:722px"><div class="mi on"><span class="ic">${ic('import-objects', 's')}</span>Import to Map...<span class="sc">Ctrl+I</span></div>
+ <div class="mi"><span class="ic">${ic('keep-tab', 's')}</span>Keep Tab<span class="sc">Enter</span></div></div>`;
+</script></body></html>

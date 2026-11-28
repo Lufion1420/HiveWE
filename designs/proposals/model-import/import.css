@@ -1,0 +1,80 @@
+/* Additions for the import proposal. widgets.css and tokens.css are copies of the approved model-browser files.
+   QSS only: no shadows, filters, transforms or transitions. */
+/* ModelViewBar (#modelViewBar in Flat.qss.in) */
+.viewbar { flex: none; height: 33px; display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-top: 1px solid var(--color-border); white-space: nowrap; overflow: hidden; }
+.viewbar .tbtn { height: 24px; padding: 0 var(--space-3); }
+.viewbar .vsep { width: 1px; height: 20px; background: var(--color-border); margin: 0 4px; flex: none; }
+.swatch { width: 12px; height: 12px; background: #2f3d2c; border: 1px solid var(--color-border-strong); flex: none; }
+
+/* QDialog with its native Windows title bar */
+.dlg { display: flex; flex-direction: column; background: var(--color-window); border: 1px solid var(--color-border-strong); flex: none; }
+.dlg .titlebar { height: 30px; }
+.dlg .titlebar .wb { width: 40px; }
+.dbox { display: flex; flex-direction: column; gap: 8px; padding: 11px; flex: 1; min-height: 0; }
+.heading { font-size: var(--font-size-heading); font-weight: var(--font-weight-strong); }
+
+/* QGroupBox: 1px border, title cut into the top edge */
+.gbox { position: relative; border: 1px solid var(--color-border); border-radius: 3px; margin-top: 8px; padding: 14px 10px 9px; display: flex; flex-direction: column; gap: 6px; flex: none; }
+.gbox > .gt { position: absolute; left: 8px; top: -8px; padding: 0 4px; background: var(--color-window); font-weight: var(--font-weight-strong); line-height: 15px; }
+
+/* QRadioButton */
+.radio { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.radio i { width: 14px; height: 14px; border: 1px solid var(--color-border-strong); background: var(--color-input-bg); border-radius: 7px; flex: none; position: relative; }
+.radio.on i { border-color: var(--color-accent); }
+.radio.on i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 6px; height: 6px; border-radius: 3px; background: var(--color-accent); }
+.radio.disabled { color: var(--color-text-disabled); }
+.radio.disabled i { background: var(--color-window); border-color: var(--color-border); }
+
+/* QFormLayout */
+.fr { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.fr > label { width: 68px; flex: none; white-space: nowrap; }
+.edit.id { width: 84px; font-family: Consolas, monospace; }
+.edit.bad { border-color: #e74c3c; }                 /* the Object Editor's own setStyleSheet for a bad ID */
+.edit .tail { margin-left: auto; display: flex; }
+.note { color: var(--color-text-muted); line-height: 1.45; flex: none; }
+.line { display: flex; align-items: flex-start; gap: 6px; flex: none; line-height: 1.45; }
+.line svg.i { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+
+/* QTreeWidget: files to import. Rows with a QComboBox item widget are 26 px (uniform row heights). */
+.files .tr { height: 22px; }
+.files.tall .tr { height: 26px; }
+.files .td { padding: 0 6px; }
+.files .st { display: flex; align-items: center; gap: 5px; }
+.files .st svg.i { width: 14px; height: 14px; margin: 0; flex: none; }
+.files .combo { height: 22px; width: 88px; color: var(--color-text); }
+.files .tr.sel .combo { color: var(--color-text); }
+.footer { display: flex; align-items: center; gap: 6px; flex: none; margin-top: 2px; }
+
+/* QMenu */
+.menu { position: absolute; background: var(--color-menu-bg); border: 1px solid var(--color-border-strong); padding: 4px 0; min-width: 228px; }
+.menu .mi { display: flex; align-items: center; height: 24px; padding: 0 12px 0 8px; gap: 8px; white-space: nowrap; }
+.menu .mi.on { background: var(--color-selection); color: var(--color-selection-text); }
+.menu .mi .ic { width: 16px; flex: none; display: flex; }
+.menu .mi .sc { margin-left: auto; padding-left: 24px; color: var(--color-text-muted); }
+.menu .mi.on .sc { color: var(--color-selection-text); }
+
+/* QToolTip */
+.tooltip { background: var(--color-menu-bg); border: 1px solid var(--color-border-strong); padding: 3px 7px; white-space: nowrap; flex: none; align-self: flex-start; }
+
+/* QFrame#modelImportBar: the result strip above the model tabs */
+.importbar { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; background: var(--color-base); border-bottom: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-ok); }
+.importbar > svg.i { width: 16px; height: 16px; margin-top: 1px; flex: none; }
+.importbar .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; line-height: 1.45; }
+.importbar .x { color: var(--color-text-muted); font-size: 11px; padding: 2px 3px; flex: none; }
+.btnrow { display: flex; gap: 6px; flex: none; }
+
+/* QMessageBox */
+.msg .body { display: flex; gap: 12px; padding: 16px 14px 12px; }
+.msg .body > svg.i { width: 32px; height: 32px; flex: none; }
+.msg .body .txt { display: flex; flex-direction: column; gap: 8px; line-height: 1.5; }
+.msg .btns { display: flex; justify-content: flex-end; gap: 6px; padding: 0 11px 11px; }
+.msg .btns .btn { min-width: 76px; }
+
+/* direction B: the Import to Map dock */
+.imp { gap: 6px; padding: 8px; }
+.imp .fr > label { width: 60px; }
+.btn.wide { align-self: stretch; }
+
+/* state sheet only */
+.sheet { overflow: hidden; }
