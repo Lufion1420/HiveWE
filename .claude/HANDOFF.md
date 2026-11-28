@@ -17,7 +17,7 @@ Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save s
 
 ## State
 - Shipped 19fab4c: 1220965115652992 Doodad "Merge MDXs" crash and broken output. Review APPROVE, QA PASS, ctest 652/652, CI run 46149586705 passed, deployed.
-- Shipped in the commit that carries this handoff: 1220964773977292 Model Browser (docked panel: disk folders, Game, Map; previews; damaged files refused instead of crashing). Review APPROVE (3rd round), QA PASS, ctest 665/665, stock SD sweep 2862 of 2868 (6 cursor files, never drew). Check its CI result and that the deploy ran (`git log`, Tools folder exe time).
+- Shipped 2bfd576: 1220964773977292 Model Browser (docked panel: disk folders, Game, Map; previews; damaged files refused instead of crashing). Review APPROVE (3rd round), QA PASS, ctest 665/665, stock SD sweep 2862 of 2868 (6 cursor files, never drew). Deployed to the Tools folder 2026-11-28 (HiveWE was not running). CI run 46163100053 was still in progress at handoff: check it first (the handoff commit carries `[skip ci]`).
 - Designer has NOT refreshed `designs/current/` for the Model Editor yet (spawn budget); do it early next session.
 - Incident 2026-11-28 16:58: a QA copy of the app without Qt plugins showed an error box on the user's screen and took focus; guard rule added to the ui-capture README and `qa-verifier`.
 - Filed: 1220968470261119 (about 0.6 MB memory growth per preview), 1220969552319271 (browser leftovers, blank no-sequence .mdl), 1220968197774658 (TXAN reader), 1220964946930693 comment (merge leftovers), 1220968384151977 (merge: add to map, user idea), 1220968384439857 (merge: keep animations, user request, bottom).
