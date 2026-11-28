@@ -173,6 +173,13 @@ namespace mdx {
 		// Geometry: what EditableMesh and SkinnedMesh upload per geoset. A per-vertex array may be empty (SD models have no tangents; the
 		// upload then passes no data, as it always did) but never shorter than the vertex list. EditableMesh (every Model Editor view:
 		// browser, thumbnails, preview, open tabs, Browse Models) uploads only LOD 0 geosets, so the others are never read.
+		// Its bone buffer holds one matrix per node slot (u16 indices, so at most 65536), and it uses the first 8 nodes of a matrix
+		// group (module EditorSkin; the same rules, as this module cannot import it).
+		const std::size_t node_slots = bones.size() + lights.size() + help_bones.size() + attachments.size() + emitters1.size()
+			+ emitters2.size() + ribbons.size() + event_objects.size() + collision_shapes.size() + corn_emitters.size();
+		if (node_slots > 65536) {
+			return std::format("{} nodes, more than the 65536 the renderer holds", node_slots);
+		}
 		for (std::size_t g = 0; g < geosets.size(); ++g) {
 			const Geoset& geoset = geosets[g];
 			if (geoset.lod != 0) {
@@ -194,8 +201,16 @@ namespace mdx {
 				}
 			}
 			if (!geoset.skin.empty()) {
-				if (geoset.skin.size() != vertices * 8 || !skin_fits_u8(geoset)) {
+				if (geoset.skin.size() != vertices * 8) {
 					return std::format("geoset {} has skin weights that do not fit its vertices", g);
+				}
+				for (std::size_t i = 0; i < geoset.skin.size(); ++i) {
+					if (i % 8 < 4 && geoset.skin[i] >= node_slots) {
+						return std::format("geoset {} has a skin bone index {} of {} nodes", g, geoset.skin[i], node_slots);
+					}
+					if (i % 8 >= 4 && geoset.skin[i] > 255) {
+						return std::format("geoset {} has a skin weight {} above 255", g, geoset.skin[i]);
+					}
 				}
 				continue;
 			}
@@ -217,6 +232,18 @@ namespace mdx {
 			}
 			if (matrices > geoset.matrix_indices.size()) {
 				return std::format("geoset {} has matrix groups of {} bones but {} matrix indices", g, matrices, geoset.matrix_indices.size());
+			}
+			if (vertices != 0 && node_slots == 0) {
+				return std::format("geoset {} has vertices in a model without nodes", g);
+			}
+			std::size_t offset = 0;
+			for (const std::uint32_t group_size : geoset.matrix_groups) {
+				for (std::size_t j = 0; j < std::min<std::size_t>(group_size, 8); ++j) {
+					if (geoset.matrix_indices[offset + j] >= node_slots) {
+						return std::format("geoset {} has the matrix index {} of {} nodes", g, geoset.matrix_indices[offset + j], node_slots);
+					}
+				}
+				offset += group_size;
 			}
 		}
 
@@ -267,6 +294,28 @@ namespace mdx {
 		}
 		if (pivots.size() < node_count) {
 			return std::format("{} pivot points for {} nodes", pivots.size(), node_count);
+		}
+		// A node must not be its own ancestor: walk each parent chain once (iteratively; state 1 = on the chain being walked, 2 = known
+		// to end at a root).
+		std::vector<int> parent_of(node_count, -1);
+		std::vector<const std::string*> name_of(node_count, nullptr);
+		for (const Node* node : nodes) {
+			parent_of[node->id] = node->parent_id;
+			name_of[node->id] = &node->name;
+		}
+		std::vector<std::uint8_t> state(node_count, 0);
+		for (std::size_t start = 0; start < node_count; ++start) {
+			int current = static_cast<int>(start);
+			while (current != -1 && state[current] == 0) {
+				state[current] = 1;
+				current = parent_of[current];
+			}
+			if (current != -1 && state[current] == 1) {
+				return std::format("node \"{}\" is its own ancestor", *name_of[current]);
+			}
+			for (int walked = static_cast<int>(start); walked != -1 && state[walked] == 1; walked = parent_of[walked]) {
+				state[walked] = 2;
+			}
 		}
 
 		// Tracks the skeleton advances and samples: its keyframe slot, the global sequence, and the sequence it reads them in.

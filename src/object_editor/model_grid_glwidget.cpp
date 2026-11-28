@@ -148,7 +148,12 @@ void ModelGridGLWidget::paintGL() {
 				continue;
 			}
 
+			const glm::vec3 dir = glm::normalize(glm::vec3 {-1.f, 1.f, -0.5f});
+			const glm::vec3 up = {0, 0, 1};
+
+			// Camera-facing nodes turn to this cell's camera.
 			cell.skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
+			cell.skeleton.camera_basis = camera_basis_from_direction(dir, up);
 			cell.skeleton.update(delta);
 
 			const int cell_x_tl = c * cell_size;
@@ -161,8 +166,6 @@ void ModelGridGLWidget::paintGL() {
 			glScissor(gl_x, gl_y, cell_size, cell_size);
 			glClear(GL_DEPTH_BUFFER_BIT);
 
-			const glm::vec3 dir = glm::normalize(glm::vec3 {-1.f, 1.f, -0.5f});
-			const glm::vec3 up = {0, 0, 1};
 			const glm::vec3 eye = cell.fit_position - dir * cell.fit_distance;
 			const glm::mat4 view = glm::lookAt(eye, cell.fit_position, up);
 			const glm::mat4 proj = glm::perspective(glm::radians(k_fov_deg), 1.f, k_near, k_far);

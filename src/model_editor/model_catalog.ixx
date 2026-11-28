@@ -210,7 +210,7 @@ export std::vector<std::size_t> filter_model_entries(
 }
 
 /// Bumped whenever the thumbnail rendering changes, so old files on disk are not reused.
-export inline constexpr int model_thumbnail_version = 1;
+export inline constexpr int model_thumbnail_version = 2; // 2: billboards face the thumbnail camera, SD skin groups of up to 8 nodes
 
 /// What decides which file Hierarchy returns for a path besides the path itself.
 export struct ThumbnailContext {

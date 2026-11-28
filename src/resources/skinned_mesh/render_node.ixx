@@ -7,7 +7,7 @@ import <glm/gtc/matrix_transform.hpp>;
 import <glm/gtc/quaternion.hpp>;
 
 export struct RenderNode {
-	const mdx::Node* node;
+	const mdx::Node* node = nullptr; // null for a slot no node of the model fills
 	glm::vec3 pivot;
 
 	bool dont_inherit_translation;

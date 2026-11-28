@@ -42,6 +42,127 @@ static constexpr std::array<std::string_view, 64> sequence_tokens = {
 	"throw",       "two",         "turn",    "upgrade", "victory",   "walk",    "work",    "wounded",
 };
 
+/// Node slots a skeleton of `model` has: one per node of every kind. MATS and SKIN entries are indices into this list.
+export std::size_t skeleton_node_count(const mdx::MDX& model) {
+	return model.bones.size() + model.lights.size() + model.help_bones.size() + model.attachments.size() + model.emitters1.size()
+		+ model.emitters2.size() + model.ribbons.size() + model.event_objects.size() + model.collision_shapes.size()
+		+ model.corn_emitters.size();
+}
+
+/// Camera-to-world rotation of a view matrix: columns right, up and back (from the scene toward the eye). Camera-facing nodes turn to
+/// it, and a view that needs its own view-inverse (the Model Editor, thumbnails, a future VFX sandbox) builds it here.
+export glm::mat3 camera_basis_from_view(const glm::mat4& view) {
+	return glm::mat3(glm::inverse(view));
+}
+
+/// The same basis for a glm::lookAt camera looking along `direction` with the up hint `up`.
+export glm::mat3 camera_basis_from_direction(const glm::vec3& direction, const glm::vec3& up = glm::vec3(0.f, 0.f, 1.f)) {
+	const glm::vec3 forward = glm::normalize(direction);
+	const glm::vec3 right = glm::normalize(glm::cross(forward, up));
+	return glm::mat3(right, glm::cross(right, forward), -forward);
+}
+
+/// WarMash's camera-facing node kinds. When several flags are set the first of full, lock X, lock Y, lock Z wins.
+export enum class BillboardMode {
+	none,
+	full,
+	lock_x,
+	lock_y,
+	lock_z,
+};
+
+export BillboardMode billboard_mode(const int flags) {
+	if (flags & mdx::Node::Flags::billboarded) {
+		return BillboardMode::full;
+	}
+	if (flags & mdx::Node::Flags::billboarded_lock_x) {
+		return BillboardMode::lock_x;
+	}
+	if (flags & mdx::Node::Flags::billboarded_lock_y) {
+		return BillboardMode::lock_y;
+	}
+	if (flags & mdx::Node::Flags::billboarded_lock_z) {
+		return BillboardMode::lock_z;
+	}
+	return BillboardMode::none;
+}
+
+/// The rotation of a node relative to its parent under WarMash's rules (SkeletalNode). `local` is the node's KGRT value, `parent_world`
+/// the parent's world rotation (the instance rotation for a root), `camera_basis` see camera_basis_from_view. Full: the parent's
+/// rotation is undone and model +X points at the camera, +Y right, +Z up, then the local rotation applies in that frame. A locked axis
+/// turns the node about its own (locally rotated) X, Y or Z so that +Y (lock X) or +X (lock Y, Z) points as close to the camera as the
+/// axis allows. WarMash also negates a lock X node's local Z scale; its matrix helper scales before rotating, HiveWE's after, so the
+/// caller mirrors the node's own Z axis instead (mirror_own_z), which is the same for uniform scale.
+export glm::quat billboard_rotation(
+	const BillboardMode mode,
+	const glm::quat& local,
+	const glm::quat& parent_world,
+	const glm::mat3& camera_basis
+) {
+	if (mode == BillboardMode::none) {
+		return local;
+	}
+	if (mode == BillboardMode::full) {
+		// Model +X to the camera's back axis, +Y to its right, +Z to its up.
+		static const glm::quat facing = glm::quat_cast(glm::mat3(glm::vec3(0.f, 0.f, 1.f), glm::vec3(1.f, 0.f, 0.f), glm::vec3(0.f, 1.f, 0.f)));
+		return glm::conjugate(parent_world) * glm::quat_cast(camera_basis) * facing * local;
+	}
+	// The direction toward the camera in the node's frame after its local rotation.
+	const glm::vec3 to_camera = glm::conjugate(local) * (glm::conjugate(parent_world) * camera_basis[2]);
+	switch (mode) {
+		case BillboardMode::lock_x:
+			return local * glm::angleAxis(std::atan2(to_camera.z, to_camera.y), glm::vec3(1.f, 0.f, 0.f));
+		case BillboardMode::lock_y:
+			return local * glm::angleAxis(std::atan2(-to_camera.z, to_camera.x), glm::vec3(0.f, 1.f, 0.f));
+		default:
+			return local * glm::angleAxis(std::atan2(to_camera.y, to_camera.x), glm::vec3(0.f, 0.f, 1.f));
+	}
+}
+
+/// Mirrors a local node matrix (from from_rotation_translation_scale_origin) along the node's own Z axis through `pivot`: the matrix
+/// times translate(pivot) * scale(1, 1, -1) * translate(-pivot).
+export void mirror_own_z(glm::mat4& local, const glm::vec3& pivot) {
+	const glm::vec3 z = glm::vec3(local[2]);
+	local[2] = -local[2];
+	local[3] += glm::vec4(2.f * pivot.z * z, 0.f);
+}
+
+/// An update order with every node after its parent: breadth first from the roots in id order. A parent id that names no other node
+/// (out of range, or the node itself) makes the node a root. Nodes in a parent cycle are never reached from a root and come last in id
+/// order, so the order always holds every node exactly once.
+export std::vector<std::uint32_t> parent_first_order(const std::vector<std::int32_t>& parents) {
+	const std::size_t count = parents.size();
+	const auto is_root = [&](const std::size_t i) {
+		return parents[i] < 0 || static_cast<std::size_t>(parents[i]) >= count || static_cast<std::size_t>(parents[i]) == i;
+	};
+	std::vector<std::vector<std::uint32_t>> children(count);
+	std::vector<std::uint32_t> order;
+	order.reserve(count);
+	std::vector<bool> placed(count, false);
+	for (std::size_t i = 0; i < count; ++i) {
+		if (is_root(i)) {
+			order.push_back(static_cast<std::uint32_t>(i));
+			placed[i] = true;
+		} else {
+			children[parents[i]].push_back(static_cast<std::uint32_t>(i));
+		}
+	}
+	for (std::size_t head = 0; head < order.size(); ++head) {
+		for (const std::uint32_t child : children[order[head]]) {
+			if (!placed[child]) {
+				placed[child] = true;
+				order.push_back(child);
+			}
+		}
+	}
+	for (std::size_t i = 0; i < count; ++i) {
+		if (!placed[i]) {
+			order.push_back(static_cast<std::uint32_t>(i));
+		}
+	}
+	return order;
+}
+
 static bool is_recognized_sequence_token(const std::string_view token) {
 	return std::ranges::find(sequence_tokens, token) != sequence_tokens.end();
 }
@@ -96,6 +217,34 @@ export class SkeletalModelInstance {
 	/// The time global-sequence tracks run on. Unset (normal use): the wall clock. Set for a repeatable pose.
 	std::optional<long long> global_time_ms;
 
+	/// The camera that camera-facing nodes turn to (camera_basis_from_view of the view drawing this instance). Set it before update() in
+	/// the same frame, after the camera moved. Unset: the global map camera, with the billboard rules chosen by the switch below.
+	std::optional<glm::mat3> camera_basis;
+
+	/// The switch for instances without a camera_basis (map units, items and doodads, brushes, click helpers). false: they keep the
+	/// billboard math HiveWE had before WarMash's rules (local rotation and lock axes ignored). true: they get WarMash's rules with the
+	/// map camera, like the Model Editor views.
+	static constexpr bool warmash_billboards_without_camera_basis = false;
+
+	/// Whether update() poses camera-facing nodes with WarMash's rules (billboard_rotation) rather than the earlier math.
+	bool uses_warmash_billboards() const {
+		return camera_basis.has_value() || warmash_billboards_without_camera_basis;
+	}
+
+	/// The basis the next update() turns camera-facing nodes to.
+	glm::mat3 effective_camera_basis() const {
+		return camera_basis.value_or(glm::mat3(camera.view_inverse));
+	}
+
+	/// Rotation of the instance (update_location), the parent rotation of root nodes under WarMash's rules.
+	glm::quat instance_rotation = glm::quat(1.f, 0.f, 0.f, 0.f);
+	/// World rotation of every node, kept by WarMash's rules only (a product of rotations; scale never enters it).
+	std::vector<glm::quat> world_rotations;
+	/// Each node's parent, or -1 for a root or a parent id that names no other node.
+	std::vector<std::int32_t> parents;
+	/// Every node once, parents first (parent_first_order). Built once, so updating allocates nothing.
+	std::vector<std::uint32_t> update_order;
+
 	long long global_clock_ms() const {
 		if (global_time_ms) {
 			return *global_time_ms;
@@ -108,22 +257,36 @@ export class SkeletalModelInstance {
 	explicit SkeletalModelInstance(const std::shared_ptr<mdx::MDX>& model, std::vector<std::string>&& required_animation_names = {}) :
 		model(model),
 		required_animation_names(required_animation_names) {
-		const size_t node_count = model->bones.size() + model->lights.size() + model->help_bones.size() + model->attachments.size()
-			+ model->emitters1.size() + model->emitters2.size() + model->ribbons.size() + model->event_objects.size()
-			+ model->collision_shapes.size() + model->corn_emitters.size();
+		const size_t node_count = skeleton_node_count(*model);
 
 		// ToDo: for each camera: add camera source node to renderNodes
 		render_nodes.resize(node_count);
 		world_matrices.resize(node_count);
+		world_rotations.resize(node_count, glm::quat(1.f, 0.f, 0.f, 0.f));
 		model->for_each_node([&](const mdx::Node& node) {
 			// Seen it happen with Emmitter1, is this an error in the model?
 			// ToDo purge (when adding a validation layer or just crashing)
-			if (node.id == -1) {
+			// Map models never pass MDX::render_problem, so an id past the slots is skipped here rather than written past them.
+			if (node.id < 0 || static_cast<size_t>(node.id) >= node_count) {
 				return;
 			}
 
-			render_nodes[node.id] = RenderNode(node, model->pivots[node.id]);
+			const glm::vec3 pivot = static_cast<size_t>(node.id) < model->pivots.size() ? model->pivots[node.id] : glm::vec3(0.f);
+			render_nodes[node.id] = RenderNode(node, pivot);
 		});
+
+		// A slot without a node is skipped by every loop; a parent id that names none (or the node itself) makes a root.
+		parents.assign(node_count, -1);
+		for (size_t i = 0; i < node_count; ++i) {
+			if (!render_nodes[i].node) {
+				continue;
+			}
+			const int parent = render_nodes[i].node->parent_id;
+			if (parent >= 0 && static_cast<size_t>(parent) < node_count && static_cast<size_t>(parent) != i && render_nodes[parent].node) {
+				parents[i] = parent;
+			}
+		}
+		update_order = parent_first_order(parents);
 
 		current_keyframes.resize(model->unique_tracks);
 
@@ -133,11 +296,14 @@ export class SkeletalModelInstance {
 	}
 
 	void update_location(const glm::vec3 position, const glm::quat& rotation, const glm::vec3& scale) {
+		// glm::quat() is all zeros, which the matrix below turns into no rotation: keep the same meaning for the node rotations.
+		instance_rotation = glm::dot(rotation, rotation) > 0.f ? rotation : glm::quat(1.f, 0.f, 0.f, 0.f);
 		from_rotation_translation_scale_origin(rotation, position, scale, matrix, glm::vec3(0, 0, 0));
 	}
 
 	void update_location(const glm::vec3 position, const float angle, const glm::vec3& scale) {
 		const glm::quat rotation = glm::angleAxis(angle, glm::vec3(0, 0, 1));
+		instance_rotation = rotation;
 		from_rotation_translation_scale_origin(rotation, position, scale, matrix, glm::vec3(0, 0, 0));
 	}
 
@@ -166,6 +332,9 @@ export class SkeletalModelInstance {
 		sequence_just_started = false;
 
 		for (const auto& i : render_nodes) {
+			if (!i.node) {
+				continue;
+			}
 			advance_keyframes(i.node->KGTR);
 			advance_keyframes(i.node->KGRT);
 			advance_keyframes(i.node->KGSC);
@@ -201,7 +370,7 @@ export class SkeletalModelInstance {
 	void update_particle_emitters2(const double delta, const bool sequence_wrapped) {
 		for (size_t i = 0; i < model->emitters2.size(); ++i) {
 			const mdx::ParticleEmitter2& e = model->emitters2[i];
-			if (e.node.id == -1) {
+			if (e.node.id < 0 || static_cast<size_t>(e.node.id) >= world_matrices.size() || static_cast<size_t>(e.node.id) >= model->pivots.size()) {
 				continue;
 			}
 
@@ -224,8 +393,14 @@ export class SkeletalModelInstance {
 		}
 	}
 
+	/// Poses every node, parents first (update_order), so a child never uses its parent's pose of the previous update.
 	void update_nodes() {
 		assert(sequence_index >= 0 && sequence_index < model->sequences.size());
+
+		if (uses_warmash_billboards()) {
+			update_nodes_warmash();
+			return;
+		}
 
 		const glm::mat3 inverse_model_rotation = glm::transpose(
 			glm::mat3 {
@@ -235,9 +410,13 @@ export class SkeletalModelInstance {
 			}
 		);
 
-		// Todo, node->parent_id can be higher than their current id. No ordering exists
-		// So in the loop below the parent_matrix might be empty for the first frame and an animation might be one frame behind
-		for (const auto& node : render_nodes) {
+		// The billboard math HiveWE had before WarMash's rules (warmash_billboards_without_camera_basis).
+		for (const std::uint32_t index : update_order) {
+			const RenderNode& node = render_nodes[index];
+			if (!node.node) {
+				continue;
+			}
+			const int parent = parents[index];
 			const glm::vec3 position = interpolate_keyframes(node.node->KGTR, TRANSLATION_IDENTITY);
 			const glm::quat rotation = interpolate_keyframes(node.node->KGRT, ROTATION_IDENTITY);
 			const glm::vec3 scale = interpolate_keyframes(node.node->KGSC, SCALE_IDENTITY);
@@ -247,9 +426,9 @@ export class SkeletalModelInstance {
 				const glm::mat3 cam_world = inverse_model_rotation * glm::mat3(camera.view_inverse);
 				const glm::mat3 inverse_camera_world = glm::mat3(cam_world[2], cam_world[0], cam_world[1]);
 
-				if (node.node->parent_id != -1) {
+				if (parent != -1) {
 					// Extract and invert parent rotation to keep billboard effect
-					const glm::mat4& parent_matrix = world_matrices[node.node->parent_id];
+					const glm::mat4& parent_matrix = world_matrices[parent];
 					const glm::vec3 parent_scale = glm::vec3(
 						glm::length(glm::vec3(parent_matrix[0])),
 						glm::length(glm::vec3(parent_matrix[1])),
@@ -266,12 +445,81 @@ export class SkeletalModelInstance {
 				}
 			}
 
-			from_rotation_translation_scale_origin(final_rotation, position, scale, world_matrices[node.node->id], node.pivot);
+			from_rotation_translation_scale_origin(final_rotation, position, scale, world_matrices[index], node.pivot);
 
-			if (node.node->parent_id != -1) {
-				world_matrices[node.node->id] = world_matrices[node.node->parent_id] * world_matrices[node.node->id];
+			if (parent != -1) {
+				world_matrices[index] = world_matrices[parent] * world_matrices[index];
 			}
 		}
+	}
+
+	/// WarMash's node rules (SkeletalNode): world rotation = parent world rotation * the node's rotation, camera-facing nodes turned by
+	/// billboard_rotation to effective_camera_basis(), world matrix = parent world matrix * local matrix. Allocates nothing.
+	void update_nodes_warmash() {
+		const glm::mat3 basis = effective_camera_basis();
+		for (const std::uint32_t index : update_order) {
+			const RenderNode& node = render_nodes[index];
+			if (!node.node) {
+				continue;
+			}
+			const int parent = parents[index];
+			const glm::vec3 position = interpolate_keyframes(node.node->KGTR, TRANSLATION_IDENTITY);
+			const glm::quat local = interpolate_keyframes(node.node->KGRT, ROTATION_IDENTITY);
+			const glm::vec3 scale = interpolate_keyframes(node.node->KGSC, SCALE_IDENTITY);
+
+			const BillboardMode mode = billboard_mode(node.node->flags);
+			const glm::quat& parent_world = parent == -1 ? instance_rotation : world_rotations[parent];
+			const glm::quat rotation = billboard_rotation(mode, local, parent_world, basis);
+			world_rotations[index] = parent_world * rotation;
+
+			from_rotation_translation_scale_origin(rotation, position, scale, world_matrices[index], node.pivot);
+			if (mode == BillboardMode::lock_x) {
+				mirror_own_z(world_matrices[index], node.pivot);
+			}
+			if (parent != -1) {
+				world_matrices[index] = world_matrices[parent] * world_matrices[index];
+			}
+		}
+	}
+
+	/// How exactly node `index` faces the camera of the last update: the cosine between the drawn axis its rule turns and where that
+	/// axis should point (1 is exact). Full: +X against the camera basis turned by the local rotation (the back axis when that is
+	/// none). Lock X, Y, Z: +Y, +X, +X against the camera direction projected onto the plane across the locked axis. Measured on the
+	/// drawn matrix (instance matrix times world matrix). Nothing for a node that does not face the camera, or whose matrix is scaled
+	/// unevenly or to nothing, or whose locked axis points at the camera.
+	std::optional<float> billboard_facing(const std::size_t index) const {
+		if (index >= render_nodes.size() || !render_nodes[index].node) {
+			return std::nullopt;
+		}
+		const mdx::Node& node = *render_nodes[index].node;
+		const BillboardMode mode = billboard_mode(node.flags);
+		if (mode == BillboardMode::none) {
+			return std::nullopt;
+		}
+		const glm::mat3 drawn = glm::mat3(matrix) * glm::mat3(world_matrices[index]);
+		const glm::vec3 lengths(glm::length(drawn[0]), glm::length(drawn[1]), glm::length(drawn[2]));
+		const float shortest = std::min({ lengths.x, lengths.y, lengths.z });
+		const float longest = std::max({ lengths.x, lengths.y, lengths.z });
+		if (!(shortest > 1e-6f) || longest / shortest - 1.f > 1e-3f) {
+			return std::nullopt;
+		}
+		const glm::vec3 x = drawn[0] / lengths.x;
+		const glm::vec3 y = drawn[1] / lengths.y;
+		const glm::vec3 z = drawn[2] / lengths.z;
+		const glm::mat3 basis = effective_camera_basis();
+		const glm::vec3 back = basis[2];
+		if (mode == BillboardMode::full) {
+			const glm::quat local = uses_warmash_billboards() ? interpolate_keyframes(node.KGRT, ROTATION_IDENTITY) : ROTATION_IDENTITY;
+			// The facing turn maps (a, b, c) to (b, c, a): model +X to the back axis, +Y to right, +Z to up.
+			const glm::vec3 turned = glm::normalize(local) * glm::vec3(1.f, 0.f, 0.f);
+			return glm::dot(x, glm::normalize(basis * glm::vec3(turned.y, turned.z, turned.x)));
+		}
+		const glm::vec3 axis = mode == BillboardMode::lock_x ? x : mode == BillboardMode::lock_y ? y : z;
+		const glm::vec3 across = back - glm::dot(back, axis) * axis;
+		if (!(glm::length(across) > 1e-4f)) {
+			return std::nullopt;
+		}
+		return glm::dot(mode == BillboardMode::lock_x ? y : x, glm::normalize(across));
 	}
 
 	// Sets the current sequence to sequence_index and recalculates required keyframe data
@@ -281,6 +529,9 @@ export class SkeletalModelInstance {
 		sequence_just_started = true;
 
 		for (const auto& i : render_nodes) {
+			if (!i.node) {
+				continue;
+			}
 			calculate_sequence_extents(i.node->KGTR);
 			calculate_sequence_extents(i.node->KGRT);
 			calculate_sequence_extents(i.node->KGSC);

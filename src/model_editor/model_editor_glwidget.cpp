@@ -1,3 +1,7 @@
+// QOpenGLContext before the header: the header defines QT_NO_OPENGL, which empties qopenglcontext.h.
+#include <glad/glad.h>
+#include <QOpenGLContext>
+
 #include "model_editor_glwidget.h"
 
 #include <QTimer>
@@ -37,7 +41,28 @@ ModelEditorGLWidget::ModelEditorGLWidget(
 	connect(this, &QOpenGLWidget::frameSwapped, [&]() { update(); });
 }
 
+ModelEditorGLWidget::~ModelEditorGLWidget() {
+	if (context()) {
+		disconnect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &ModelEditorGLWidget::release_gl);
+	}
+	release_gl();
+}
+
+void ModelEditorGLWidget::release_gl() {
+	if (!initialized) {
+		return; // nothing was created: mesh and vao are only made in initializeGL and, after it, in set_model
+	}
+	makeCurrent();
+	mesh.reset();
+	glDeleteVertexArrays(1, &vao);
+	vao = 0;
+	doneCurrent();
+	initialized = false;
+}
+
 void ModelEditorGLWidget::initializeGL() {
+	connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &ModelEditorGLWidget::release_gl, Qt::UniqueConnection);
+
 	glEnable(GL_DEPTH_TEST);
 	glEnable(GL_CULL_FACE);
 	glDepthFunc(GL_LEQUAL);
@@ -65,7 +90,7 @@ void ModelEditorGLWidget::build_scene() {
 	try {
 		mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, texture_source);
 	} catch (const std::exception& e) {
-		// EditableMesh refuses skin data the renderer cannot hold (a bone index above 255): show nothing rather than crash.
+		// EditableMesh refuses skin data the renderer cannot hold (a node index past the nodes): show nothing rather than crash.
 		std::println("Model Editor: cannot display the model: {}", e.what());
 		mesh.reset();
 		skeleton = {};
@@ -141,10 +166,12 @@ void ModelEditorGLWidget::paintGL() {
 		skeleton.current_frame = new_frame;
 	}
 
-	skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
-	skeleton.update(is_playing ? delta * playback_speed : 0.0, false, wrapped);
-
+	// The camera first: camera-facing nodes turn to this view's camera as it is drawn in this frame.
 	camera.update(delta);
+
+	skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
+	skeleton.camera_basis = camera_basis_from_view(camera.view);
+	skeleton.update(is_playing ? delta * playback_speed : 0.0, false, wrapped);
 
 	glBindVertexArray(vao);
 	glEnable(GL_DEPTH_TEST);
@@ -301,7 +328,9 @@ bool ModelEditorGLWidget::show_exact_time(const double ms) {
 	skeleton.set_sequence(current_sequence);
 	skeleton.global_time_ms = 0;
 	skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
-	// A child node can lag its parent by one update on a fresh skeleton: settle the pose before any particle is emitted.
+	camera.update(0);
+	skeleton.camera_basis = camera_basis_from_view(camera.view);
+	// Nodes are posed parents first, so one update poses a fresh skeleton; the extra ones are kept from when they were not.
 	for (int i = 0; i < 3; i++) {
 		skeleton.update(0.0, false, false);
 	}

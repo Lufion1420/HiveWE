@@ -7,6 +7,7 @@ import GPUTexture;
 export import ModelTextureSource;
 import Shader;
 import SkeletalModelInstance;
+import EditorSkin;
 export import LayerAnimation;
 import ParticleEmitter2Renderer;
 import Hierarchy;
@@ -30,6 +31,8 @@ export class EditableMesh: public Resource {
 		mdx::Extent extent;
 
 		bool hd = true;
+		/// SD matrix-group skinning: the shader averages the node matrices. HD skin weights are divided by 255 instead.
+		bool skin_average = false;
 		mdx::GeosetAnimation* geoset_anim; // can be nullptr, often
 	};
 
@@ -81,6 +84,13 @@ export class EditableMesh: public Resource {
 	GLuint index_buffer = 0;
 	GLuint layer_alpha = 0;
 	GLuint geoset_color = 0;
+	/// Every node's world matrix (skeleton.world_matrices), uploaded each pass and read by the shaders at binding bone_binding.
+	GLuint bone_buffer = 0;
+	/// Node slots of the model's skeleton (skeleton_node_count); a skeleton of another size is not drawn.
+	std::size_t node_count = 0;
+	/// Shader storage binding of bone_buffer. The Model Editor views use no other storage buffer; SkinnedMesh's bones use 7 too, in
+	/// the map's own context.
+	static constexpr GLuint bone_binding = 7;
 
 	std::vector<std::shared_ptr<GPUTexture>> textures;
 
@@ -102,12 +112,26 @@ export class EditableMesh: public Resource {
 		size_t indices = 0;
 		size_t matrices = 0;
 
-		// Refuse before creating GL objects: the weight buffer holds 8 one-byte entries per vertex.
+		// Refuse before creating GL objects: every node index a vertex uses must lie inside the bone buffer. The map and the Object
+		// Editor grid draw models that never passed MDX::render_problem, so the mesh checks for itself.
+		node_count = skeleton_node_count(*mdx);
+		std::vector<std::vector<editor_skin::VertexSkin>> skins;
 		for (const auto& i : mdx->geosets) {
-			if (i.lod == 0 && !i.skin.empty() && (i.skin.size() != i.vertices.size() * 8 || !mdx::MDX::skin_fits_u8(i))) {
-				throw std::runtime_error("Skin weights do not fit the renderer's 8 bytes per vertex");
+			if (i.lod == 0) {
+				skins.push_back(editor_skin::pack(i, node_count));
 			}
 		}
+
+		// A throw from here on (a texture that fails to load) skips the destructor: free what was created so far.
+		struct ReleaseOnThrow {
+			EditableMesh& mesh;
+			bool built = false;
+			~ReleaseOnThrow() {
+				if (!built) {
+					mesh.release_gl();
+				}
+			}
+		} guard { *this };
 
 		glGenVertexArrays(1, &vao);
 		glBindVertexArray(vao);
@@ -136,7 +160,10 @@ export class EditableMesh: public Resource {
 		glNamedBufferData(tangent_buffer, vertices * sizeof(glm::vec4), nullptr, GL_DYNAMIC_DRAW);
 
 		glCreateBuffers(1, &weight_buffer);
-		glNamedBufferData(weight_buffer, vertices * sizeof(glm::uvec2), nullptr, GL_DYNAMIC_DRAW);
+		glNamedBufferData(weight_buffer, vertices * sizeof(editor_skin::VertexSkin), nullptr, GL_DYNAMIC_DRAW);
+
+		glCreateBuffers(1, &bone_buffer);
+		glNamedBufferData(bone_buffer, std::max<std::size_t>(node_count, 1) * sizeof(glm::mat4), nullptr, GL_DYNAMIC_DRAW);
 
 		glCreateBuffers(1, &index_buffer);
 		glNamedBufferData(index_buffer, indices * sizeof(uint16_t), nullptr, GL_DYNAMIC_DRAW);
@@ -162,47 +189,14 @@ export class EditableMesh: public Resource {
 			entry.geoset_anim = nullptr;
 			entry.extent = i.extent;
 
+			// SD matrix groups keep up to 8 nodes and are averaged by the shader; HD skin keeps its 4 weights out of 255.
+			entry.skin_average = i.skin.empty();
 			geosets.push_back(entry);
 
-			// If the skin vector is empty then the model has SD bone weights and we convert them to the HD skin weights.
-			// Technically SD supports infinite bones per vertex, but we limit it to 4 like HD does.
-			// This could cause graphical inconsistensies with the game, but after more than 4 bones the contribution per bone is low enough that we don't care
-			if (i.skin.empty()) {
-				std::vector<glm::u8vec4> groups;
-				std::vector<glm::u8vec4> weights;
-
-				int bone_offset = 0;
-				for (const auto& group_size : i.matrix_groups) {
-					int bone_count = std::min(group_size, 4u);
-					glm::uvec4 indices(0);
-					glm::uvec4 weightss(0);
-
-					int weight = 255 / bone_count;
-					for (int j = 0; j < bone_count; j++) {
-						indices[j] = i.matrix_indices[bone_offset + j];
-						weightss[j] = weight;
-					}
-
-					int remainder = 255 - weight * bone_count;
-					weightss[0] += remainder;
-
-					groups.push_back(indices);
-					weights.push_back(weightss);
-					bone_offset += group_size;
-				}
-
-				std::vector<glm::u8vec4> skin_weights;
-				skin_weights.reserve(entry.vertices * 2);
-				for (const auto& vertex_group : i.vertex_groups) {
-					skin_weights.push_back(groups[vertex_group]);
-					skin_weights.push_back(weights[vertex_group]);
-				}
-
-				glNamedBufferSubData(weight_buffer, base_vertex * sizeof(glm::uvec2), entry.vertices * 8, skin_weights.data());
-			} else {
-				const std::vector<glm::u8vec4> skin_weights = mdx::MDX::skin_as_u8_weights(i);
-				glNamedBufferSubData(weight_buffer, base_vertex * sizeof(glm::uvec2), entry.vertices * 8, skin_weights.data());
-			}
+			const std::vector<editor_skin::VertexSkin>& skin = skins[geosets.size() - 1];
+			glNamedBufferSubData(
+				weight_buffer, base_vertex * sizeof(editor_skin::VertexSkin), skin.size() * sizeof(editor_skin::VertexSkin), skin.data()
+			);
 
 			glNamedBufferSubData(vertex_buffer, base_vertex * sizeof(glm::vec3), entry.vertices * sizeof(glm::vec3), i.vertices.data());
 			glNamedBufferSubData(uv_buffer, base_vertex * sizeof(glm::vec2), entry.vertices * sizeof(glm::vec2), i.uv_sets.front().data());
@@ -293,6 +287,7 @@ export class EditableMesh: public Resource {
 		glEnableVertexArrayAttrib(vao, 2);
 		glEnableVertexArrayAttrib(vao, 3);
 		glEnableVertexArrayAttrib(vao, 4);
+		glEnableVertexArrayAttrib(vao, 5);
 
 		glVertexArrayElementBuffer(vao, index_buffer);
 
@@ -308,22 +303,23 @@ export class EditableMesh: public Resource {
 		glBindBuffer(GL_ARRAY_BUFFER, tangent_buffer);
 		glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
 
+		// VertexSkin: 8 u16 node indices (location 4, two per component), then 8 u8 weights (location 5, four per component).
 		glBindBuffer(GL_ARRAY_BUFFER, weight_buffer);
-		glVertexAttribIPointer(4, 2, GL_UNSIGNED_INT, 0, nullptr);
+		glVertexAttribIPointer(4, 4, GL_UNSIGNED_INT, sizeof(editor_skin::VertexSkin), nullptr);
+		glVertexAttribIPointer(5, 2, GL_UNSIGNED_INT, sizeof(editor_skin::VertexSkin), reinterpret_cast<void*>(std::uintptr_t { 16 }));
 
 		particle_renderer.init();
+		guard.built = true;
 	}
 
+	/// Needs the context the mesh was built in to be current: the vertex array is not shared between contexts, and while it lives it
+	/// keeps every buffer it references alive, deleted or not.
 	virtual ~EditableMesh() {
-		glDeleteBuffers(1, &vertex_buffer);
-		glDeleteBuffers(1, &uv_buffer);
-		glDeleteBuffers(1, &normal_buffer);
-		glDeleteBuffers(1, &tangent_buffer);
-		glDeleteBuffers(1, &weight_buffer);
-		glDeleteBuffers(1, &index_buffer);
-		glDeleteBuffers(1, &layer_alpha);
-		glDeleteBuffers(1, &geoset_color);
+		release_gl();
 	}
+
+	EditableMesh(const EditableMesh&) = delete;
+	EditableMesh& operator=(const EditableMesh&) = delete;
 
 	void render_opaque(
 		const bool render_hd,
@@ -356,6 +352,16 @@ export class EditableMesh: public Resource {
 	}
 
   private:
+	void release_gl() {
+		const GLuint buffers[] = {
+			vertex_buffer, uv_buffer, normal_buffer, tangent_buffer, weight_buffer, index_buffer, layer_alpha, geoset_color, bone_buffer,
+		};
+		glDeleteBuffers(static_cast<GLsizei>(std::size(buffers)), buffers);
+		glDeleteVertexArrays(1, &vao);
+		vao = vertex_buffer = uv_buffer = normal_buffer = tangent_buffer = weight_buffer = index_buffer = layer_alpha = geoset_color =
+			bone_buffer = 0;
+	}
+
 	void render_pass(
 		const bool opaque_pass,
 		const bool render_hd,
@@ -364,7 +370,8 @@ export class EditableMesh: public Resource {
 		const glm::mat4& projection_view,
 		const glm::vec3 light_direction
 	) const {
-		if (mdx->geosets.empty()) {
+		// A skeleton of another model (or an empty one after a failed build) would leave bone matrices unset.
+		if (mdx->geosets.empty() || node_count == 0 || skeleton.world_matrices.size() != node_count) {
 			return;
 		}
 
@@ -373,7 +380,9 @@ export class EditableMesh: public Resource {
 		glUniformMatrix4fv(0, 1, false, &projection_view[0][0]);
 		glUniform3fv(3, 1, &light_direction.x);
 		glUniform1i(9, team_color_index);
-		glUniformMatrix4fv(11, mdx->bones.size(), false, &skeleton.world_matrices[0][0][0]);
+		// Every pass binds its own bones, so nothing else drawing in this context leaves its buffer on the binding.
+		glNamedBufferSubData(bone_buffer, 0, node_count * sizeof(glm::mat4), skeleton.world_matrices.data());
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, bone_binding, bone_buffer);
 
 		const std::size_t first = opaque_pass ? 0 : opaque_draw_count;
 		const std::size_t last = opaque_pass ? opaque_draw_count : draw_items.size();
@@ -395,6 +404,7 @@ export class EditableMesh: public Resource {
 			glUniform1f(1, layer_animation::alpha_test_threshold(layer.blend_mode));
 			glUniform1i(2, !(layer.shading_flags & 0x1));
 			glUniform4fv(8, 1, &layer_color[0]);
+			glUniform1i(12, geoset_entry.skin_average);
 			if (!render_hd) {
 				// Texture animation (TXAN); the SD vertex shader applies it. The HD shaders do not animate UVs yet.
 				glUniform2fv(4, 1, &state.uv.translation.x);

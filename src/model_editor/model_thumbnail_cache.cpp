@@ -255,7 +255,7 @@ class ModelThumbnailCache::Renderer {
 				}
 
 				skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
-				// A node can come before its parent in the list, so one update leaves its matrix a step behind: update until it settles.
+				skeleton.camera_basis = camera_basis_from_direction(pose.direction);
 				for (int pass = 0; pass < 3; ++pass) {
 					skeleton.update(0.0, false, false);
 				}
@@ -366,10 +366,12 @@ class ModelThumbnailCache::Renderer {
 			tile.skeleton = std::make_unique<SkeletalModelInstance>(mdx);
 			tile.skeleton->set_sequence(sequence);
 			tile.skeleton->update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
+			// The pose first: camera-facing nodes turn to the tile's camera.
+			tile.pose = fit_pose(*mdx, sequence);
+			tile.skeleton->camera_basis = camera_basis_from_direction(tile.pose.direction);
 			for (int pass = 0; pass < 3; ++pass) {
 				tile.skeleton->update(0.0, false, false);
 			}
-			tile.pose = fit_pose(*mdx, sequence);
 			if (!crop.isNull()) {
 				tile.pose.projection_view = crop_matrix(crop, ModelThumbnailCache::render_size) * tile.pose.projection_view;
 			}

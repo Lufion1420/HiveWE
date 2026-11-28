@@ -34,7 +34,7 @@ class ModelEditorGLWidget: public QOpenGLWidget {
 		bool compact_preview = false,
 		ModelTextureSource texture_source = {}
 	);
-	~ModelEditorGLWidget() = default;
+	~ModelEditorGLWidget() override;
 
 	void initializeGL() override;
 	void resizeGL(int w, int h) override;
@@ -104,6 +104,9 @@ class ModelEditorGLWidget: public QOpenGLWidget {
 	void apply_geoset_mask();
 	/// Builds mesh and skeleton for `mdx` (GL context must be current), restoring the requested sequence or picking a preview one.
 	void build_scene();
+	/// Destroys the mesh and our vertex array with this widget's context current; they are objects of that context alone. Runs before
+	/// the context goes (widget destroyed, or a dock tab re-parented, which gives it a new context and a new initializeGL).
+	void release_gl();
 
 	ModelTextureSource texture_source;
 	int current_sequence = -1;

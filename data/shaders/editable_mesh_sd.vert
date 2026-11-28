@@ -4,7 +4,8 @@ layout (location = 0) in vec3 vPosition;
 layout (location = 1) in vec2 vUV;
 layout (location = 2) in vec3 vNormal;
 layout (location = 3) in vec4 vTangent;
-layout (location = 4) in uvec2 vSkin;
+layout (location = 4) in uvec4 vSkinIndices; // 8 x u16 node indices, two per component
+layout (location = 5) in uvec2 vSkinWeights; // 8 x u8 weights, four per component
 
 layout (location = 0) uniform mat4 MVP;
 // Texture animation (TXAN), as WarMash: translate, rotate about (0.5, 0.5) by the quaternion's z and w, scale about (0.5, 0.5).
@@ -14,7 +15,13 @@ layout (location = 5) uniform vec2 uv_rotation = vec2(0.0, 1.0);
 layout (location = 6) uniform vec2 uv_scale = vec2(1.0);
 layout (location = 8) uniform vec4 layer_color;
 layout (location = 9) uniform int team_color_index;
-layout (location = 11) uniform mat4 bones[217]; // max 200 because the shader compiler issues an error when going higher
+// SD matrix groups: the plain average of the weighted nodes (weights 1, a repeated node counts twice). HD skin: weights out of 255.
+layout (location = 12) uniform bool skin_average;
+
+// Every node's world matrix (EditableMesh::bone_buffer).
+layout (std430, binding = 7) readonly buffer Bones {
+	mat4 bones[];
+};
 
 out vec2 UV;
 out vec3 Normal;
@@ -52,16 +59,24 @@ const vec3 team_colors[28] = {
 	vec3(0.180, 0.176, 0.180),
 };
 
+mat4 skin_matrix() {
+	mat4 sum = mat4(0.0);
+	float total = 0.0;
+	const int last = bones.length() - 1;
+	for (int i = 0; i < 8; i++) {
+		const float weight = float((vSkinWeights[i / 4] >> (8 * (i % 4))) & 0xFFu);
+		if (weight > 0.0) {
+			// The CPU refuses indices past the nodes; the clamp only keeps a bad index inside the buffer.
+			const int index = min(int((vSkinIndices[i / 2] >> (16 * (i % 2))) & 0xFFFFu), last);
+			sum += bones[index] * weight;
+			total += weight;
+		}
+	}
+	return skin_average ? (total > 0.0 ? sum / total : sum) : sum / 255.0;
+}
+
 void main() {
-	const mat4 b0 = bones[int(vSkin.x & 0x000000FFu)];
-	const mat4 b1 = bones[int(vSkin.x & 0x0000FF00u) >> 8];
-	const mat4 b2 = bones[int(vSkin.x & 0x00FF0000u) >> 16];
-	const mat4 b3 = bones[int(vSkin.x & 0xFF000000u) >> 24];
-	const float w0 = (vSkin.y & 0x000000FFu) / 255.f;
-	const float w1 = ((vSkin.y & 0x0000FF00u) >> 8) / 255.f;
-	const float w2 = ((vSkin.y & 0x00FF0000u) >> 16) / 255.f;
-	const float w3 = ((vSkin.y & 0xFF000000u) >> 24) / 255.f;
-	const mat4 skinMatrix = b0 * w0 + b1 * w1 + b2 * w2 + b3 * w3;
+	const mat4 skinMatrix = skin_matrix();
 
 	gl_Position = MVP * skinMatrix * vec4(vPosition, 1.f);
 

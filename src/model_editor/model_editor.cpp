@@ -851,6 +851,9 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   camera:<yaw>,<pitch>  (orbit angles in degrees after at:, default -90,-56: in front of the model; -90,-89 looks down from above)
 //   layers  (one INFO line per geoset layer in draw order at the current time: geoset, layer, filter, plane, centre Z, pass,
 //            current texture id, UV transform t(u,v) r(z,w) s(u,v), geoset/layer alpha, visible, hidden)
+//   billboard-check  (paints the view, then one PASS/FAIL line per camera-facing node with the cosine between its turned axis and
+//            the camera of that paint, PASS above 0.999; SKIP when the node is scaled unevenly or to nothing; INFO with the GL storage
+//            buffer limits the bone buffer relies on)
 //   expect:advanced | same | time=<ms>[/tol] | timefrac=<0..1> | rate=<x> | playing=0|1 | loop=0|1 | speed=<x> | wireframe=0|1
 //          | hidden=<n>/0|1 | sequence=<n> | viewfewer | viewdifferent | viewmin=<pixels>
 //          | order=<g>[.<l>],<g>[.<l>],...  (every geoset layer in draw order; <g> = index into the model's geosets, <l> = layer, default 0)
@@ -874,6 +877,8 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   browser-click:<row>  browser-dclick:<row> (a left click / double click handed to the list's viewport in-process, no window message)
 //   browser-reload (presses Reload)  browser-combo:<n> (picks entry n of the recent-folders box, as from its drop-down)
 //   preview-close (closes the preview tab, as its close button does)
+//   tab-float  tab-dock (floats the shown model's tab, then docks it back where it was, as a drag out and a drop do)
+//   tab-close (closes the shown model's tab, as its close button does). All three log an INFO with private memory and cached resources.
 //   fs-rename:<absolute from>|<absolute to> (both below the result file's folder: plants a folder that goes missing and comes back)
 //   editor-reopen (closes this Model Editor, reads running or not, and goes on in a new one; the result lines carry over)
 //   editor-map-change (loads the open map again through the main window, which closes this Model Editor first; goes on in a new one)
@@ -1140,6 +1145,44 @@ void ModelEditor::qa_continue() {
 				preview_tab->closeDockWidget(); // as its tab's close button does
 			}
 			check(had && !preview_tab, "preview tab closed");
+			continue;
+		}
+		if (command == "tab-float" || command == "tab-dock" || command == "tab-close") {
+			// Moves the shown model's tab out of the window and back, as dragging its tab out and dropping it on the window does: ADS
+			// re-parents the view into a floating container (setFloating, which the tab's float button and a drag start call) and back
+			// into a dock area (the re-parent a drop ends in). Each move gives the view a new GL context and runs its release_gl.
+			ads::CDockWidget* tab = nullptr;
+			for (QWidget* widget = active; widget && !tab; widget = widget->parentWidget()) {
+				tab = qobject_cast<ads::CDockWidget*>(widget);
+			}
+			if (!tab) {
+				log("FAIL", "no model tab is shown");
+				continue;
+			}
+			if (command == "tab-close") {
+				const QPointer<ads::CDockWidget> closing = tab;
+				tab->closeDockWidget(); // as its tab's close button does; the tab deletes itself
+				check(!closing || closing->isClosed(), "tab closed");
+			} else if (command == "tab-float") {
+				qa_float_home = tab->dockAreaWidget();
+				tab->setFloating();
+				check(tab->isFloating(), "tab floated");
+			} else {
+				ads::CDockAreaWidget* home = qa_float_home && qa_float_home->dockContainer() == dock_manager ? qa_float_home.data() : nullptr;
+				if (!home && dock_manager->centralWidget()) {
+					home = dock_manager->centralWidget()->dockAreaWidget();
+				}
+				if (!tab->isFloating() || !home) {
+					log("FAIL", "the tab is not floating, or there is no dock area to return it to");
+					continue;
+				}
+				dock_manager->addDockWidgetTabToArea(tab, home);
+				tab->setAsCurrentTab();
+				check(!tab->isFloating(), "tab docked back");
+			}
+			log("INFO", QString("private %1 MB, %2 cached resources")
+							.arg(BrowseModelsDialog::qa_working_set_mb(true), 0, 'f', 1)
+							.arg(resource_manager.snapshot_keys().size()));
 			continue;
 		}
 		if (command == "fs-rename") {
@@ -1435,6 +1478,51 @@ void ModelEditor::qa_continue() {
 			active->camera.vertical_angle = static_cast<float>(pitch * std::numbers::pi / 180.0);
 			active->camera.update(0);
 			log("INFO", QString("camera yaw=%1 pitch=%2").arg(yaw).arg(pitch));
+		} else if (command == "billboard-check") {
+			if (!active->mesh) {
+				log("FAIL", "nothing is shown (wait first)");
+				continue;
+			}
+			// grabFramebuffer runs paintGL, which poses the skeleton for this view's camera: check the pose that was drawn.
+			(void)active->grabFramebuffer();
+			active->makeCurrent();
+			GLint bindings = 0;
+			GLint vertex_blocks = 0;
+			glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &bindings);
+			glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vertex_blocks);
+			check(bindings > static_cast<GLint>(EditableMesh::bone_binding) && vertex_blocks >= 1,
+				QString("storage buffer bindings %1, vertex shader storage blocks %2, bones at binding %3 for %4 nodes")
+					.arg(bindings)
+					.arg(vertex_blocks)
+					.arg(EditableMesh::bone_binding)
+					.arg(active->mesh->node_count));
+			const SkeletalModelInstance& skeleton = active->skeleton;
+			check(skeleton.camera_basis.has_value(), "the view set its camera basis");
+			static constexpr std::array<const char*, 5> modes = { "none", "full", "lock X", "lock Y", "lock Z" };
+			int checked = 0;
+			int skipped = 0;
+			int failed = 0;
+			for (std::size_t i = 0; i < skeleton.render_nodes.size(); ++i) {
+				const mdx::Node* node = skeleton.render_nodes[i].node;
+				if (!node || billboard_mode(node->flags) == BillboardMode::none) {
+					continue;
+				}
+				const QString name = QString("node %1 '%2' %3")
+										 .arg(i)
+										 .arg(QString::fromStdString(node->name))
+										 .arg(modes[static_cast<int>(billboard_mode(node->flags))]);
+				const std::optional<float> facing = skeleton.billboard_facing(i);
+				if (!facing) {
+					++skipped;
+					log("SKIP", name + ": scaled unevenly or to nothing, or the locked axis points at the camera");
+					continue;
+				}
+				++checked;
+				const bool ok = *facing > 0.999f;
+				failed += !ok;
+				log(ok ? "PASS" : "FAIL", name + QString(" facing %1").arg(*facing, 0, 'f', 5));
+			}
+			check(failed == 0, QString("%1 camera-facing nodes checked, %2 skipped, %3 failed").arg(checked).arg(skipped).arg(failed));
 		} else if (command == "layers") {
 			if (!active->mesh) {
 				log("FAIL", "nothing is shown (wait first)");

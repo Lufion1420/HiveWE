@@ -172,6 +172,8 @@ private:
 	QString qa_browser_wait;
 	bool qa_wait_preview = false;
 	QString qa_browser_settings;
+	/// tab-float / tab-dock: the dock area the floated tab came from.
+	QPointer<ads::CDockAreaWidget> qa_float_home;
 	// browser-browse
 	QString qa_browse_step;
 	int qa_browse_left = 0;
