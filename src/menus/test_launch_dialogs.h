@@ -16,6 +16,8 @@ class QPushButton;
 namespace test_launch::setting {
 /// "program" for another program, anything else (also missing) for Warcraft III.
 inline constexpr const char* with = "testWith";
+/// Hidden, no Settings field: when set, the main.js that runs a VS Code project instead of the installed WarMash extension's.
+inline constexpr const char* vscode_cli = "testVscodeCli";
 inline constexpr const char* program = "testProgram";
 /// One argument per line.
 inline constexpr const char* arguments = "testProgramArguments";
@@ -93,6 +95,26 @@ QMessageBox* program_not_found_box(QWidget* parent, const QString& program);
 QMessageBox* folder_not_found_box(QWidget* parent, const QString& folder);
 QMessageBox* start_failed_box(QWidget* parent, const QString& program, const QString& system_error);
 QMessageBox* stopped_early_box(QWidget* parent, const QString& program_name, int seconds, int exit_code, const QString& output);
+
+/// A path or a line of program output as the project boxes below show it: without control characters, a word longer than a line broken,
+/// and shortened with "..." (a path in the middle, a message at its end), so no outside text makes a box larger than the screen.
+QString shown_path(const QString& path);
+QString shown_message(const QString& message);
+
+/// The "Test Map" windows of a VS Code project. Only warmash_path_box has "Open Settings"; every other one has "Close" as its default.
+/// The run ended with an error. `location` ("file:line:column") may be empty. No details button when `output` is empty.
+QMessageBox* project_failed_box(QWidget* parent, const QString& location, const QString& message, const QString& output);
+/// Exit code 2: the extension did not understand the command.
+QMessageBox* project_refused_box(QWidget* parent, const QString& cli, const QString& output);
+QMessageBox* project_running_box(QWidget* parent);
+/// `reason`: the sentence below the path of the project file.
+QMessageBox* project_file_box(QWidget* parent, const QString& file, const QString& reason);
+QMessageBox* node_not_found_box(QWidget* parent);
+QMessageBox* node_too_old_box(QWidget* parent, const QString& version, const QString& node);
+QMessageBox* extension_not_found_box(QWidget* parent);
+QMessageBox* no_command_line_box(QWidget* parent, const QString& cli);
+QMessageBox* project_path_box(QWidget* parent, const QString& folder);
+QMessageBox* warmash_path_box(QWidget* parent, const QString& folder);
 
 /// QA captures only: shows the box of the mockup state "f1", "f1-empty", "f2", "f3" or "f4" (details open) with sample values.
 QMessageBox* qa_show_failure_box(QWidget* parent, const QString& state);

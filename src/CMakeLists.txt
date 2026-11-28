@@ -131,7 +131,8 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"model_editor/preview_overlay.ixx"
 	"base/tileset_change.ixx"
 	"base/test_launch.ixx"
-	
+	"base/vscode_project.ixx"
+
 	"test.ixx"
 	"object_editor/ability_list_editor.ixx"
 )

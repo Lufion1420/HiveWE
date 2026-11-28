@@ -111,6 +111,7 @@ import ProtectionPipeline;
 import MapBackup;
 import MapArchiveExport;
 import TestLaunch;
+import VscodeProject;
 
 namespace fs = std::filesystem;
 
@@ -129,6 +130,97 @@ QString display_path(const fs::path& path) {
 /// The system's text for a Windows error code, without the trailing line break.
 QString windows_error_text(const std::uint32_t code) {
 	return QString::fromLocal8Bit(std::system_category().message(static_cast<int>(code))).trimmed();
+}
+
+/// The sentence of the box about a warcraft.json that cannot be used.
+QString project_file_reason(const vscode_project::BrokenProject& broken) {
+	using vscode_project::Problem;
+	switch (broken.problem) {
+		case Problem::cannot_read:
+			return "It cannot be read: " + QString::fromStdWString(broken.system_error);
+		case Problem::too_large:
+			return "It cannot be read: It is larger than 1 MiB.";
+		case Problem::invalid_json:
+			return broken.line ? "It is not valid JSON (line " + QString::number(*broken.line) + ")." : QString("It is not valid JSON.");
+		case Problem::too_deep:
+			return "It is not valid JSON.";
+		case Problem::not_an_object:
+		case Problem::no_mapdir:
+			break;
+	}
+	return "It has no \"mapdir\" entry.";
+}
+
+/// Test Map on a map of a VS Code project, before anything is started: the command that runs the project, or the box that says why it is
+/// not run. `detection` is not NoProject.
+std::expected<test_launch::Command, QMessageBox*> plan_project_run(
+	QWidget* parent, const vscode_project::Detection& detection, const test_launch::WarmashSetup& warmash
+) {
+	if (const auto* broken = std::get_if<vscode_project::BrokenProject>(&detection)) {
+		return std::unexpected(test_launch::project_file_box(
+			parent, display_path(broken->root / vscode_project::file_name), project_file_reason(*broken)
+		));
+	}
+	const fs::path& root = std::get<vscode_project::Project>(detection).root;
+	const auto variable = [](const char* name) { return qEnvironmentVariable(name).toStdWString(); };
+
+	fs::path program_files = variable("ProgramW6432");
+	if (program_files.empty()) {
+		program_files = variable("ProgramFiles");
+	}
+	const auto node = test_launch::find_node(variable("PATH"), program_files, test_launch::program_exists);
+	if (!node) {
+		return std::unexpected(test_launch::node_not_found_box(parent));
+	}
+	auto version = test_launch::read_exe_version(node->wstring());
+	if (HiveWE::qa_offscreen && !HiveWE::qa_node_version.isEmpty()) {
+		const QStringList parts = HiveWE::qa_node_version.split('.');
+		version = test_launch::ExeVersion {
+			.product_name = L"Node.js",
+			.major = parts.value(0).toInt(),
+			.minor = parts.value(1).toInt(),
+			.patch = parts.value(2).toInt(),
+		};
+	}
+	if (version && test_launch::is_node_too_old(version->product_name, version->major)) {
+		const QString number = QString("%1.%2.%3").arg(version->major).arg(version->minor).arg(version->patch);
+		return std::unexpected(test_launch::node_too_old_box(parent, number, display_path(*node)));
+	}
+
+	std::optional<fs::path> cli;
+	if (const QString chosen = QSettings().value(test_launch::setting::vscode_cli).toString(); !chosen.isEmpty()) {
+		cli = test_launch::path_from_text(chosen.toStdWString()).make_preferred();
+	} else {
+		cli = test_launch::find_extension_cli(
+			test_launch::vscode_extensions_folder(variable("VSCODE_EXTENSIONS"), variable("USERPROFILE"))
+		);
+	}
+	if (!cli) {
+		return std::unexpected(test_launch::extension_not_found_box(parent));
+	}
+
+	const auto java_receives = [](const std::wstring& path) {
+		return test_launch::fits_code_page(path, HiveWE::qa_offscreen ? HiveWE::qa_java_code_page : 0);
+	};
+	const auto problem
+		= test_launch::find_run_problem(*node, *cli, root, warmash.warmash_folder, warmash.java_home, java_receives);
+	if (!problem) {
+		return test_launch::project_command(*node, *cli, root, warmash.warmash_folder, warmash.java_home);
+	}
+	switch (*problem) {
+		case test_launch::RunProblem::node_not_found:
+			return std::unexpected(test_launch::node_not_found_box(parent));
+		case test_launch::RunProblem::cli_not_found:
+			return std::unexpected(test_launch::no_command_line_box(parent, display_path(*cli)));
+		case test_launch::RunProblem::project_path_unreadable:
+			return std::unexpected(test_launch::project_path_box(parent, display_path(root)));
+		case test_launch::RunProblem::warmash_path_unreadable:
+			return std::unexpected(test_launch::warmash_path_box(parent, display_path(warmash.warmash_folder)));
+		case test_launch::RunProblem::command_too_long:
+			break;
+	}
+	constexpr std::uint32_t filename_exceeds_range = 206; // ERROR_FILENAME_EXCED_RANGE
+	return std::unexpected(test_launch::start_failed_box(parent, display_path(*node), windows_error_text(filename_exceeds_range)));
 }
 
 /// Export MPQ's result dialog for map_archive::write. `script_not_updated`: the save before the export could not generate the map
@@ -1355,6 +1447,11 @@ void HiveWE::play_test() {
 	if (!map) {
 		return;
 	}
+	// Before the save: the running game reads the map from this folder.
+	if (project_run_uses_open_map()) {
+		show_test_failure(test_launch::project_running_box(this));
+		return;
+	}
 	const bool another_program = QSettings().value(test_launch::setting::with).toString() == "program";
 	// A script that cannot be updated leaves an old or no script in the map, so nothing is started. The save's script error
 	// dialog says so, which keeps it to one dialog.
@@ -1398,6 +1495,24 @@ void HiveWE::start_test_program() {
 		.arguments = text(test_launch::setting::arguments),
 		.folder = test_launch::path_from_text(text(test_launch::setting::folder)),
 	};
+
+	// Settings that run WarMash, on a map of a VS Code project: the extension runs the project. Everything else goes on below.
+	if (const auto warmash = test_launch::recognise_warmash(program)) {
+		const auto detection = vscode_project::find_project(map->filesystem_path);
+		if (!std::holds_alternative<vscode_project::NoProject>(detection)) {
+			const auto run = plan_project_run(this, detection, *warmash);
+			if (!run) {
+				show_test_failure(run.error());
+				return;
+			}
+			QStringList arguments;
+			for (const std::wstring& argument : run->arguments) {
+				arguments << QString::fromStdWString(argument);
+			}
+			start_project_run(display_path(run->program), arguments, display_path(run->directory));
+			return;
+		}
+	}
 
 	const auto command = test_launch::prepare(program, test_launch::map_argument(map->filesystem_path));
 	if (!command) {
@@ -1443,6 +1558,65 @@ void HiveWE::start_test_program() {
 			));
 		}
 	});
+}
+
+bool HiveWE::project_run_uses_open_map() const {
+	if (project_runs.empty() || map->filesystem_path.empty()) {
+		return false;
+	}
+	const fs::path folder = test_launch::map_argument(map->filesystem_path);
+	return std::ranges::any_of(project_runs, [&](const auto& run) {
+		std::error_code ec;
+		return fs::equivalent(folder, run.second, ec);
+	});
+}
+
+void HiveWE::start_project_run(const QString& program, const QStringList& arguments, const QString& directory) {
+	if (qa_offscreen) {
+		// As for another program: QA runs start only the hook's own stand-in.
+		qa_program_launches << (QStringList { program, directory } + arguments);
+		if (program != qa_runnable_program) {
+			return;
+		}
+	}
+
+	const int run = ++last_project_run;
+	project_runs.emplace_back(run, test_launch::map_argument(map->filesystem_path));
+	// The end may arrive much later, with another map open: nothing of the map is used then.
+	test_launch::start_program(
+		program, arguments, directory,
+		[window = QPointer<HiveWE>(this), run, program, cli = arguments.value(0)](const test_launch::ProgramEnd& end) {
+			if (!window) {
+				return;
+			}
+			std::erase_if(window->project_runs, [run](const auto& running) { return running.first == run; });
+			if (qa_offscreen) {
+				qa_program_ends << (end.start_error.isEmpty() ? "exit " + QString::number(end.exit_code) : "failed " + end.start_error);
+			}
+			if (!end.start_error.isEmpty()) {
+				window->show_test_failure(test_launch::start_failed_box(window, program, end.start_error));
+				return;
+			}
+			if (end.exit_code == 0) {
+				return;
+			}
+			// The extension prints UTF-8; the tail may begin inside a line.
+			const QString output = QString::fromStdString(end.output_bytes);
+			if (end.exit_code == 2) {
+				window->show_test_failure(test_launch::project_refused_box(window, cli, output));
+				return;
+			}
+			QString location;
+			QString message;
+			if (const auto error = test_launch::last_cli_error(end.output_bytes)) {
+				location = QString::fromStdString(error->location);
+				message = QString::fromStdString(error->message);
+			} else {
+				message = QString::fromStdString(test_launch::project_failure_text(end.output_bytes, end.exit_code));
+			}
+			window->show_test_failure(test_launch::project_failed_box(window, location, message, output));
+		}
+	);
 }
 
 void HiveWE::show_test_failure(QMessageBox* box) {
@@ -6471,8 +6645,8 @@ void HiveWE::run_qa_test_map_check() {
 
 	// Everything below works on copies in a temporary folder; backups and the generated input.lua go there too.
 	const auto temp = std::make_shared<QTemporaryDir>();
-	QTimer::singleShot(300000, this, [temp]() {
-		std::println("FAIL the Test Map check did not finish within 300 s: a dialog is probably blocking (sandbox was {})", temp->path().toStdString());
+	QTimer::singleShot(420000, this, [temp]() {
+		std::println("FAIL the Test Map check did not finish within 420 s: a dialog is probably blocking (sandbox was {})", temp->path().toStdString());
 		std::fflush(stdout);
 		temp->remove(); // _Exit runs no destructors
 		std::_Exit(3);
@@ -6779,7 +6953,11 @@ void HiveWE::run_qa_test_map_check() {
 			open_map(program_map);
 			qa_test_program_checks(
 				*this, root, program_map, [&](const bool passed, const QString& text) { return check(passed, text); },
-				[&](const fs::path& folder) { open_map(folder); }
+				[&](const fs::path& folder) { open_map(folder); },
+				[&]() {
+					const Run run = test_map();
+					return run.watch->titles.isEmpty() ? run.launches : QStringList();
+				}
 			);
 		}
 

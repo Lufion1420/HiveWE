@@ -52,7 +52,7 @@ paths:
 - HD rendering in offscreen hooks follows `HKCU\Software\HiveWE\HiveWE` value `hd`; restore it after the run. Hook script steps are separated by `;`.
 - Model Editor Save MDX is a modal `QFileDialog`, not drivable offscreen: cover the save path with an in-process test.
 - Storm VFX (the user's converted Naruto Storm effects, read only, in the Desktop folder `Model -Conversions WIP\Storm_VFX`) use no particles or ribbons. The measured brief and acceptance set are linked in the notes of Asana ticket 1220963798672494.
-- To compare with the Storm VFX preview GIFs: orthographic, pitch 56, yaw 0, background 0.18, a 184-unit figure at screen-left (defaults of `vfx_gif.py`, renderer `vfx_preview.py`, in `C:\Users\mauri\Desktop\Model -Conversions WIP\scripts\tools\vfx\`, read only).
+- To compare with the Storm VFX preview GIFs: orthographic, pitch 56, yaw 0, background 0.18, a 184-unit figure at screen-left (defaults of `vfx_gif.py`, renderer `vfx_preview.py`, in `C:\Users\mauri\Desktop\Model -Conversions WIP\scripts\tools\vfx\`, read only). Single effects can differ: see the GIF bullet in `.claude/tools/ui-capture/README.md`.
 
 ## Bug-fix order
 

@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace {
-constexpr DWORD longest_wait_ms = 30'000;
+constexpr DWORD longest_wait_ms = 60'000;
 
 std::string utf8(const std::wstring_view text) {
 	if (text.empty()) {
@@ -59,20 +59,34 @@ std::string report(const std::vector<std::wstring>& arguments) {
 	text += "pid=" + std::to_string(GetCurrentProcessId()) + "\n";
 	return text;
 }
+
+std::wstring utf16(const std::string_view text) {
+	if (text.empty()) {
+		return {};
+	}
+	const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+	std::wstring result(static_cast<size_t>(size), L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), size);
+	return result;
 }
 
-int run_qa_test_stub() {
+/// The program's own arguments, without its name. Empty optional when Windows cannot split the command line.
+std::optional<std::vector<std::wstring>> own_arguments() {
 	int count = 0;
 	wchar_t** values = CommandLineToArgvW(GetCommandLineW(), &count);
 	if (!values) {
-		return 2;
+		return std::nullopt;
 	}
-	const std::vector<std::wstring> arguments(values + std::min(count, 1), values + count);
+	std::vector<std::wstring> arguments(values + std::min(count, 1), values + count);
 	LocalFree(values);
+	return arguments;
+}
 
+/// `arguments` are the ones "report=" lists.
+int run_commands(const std::vector<std::wstring>& commands, const std::vector<std::wstring>& arguments) {
 	int failed_prints = 0;
 	int exit_code = 0;
-	for (const std::wstring& argument : arguments) {
+	for (const std::wstring& argument : commands) {
 		const size_t equals = argument.find(L'=');
 		if (equals == std::wstring::npos) {
 			continue;
@@ -115,4 +129,41 @@ int run_qa_test_stub() {
 		}
 	}
 	return exit_code;
+}
+}
+
+int run_qa_test_stub() {
+	const auto arguments = own_arguments();
+	return arguments ? run_commands(*arguments, *arguments) : 2;
+}
+
+std::optional<int> run_qa_node_stub() {
+	std::wstring program(32'768, L'\0');
+	program.resize(GetModuleFileNameW(nullptr, program.data(), static_cast<DWORD>(program.size())));
+	const size_t separator = program.find_last_of(L"\\/");
+	if (separator == std::wstring::npos || _wcsicmp(program.c_str() + separator + 1, L"node.exe") != 0) {
+		return std::nullopt;
+	}
+	const std::wstring script = program + L".qa-stub";
+	const HANDLE file = CreateFileW(script.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) {
+		return std::nullopt;
+	}
+	std::string content(64 * 1024, '\0');
+	DWORD size = 0;
+	const bool read = ReadFile(file, content.data(), static_cast<DWORD>(content.size()), &size, nullptr);
+	CloseHandle(file);
+	const auto arguments = own_arguments();
+	if (!read || !arguments) {
+		return 2;
+	}
+	content.resize(size);
+
+	std::vector<std::wstring> commands;
+	for (size_t start = 0; start < content.size();) {
+		const size_t end = std::min(content.find('\n', start), content.size());
+		commands.push_back(utf16(std::string_view(content).substr(start, end - start)));
+		start = end + 1;
+	}
+	return run_commands(commands, *arguments);
 }

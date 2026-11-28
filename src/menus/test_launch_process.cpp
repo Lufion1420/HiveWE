@@ -8,6 +8,7 @@
 #include <QThread>
 #include <QTimer>
 #include <qt_windows.h>
+#include <winver.h>
 
 #include <memory>
 #include <utility>
@@ -108,6 +109,80 @@ QString system_error_text(QString error, const QString& program) {
 }
 
 namespace test_launch {
+std::optional<ExeVersion> read_exe_version(const std::wstring& program) {
+	// A bare name would be looked up in the system folders.
+	constexpr DWORD max_resource_bytes = 4 * 1024 * 1024;
+	if (!std::filesystem::path(program).is_absolute()) {
+		return std::nullopt;
+	}
+	DWORD ignored = 0;
+	const DWORD size = GetFileVersionInfoSizeW(program.c_str(), &ignored);
+	if (size == 0 || size > max_resource_bytes) {
+		return std::nullopt;
+	}
+	std::vector<std::byte> data(size);
+	if (!GetFileVersionInfoW(program.c_str(), 0, size, data.data())) {
+		return std::nullopt;
+	}
+	void* value = nullptr;
+	UINT length = 0;
+	if (!VerQueryValueW(data.data(), L"\\", &value, &length) || length < sizeof(VS_FIXEDFILEINFO)) {
+		return std::nullopt;
+	}
+	const VS_FIXEDFILEINFO fixed = *static_cast<const VS_FIXEDFILEINFO*>(value);
+	if (fixed.dwSignature != VS_FFI_SIGNATURE) {
+		return std::nullopt;
+	}
+	ExeVersion version {
+		.product_name = {},
+		.major = HIWORD(fixed.dwProductVersionMS),
+		.minor = LOWORD(fixed.dwProductVersionMS),
+		.patch = HIWORD(fixed.dwProductVersionLS),
+	};
+
+	// The name is stored per language; the first language that has one counts.
+	struct Translation {
+		WORD language;
+		WORD code_page;
+	};
+	if (VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", &value, &length)) {
+		const auto* translations = static_cast<const Translation*>(value);
+		for (UINT i = 0; i < length / sizeof(Translation) && version.product_name.empty(); ++i) {
+			const std::wstring key
+				= std::format(L"\\StringFileInfo\\{:04x}{:04x}\\ProductName", translations[i].language, translations[i].code_page);
+			void* text = nullptr;
+			UINT characters = 0;
+			if (VerQueryValueW(data.data(), key.c_str(), &text, &characters) && characters > 0) {
+				const auto* start = static_cast<const wchar_t*>(text);
+				version.product_name.assign(start, std::find(start, start + characters, L'\0'));
+			}
+		}
+	}
+	return version;
+}
+
+bool fits_code_page(const std::wstring& text, unsigned int code_page) {
+	if (text.empty()) {
+		return true;
+	}
+	if (text.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() / 4)) {
+		return false;
+	}
+	if (code_page == CP_ACP) {
+		code_page = GetACP();
+	}
+	// UTF-8 takes neither the flag nor the "used a default character" answer; it only fails for a lone surrogate.
+	const bool utf8 = code_page == CP_UTF8;
+	const DWORD flags = utf8 ? WC_ERR_INVALID_CHARS : WC_NO_BEST_FIT_CHARS;
+	const int length = static_cast<int>(text.size());
+	std::string bytes(text.size() * 4, '\0');
+	BOOL used_default = FALSE;
+	const int written = WideCharToMultiByte(
+		code_page, flags, text.data(), length, bytes.data(), static_cast<int>(bytes.size()), nullptr, utf8 ? nullptr : &used_default
+	);
+	return written > 0 && !used_default;
+}
+
 void start_program(
 	const QString& program, const QStringList& arguments, const QString& directory, std::function<void(const ProgramEnd&)> ended
 ) {
@@ -141,7 +216,10 @@ void start_program(
 		const std::chrono::milliseconds running(clock->elapsed());
 		reader->stop();
 		pipe->drain();
-		report(ProgramEnd { .start_error = {}, .exit_code = exit_code, .running = running, .output = decode_output(pipe->tail.text()) });
+		const std::string tail = pipe->tail.text();
+		report(ProgramEnd {
+			.start_error = {}, .exit_code = exit_code, .running = running, .output = decode_output(tail), .output_bytes = tail
+		});
 		process->deleteLater();
 	});
 	QObject::connect(process, &QProcess::errorOccurred, process, [process, reader, program, report](const QProcess::ProcessError error) {

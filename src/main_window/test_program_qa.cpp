@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QLabel>
 #include <QLineEdit>
 #include <QList>
 #include <QMessageBox>
@@ -31,6 +32,7 @@
 #include "menus/settings_editor.h"
 #include "menus/test_launch_dialogs.h"
 #include "hivewe.h"
+#include "theme.h"
 
 import std;
 import TestLaunch;
@@ -181,7 +183,7 @@ QList<SettingsEditor*> open_editors(const HiveWE& window) {
 
 void qa_test_program_checks(
 	HiveWE& window, const fs::path& root, const fs::path& map_folder, const std::function<bool(bool, const QString&)>& check,
-	const std::function<void(const fs::path&)>& open_map
+	const std::function<void(const fs::path&)>& open_map, const std::function<QStringList()>& test_warcraft
 ) {
 	if (!HiveWE::qa_offscreen) {
 		return;
@@ -916,6 +918,617 @@ void qa_test_program_checks(
 		HiveWE::qa_runnable_program = path_text(stub);
 	}
 
+	// --- A VS Code project: node runs the WarMash extension ------------------------------------------------------------------------------
+	// Java, WarMash and the extension are empty files in the sandbox, node.exe is the stand-in. The environment variables the search reads
+	// point into the sandbox too, so neither the real Node.js nor the real VS Code folder is looked at.
+	const fs::path tools = (root / L"project tools").make_preferred();
+	const fs::path projects = (root / L"projects").make_preferred();
+	const fs::path node_folder = (stub_folder / L"nodejs").make_preferred();
+	const fs::path node = node_folder / L"node.exe";
+	const fs::path node_script = node_folder / L"node.exe.qa-stub";
+	fs::remove_all(node_folder, ec);
+	fs::create_directories(node_folder, ec);
+	bool node_made = !ec;
+	for (const auto& entry : fs::directory_iterator(stub_folder, ec)) {
+		if (entry.path().extension() == L".dll") {
+			std::error_code link_ec;
+			fs::create_hard_link(entry.path(), node_folder / entry.path().filename(), link_ec);
+			if (link_ec) {
+				fs::copy_file(entry.path(), node_folder / entry.path().filename(), link_ec);
+			}
+			node_made = node_made && !link_ec;
+		}
+	}
+	fs::copy_file(stub, node, copy_ec);
+	if (!check(node_made && !copy_ec, "project: the stand-in for node.exe was made: " + path_text(node))) {
+		return;
+	}
+	const auto node_does = [&](const QStringList& commands) { write_file(node_script, commands.join('\n').toStdString()); };
+
+	const auto make_java_home = [&](const fs::path& home, const std::string& version) {
+		write_file(home / "bin" / "javaw.exe", "x");
+		write_file(home / "release", "JAVA_VERSION=\"" + version + "\"\n");
+		return fs::path(home / "bin" / "javaw.exe").make_preferred();
+	};
+	const fs::path jdk = tools / L"jdk 21 (x64) & more";
+	const fs::path javaw = make_java_home(jdk, "21.0.4");
+	const fs::path javaw17 = make_java_home(tools / L"jdk 17", "17.0.2");
+	const auto make_warmash = [&](const fs::path& folder) {
+		write_file(folder / "desktop" / "build" / "install" / "warsmash" / "lib" / "desktop-1.0.jar", "x");
+		std::error_code folder_ec;
+		fs::create_directories(folder / "core" / "assets", folder_ec);
+		return fs::path(folder).make_preferred();
+	};
+	const fs::path warmash = make_warmash(tools / L"-War Mash &^%!()=;,' Über");
+	const fs::path warmash_unreadable = make_warmash(tools / L"游戏 WarMash");
+
+	const auto make_extensions = [](const fs::path& folder, const std::string& version, const bool with_cli) {
+		const std::string name = "warmash.warmash-vscode-" + version;
+		write_file(folder / "extensions.json",
+				   R"([{"identifier":{"id":"warmash.warmash-vscode"},"version":")" + version + R"(","relativeLocation":")" + name + R"("}])");
+		const fs::path cli = fs::path(folder / name / "dist" / "cli" / "main.js").make_preferred();
+		if (with_cli) {
+			write_file(cli, "// never run");
+		} else {
+			std::error_code folder_ec;
+			fs::create_directories(folder / name, folder_ec);
+		}
+		return cli;
+	};
+	const fs::path extensions = tools / L"extensions 地图";
+	const fs::path cli = make_extensions(extensions, "0.2.0", true);
+	const fs::path old_extensions = tools / L"old extensions";
+	const fs::path old_cli = make_extensions(old_extensions, "0.1.0", false);
+	const fs::path profile = tools / L"profile Über";
+	const fs::path profile_cli = make_extensions(profile / ".vscode" / "extensions", "0.2.0", true);
+	const fs::path no_extensions = tools / L"no extensions";
+	const fs::path empty_folder = tools / L"empty program files";
+	const fs::path override_cli = fs::path(tools / L"cli override" / L"main.js").make_preferred();
+	write_file(override_cli, "// never run");
+	fs::create_directories(no_extensions, ec);
+	fs::create_directories(empty_folder, ec);
+
+	/// Environment variables and QA answers changed below; put back when this function ends.
+	struct Environment {
+		std::vector<std::pair<std::wstring, std::wstring>> before;
+		void set(const wchar_t* name, const std::wstring& value) {
+			if (std::ranges::none_of(before, [name](const auto& saved) { return saved.first == name; })) {
+				before.emplace_back(name, qEnvironmentVariable(QString::fromWCharArray(name).toLatin1().constData()).toStdWString());
+			}
+			_wputenv_s(name, value.c_str());
+		}
+		~Environment() {
+			for (const auto& [name, value] : before) {
+				_wputenv_s(name.c_str(), value.c_str());
+			}
+			HiveWE::qa_java_code_page = 0;
+			HiveWE::qa_node_version.clear();
+		}
+	} environment;
+	const std::wstring usual_path = L"relative\\nodejs;.;;\\\\server\\nodejs;" + node_folder.native();
+	environment.set(L"PATH", usual_path);
+	environment.set(L"ProgramW6432", empty_folder.native());
+	environment.set(L"ProgramFiles", empty_folder.native());
+	environment.set(L"VSCODE_EXTENSIONS", extensions.native());
+	environment.set(L"USERPROFILE", profile.native());
+	// The same on every computer: the folders given to Java are checked against the Western European code page.
+	HiveWE::qa_java_code_page = 1252;
+	HiveWE::qa_node_version.clear();
+	QSettings().remove(setting::vscode_cli);
+
+	const auto extensions_in_sandbox = [&]() {
+		const fs::path folder = test_launch::vscode_extensions_folder(
+			fs::path(qEnvironmentVariable("VSCODE_EXTENSIONS").toStdWString()), fs::path(qEnvironmentVariable("USERPROFILE").toStdWString())
+		);
+		return path_text(folder).startsWith(path_text(root) + "\\");
+	};
+	if (!check(extensions_in_sandbox(), "project: the VS Code extensions folder of this run is in the sandbox")) {
+		return;
+	}
+
+	const auto use_warmash = [&](const fs::path& java, const fs::path& folder) {
+		const test_launch::Program preset = test_launch::warmash_preset(java, folder);
+		QSettings settings;
+		settings.setValue(setting::with, "program");
+		settings.setValue(setting::program, path_text(preset.program));
+		settings.setValue(setting::arguments, QString::fromStdWString(preset.arguments));
+		settings.setValue(setting::folder, path_text(preset.folder));
+	};
+	/// What "Another program" starts for a WarMash preset without the project run.
+	const auto preset_launch = [&](const fs::path& java, const fs::path& folder, const fs::path& map_path) {
+		return QStringList { path_text(java), path_text(folder / "core" / "assets"), "-Xmx6g", "-cp",
+							 path_text(folder / "desktop" / "build" / "install" / "warsmash" / "lib" / "*"),
+							 "com.etheller.warsmash.desktop.DesktopLauncher", "-window", "-loadfile", path_text(map_path) };
+	};
+	const auto project_launch = [&](const fs::path& node_path, const fs::path& cli_path, const fs::path& project) {
+		return QStringList { path_text(node_path), path_text(project), path_text(cli_path), "run", "--project=" + path_text(project),
+							 "--warmash=" + path_text(warmash), "--java-home=" + path_text(jdk) };
+	};
+	const auto launched_only = [](const QStringList& expected) {
+		return HiveWE::qa_program_launches == QList<QStringList> { expected } && HiveWE::qa_game_launches.isEmpty();
+	};
+	const auto nothing_launched = []() { return HiveWE::qa_program_launches.isEmpty() && HiveWE::qa_game_launches.isEmpty(); };
+
+	/// A project folder with a map in it.
+	const auto make_project = [&](const fs::path& folder, const std::string_view json) {
+		std::error_code project_ec;
+		fs::create_directories(folder, project_ec);
+		fs::copy(fs::path("data") / "test map", folder / "map.w3x", fs::copy_options::recursive, project_ec);
+		write_file(folder / "warcraft.json", json);
+		return check(!project_ec, "project: a project was made: " + path_text(folder));
+	};
+	constexpr std::string_view good_json = R"({"name":"arena","mapdir":"map.w3x"})";
+	const fs::path special = projects / L"-My project Über & ^ % ! ( ) = ; , '";
+	const fs::path arena = projects / L"arena";
+	const fs::path broken = projects / L"broken";
+	const fs::path unreadable = projects / L"竞技场 project";
+	const fs::path plain_map = projects / L"plain" / L"map.w3x";
+	if (!make_project(special, "\xEF\xBB\xBF{\"mapdir\":\"./MAP.W3X/\"}") || !make_project(arena, good_json)
+		|| !make_project(broken, good_json) || !make_project(unreadable, good_json) || !make_project(plain_map.parent_path(), good_json)) {
+		return;
+	}
+	fs::remove(plain_map.parent_path() / "warcraft.json", ec);
+
+	// --- Captures of every box, in all four themes --------------------------------------------------------------------------------------
+	const fs::path captures = script_out.empty() ? fs::path() : fs::absolute(script_out).parent_path() / L"captures";
+	if (!captures.empty()) {
+		fs::create_directories(captures, ec);
+	}
+	QStringList captured;
+	const auto capture = [&](const QPointer<QMessageBox>& box, const QString& state) {
+		if (captures.empty() || !box) {
+			return;
+		}
+		const QString theme_before = theme::current();
+		bool saved = true;
+		bool fits = true;
+		for (const QString& name : { QString("Dark"), QString("Light"), theme::flat_dark, theme::flat_light }) {
+			const QString error = theme::apply(name);
+			// Shown again, so the box takes the size its new font needs.
+			box->hide();
+			pump();
+			box->show();
+			pump();
+			const QString file = path_text(captures / to_path(state + "-" + QString(name).replace(' ', '-').toLower() + ".png"));
+			saved = saved && error.isEmpty() && box->grab().save(file);
+			// The text is whole: no word is wider than the label and the label is as high as its text.
+			const auto* label = box->findChild<QLabel*>("qt_msgbox_label");
+			fits = fits && box->width() <= 1100 && box->height() <= 800 && off_screen(box) && label
+				&& label->minimumSizeHint().width() <= label->width() && label->heightForWidth(label->width()) <= label->height();
+		}
+		theme::apply(theme_before);
+		box->hide();
+		pump();
+		box->show();
+		pump();
+		captured << state;
+		check(saved && fits, "capture: " + state + " in four themes, off screen and no larger than a screen ("
+				  + QString::number(box->width()) + "x" + QString::number(box->height()) + ")");
+	};
+
+	const auto button_texts = [](const QMessageBox* box) {
+		QStringList texts;
+		for (const QAbstractButton* button : box->buttons()) {
+			texts << button->text();
+		}
+		texts.sort();
+		return texts;
+	};
+	/// The one open box has this icon and text, these buttons, "Close" (or "Open Settings") as default and Close for Escape.
+	const auto expect_box = [&](const QString& name, const QPointer<QMessageBox>& box, const QMessageBox::Icon icon, const QString& text,
+								QStringList buttons, const int alerts_before) {
+		buttons.sort();
+		const QString default_text = buttons.contains("Open Settings") ? "Open Settings" : "Close";
+		const bool right = box && box->icon() == icon && box->textFormat() == Qt::PlainText && box->text() == text
+			&& button_texts(box) == buttons && box->defaultButton() && box->defaultButton()->text() == default_text && box->escapeButton()
+			&& box->escapeButton()->text() == "Close" && off_screen(box) && HiveWE::qa_silenced_alerts > alerts_before;
+		return check(right, "project box " + name
+						 + (right ? QString()
+								  : ": got " + (box ? box->text() + " [" + button_texts(box).join(", ") + "]" : QString("no single box"))));
+	};
+	const QString failed = "The map was saved, but the project run failed.\n\n";
+	const QString not_run = "The map was saved, but the project was not run.\n\n";
+	const QStringList with_details { "Show Details...", "Close" };
+	const QStringList close_only { "Close" };
+
+	// --- The accepted run ---------------------------------------------------------------------------------------------------------------
+	HiveWE::qa_runnable_program = path_text(node);
+	use_warmash(javaw, warmash);
+	// Opened with a backslash at the end, which no argument may keep.
+	open_map(special / L"map.w3x" / L"");
+	{
+		const fs::path report = tools / L"special report.txt";
+		node_does({ "report=" + path_text(report), "sleep=500", "exit=0" });
+		test_map();
+		const QStringList expected = project_launch(node, cli, special);
+		check(launched_only(expected),
+			  "project: node is started in the project folder with the command line, the project, WarMash and Java, each one argument: "
+				  + HiveWE::qa_program_launches.value(0).join(" | "));
+		check(ended(1) && HiveWE::qa_program_ends == QStringList { "exit 0" } && no_box_after_end(),
+			  "project: exit code 0 after half a second shows nothing");
+		const QStringList lines = read_file(report).split('\n', Qt::SkipEmptyParts);
+		QStringList received;
+		for (const QString& line : lines) {
+			if (line.startsWith("arg=")) {
+				received << line.mid(4);
+			}
+		}
+		check(received == expected.mid(2), "project: node got exactly these arguments: " + received.join(" | "));
+		check(lines.contains("cwd=" + path_text(special)), "project: it ran in the project folder");
+		check(lines.contains("console_visible=0") && lines.contains("console_processes=1"), "project: no console window");
+	}
+
+	// --- Runs that end late, with other maps open by then -------------------------------------------------------------------------------
+	{
+		const fs::path first = tools / L"late first.txt";
+		const fs::path second = tools / L"late second.txt";
+		node_does({ "report=" + path_text(first), "sleep=12000", "exit=0" });
+		test_map();
+		check(wait_until([&]() { return file_exists(first); }, 30'000), "project: a run that will end with 0 after 12 s is running");
+		open_map(arena / L"map.w3x");
+		node_does({ "report=" + path_text(second), "sleep=12000",
+					"print=error: src/main.lua:3:5: syntax error: unexpected symbol near '='", "print=Run failed.", "exit=1" });
+		HiveWE::qa_program_launches.clear();
+		const int alerts = HiveWE::qa_silenced_alerts;
+		window.play_test();
+		check(launched_only(project_launch(node, cli, arena)) && failure_boxes().isEmpty(),
+			  "project: while one project runs, another one is started");
+		check(wait_until([&]() { return file_exists(second); }, 30'000), "project: it is running");
+		open_map(plain_map);
+		check(ended(2), "project: both runs ended, with a third map open");
+		pump_for(300);
+		const auto box = next_box();
+		expect_box("F5a: exit code 1 after 12 s, file and line (exit code 0 after 12 s shows nothing)", box, QMessageBox::Warning,
+				   failed + "src/main.lua:3:5\nsyntax error: unexpected symbol near '='", with_details, alerts);
+		check(box && box->detailedText() == "error: src/main.lua:3:5: syntax error: unexpected symbol near '='\nRun failed.",
+			  "project box F5a: Details is the output");
+		capture(box, "f5a");
+		if (box) {
+			if (QAbstractButton* details = button_with_text(box, "Show Details...")) {
+				details->click();
+				pump();
+			}
+			const auto* text = box->findChild<QTextEdit*>();
+			check(box->isVisible() && text && text->isVisibleTo(box), "project box F5a: Show Details... opens them");
+		}
+		capture(box, "f5a-details");
+		press(box, "Close");
+	}
+
+	// --- A second Test Map while the project runs ---------------------------------------------------------------------------------------
+	const auto age_files = [](const fs::path& folder) {
+		const auto old = fs::file_time_type::clock::now() - std::chrono::hours(48);
+		std::vector<std::pair<fs::path, std::uintmax_t>> files;
+		std::error_code walk_ec;
+		for (const auto& entry : fs::recursive_directory_iterator(folder, walk_ec)) {
+			if (entry.is_regular_file(walk_ec)) {
+				fs::last_write_time(entry.path(), old, walk_ec);
+				files.emplace_back(entry.path(), entry.file_size(walk_ec));
+			}
+		}
+		return files;
+	};
+	const auto untouched = [](const std::vector<std::pair<fs::path, std::uintmax_t>>& files) {
+		const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(24);
+		return !files.empty() && std::ranges::all_of(files, [&](const auto& file) {
+			std::error_code file_ec;
+			return fs::last_write_time(file.first, file_ec) < yesterday && fs::file_size(file.first, file_ec) == file.second;
+		});
+	};
+	open_map(arena / L"map.w3x");
+	{
+		const fs::path report = tools / L"held report.txt";
+		const fs::path release = tools / L"release";
+		fs::remove(release, ec);
+		node_does({ "report=" + path_text(report), "waitfile=" + path_text(release), "exit=0" });
+		test_map();
+		check(wait_until([&]() { return file_exists(report); }, 30'000) && HiveWE::qa_program_ends.isEmpty(), "project: a run is held");
+		const auto files = age_files(arena / L"map.w3x");
+
+		const QString running = "WarMash is still running this project's map.\n\nClose the game, then use Test Map again.\n"
+								"Nothing was saved and nothing was started.";
+		int alerts = HiveWE::qa_silenced_alerts;
+		HiveWE::qa_program_launches.clear();
+		window.play_test();
+		auto box = next_box();
+		expect_box("F7: Test Map while the project runs", box, QMessageBox::Warning, running, close_only, alerts);
+		check(nothing_launched() && untouched(files), "project box F7: nothing was started and the map files are untouched");
+		capture(box, "f7");
+		press(box, "Close");
+
+		QSettings().setValue(setting::with, "warcraft");
+		const QStringList game = test_warcraft();
+		box = next_box();
+		check(box && box->text() == running && game.isEmpty() && untouched(files),
+			  "project box F7: also with Warcraft III chosen, nothing saved or started");
+		press(box, "Close");
+		use_warmash(javaw, warmash);
+
+		open_map(plain_map);
+		HiveWE::qa_program_launches.clear();
+		window.play_test();
+		pump_for(300);
+		check(launched_only(preset_launch(javaw, warmash, plain_map)) && failure_boxes().isEmpty(),
+			  "unchanged: a map without a project is started as before, also while a project runs: "
+				  + HiveWE::qa_program_launches.value(0).join(" | "));
+
+		// The held stand-in has read its commands.
+		open_map(special / L"map.w3x");
+		node_does({ "exit=0" });
+		HiveWE::qa_program_launches.clear();
+		window.play_test();
+		check(launched_only(project_launch(node, cli, special)) && ended(1) && no_box_after_end(),
+			  "project: another project is not blocked");
+
+		open_map(arena / L"map.w3x");
+		HiveWE::qa_program_launches.clear();
+		window.play_test();
+		box = next_box();
+		check(box && box->text() == running && nothing_launched(), "project box F7: reopened, the running project's map is still blocked");
+		press(box, "Close");
+
+		HiveWE::qa_program_ends.clear();
+		write_file(release, "go");
+		check(ended(1) && HiveWE::qa_program_ends == QStringList { "exit 0" } && no_box_after_end(), "project: the held run ends");
+		const auto before_next = age_files(arena / L"map.w3x");
+		test_map();
+		check(launched_only(project_launch(node, cli, arena)) && !untouched(before_next) && ended(1) && no_box_after_end(),
+			  "project: after the end, Test Map saves and starts again");
+	}
+
+	// --- The failed runs ----------------------------------------------------------------------------------------------------------------
+	{
+		int alerts = 0;
+		const auto fail_run = [&](const QStringList& commands) {
+			node_does(commands);
+			alerts = HiveWE::qa_silenced_alerts;
+			test_map();
+			ended(1);
+			return next_box();
+		};
+		auto box = fail_run({ "print=error: WarMash ended with exit code 1 after 612.4 s", "print=Run failed.", "exit=1" });
+		expect_box("F5b: no file named", box, QMessageBox::Warning, failed + "WarMash ended with exit code 1 after 612.4 s", with_details,
+				   alerts);
+		capture(box, "f5b");
+		press(box, "Close");
+
+		box = fail_run({ "print=something went wrong", "exit=1" });
+		expect_box("F5c: no error line", box, QMessageBox::Warning, failed + "Node.js ended with exit code 1 and gave no error line.",
+				   with_details, alerts);
+		check(box && box->detailedText() == "something went wrong", "project box F5c: Details is the output");
+		capture(box, "f5c");
+		press(box, "Close");
+
+		box = fail_run({ "exit=1" });
+		expect_box("F5c: no output, no details button", box, QMessageBox::Warning,
+				   failed + "Node.js ended with exit code 1 and gave no error line.", close_only, alerts);
+		capture(box, "f5c-no-output");
+		press(box, "Close");
+
+		box = fail_run({ "print=error: first", "print=error: war3map.lua:12: second", "exit=3" });
+		expect_box("F5: exit code 3, the last error line counts, no column", box, QMessageBox::Warning,
+				   failed + "war3map.lua:12\nsecond", with_details, alerts);
+		press(box, "Close");
+
+		box = fail_run({ "exit=-1" });
+		expect_box("F5: exit code -1 counts as a failure too", box, QMessageBox::Warning,
+				   failed + "Node.js ended with exit code -1 and gave no error line.", close_only, alerts);
+		press(box, "Close");
+
+		// 1 MiB of bytes that are not UTF-8, so the kept output begins with them.
+		box = fail_run({ "flood=1", "print=", "print=error: Über 地图 failed", "print=Run failed.", "exit=1" });
+		expect_box("F5: UTF-8 behind binary output", box, QMessageBox::Warning, failed + "Über 地图 failed", with_details, alerts);
+		check(box && box->detailedText().contains("error: Über 地图 failed"), "project box F5: Details is read as UTF-8");
+		press(box, "Close");
+
+		box = fail_run({ "print=error: " + path_text(arena) + "\\" + QString(2000, 'f') + ".lua:1:2: " + QString(3000, 'm'), "exit=1" });
+		check(box && box->text().startsWith(failed) && box->text().contains("...") && box->text().size() < 1200
+				  && box->detailedText().size() > 4000,
+			  "project box F5: a very long error line is shortened in the box and whole in Details");
+		capture(box, "f5-long");
+		press(box, "Close");
+
+		box = fail_run({ "print=Unknown command: run", "exit=2" });
+		expect_box("F6: the extension did not accept the command", box, QMessageBox::Critical,
+				   not_run + "The WarMash extension did not accept the command (exit code 2).\nIt may be too old:\n"
+					   + test_launch::shown_path(path_text(cli))
+					   + "\n\nInstall the newest WarMash extension in VS Code, then use Test Map again.",
+				   with_details, alerts);
+		check(box && box->detailedText() == "Unknown command: run", "project box F6: Details holds the reason");
+		capture(box, "f6");
+		press(box, "Close");
+
+		// A node.exe Windows cannot start: held by another process without sharing.
+		const fs::path locked = fs::path(tools / "locked node" / "node.exe").make_preferred();
+		write_file(locked, "x");
+		const HANDLE hold = CreateFileW(locked.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		environment.set(L"PATH", locked.parent_path().native());
+		HiveWE::qa_runnable_program = path_text(locked);
+		const QString start = "The map was saved, but the test program could not be started.\n\n" + path_text(locked) + "\n";
+		for (const char* attempt : { "first", "second" }) {
+			box = fail_run({});
+			check(hold != INVALID_HANDLE_VALUE && box && box->text().startsWith(start) && box->text().size() > start.size()
+					  && HiveWE::qa_program_ends.value(0).startsWith("failed "),
+				  QString("project: node cannot be started, %1 time (no run stays marked): ").arg(attempt)
+					  + (box ? box->text() : QString("no box")));
+			press(box, "Close");
+		}
+		CloseHandle(hold);
+		HiveWE::qa_runnable_program = path_text(node);
+		environment.set(L"PATH", usual_path);
+	}
+
+	// --- A project file that cannot be used ---------------------------------------------------------------------------------------------
+	open_map(broken / L"map.w3x");
+	{
+		const fs::path file = broken / L"warcraft.json";
+		const QString unusable = not_run + "This project file cannot be used:\n" + test_launch::shown_path(path_text(file)) + "\n";
+		const auto broken_file = [&](const std::string_view content, const QString& reason, const QString& name, const QString& state) {
+			write_file(file, content);
+			const int alerts = HiveWE::qa_silenced_alerts;
+			test_map();
+			const auto box = next_box();
+			expect_box(name, box, QMessageBox::Critical, unusable + reason, close_only, alerts);
+			check(nothing_launched(), name + ": nothing was started");
+			if (!state.isEmpty()) {
+				capture(box, state);
+			}
+			press(box, "Close");
+		};
+		const QString no_mapdir = "It has no \"mapdir\" entry.";
+		broken_file(R"({"name":"x"})", no_mapdir, "F8a: no mapdir", "f8a");
+		broken_file(R"({"mapdir":""})", no_mapdir, "F8a: empty mapdir", {});
+		broken_file(R"(["map.w3x"])", no_mapdir, "F8a: the root is a list", {});
+		broken_file("{\n\t\"name\": \"x\",\n\t\"mapdir\": \"map.w3x\",\n\toops\n}", "It is not valid JSON (line 4).", "F8b: line 4",
+					"f8b");
+		broken_file("{\"a\":" + std::string(100'000, '['), "It is not valid JSON.", "F8b: nested 100000 deep, no line", {});
+		broken_file(std::string(1024 * 1024 + 1, ' '), "It cannot be read: It is larger than 1 MiB.", "F8c: larger than 1 MiB", {});
+
+		write_file(file, good_json);
+		const HANDLE hold = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		const int alerts = HiveWE::qa_silenced_alerts;
+		test_map();
+		const auto box = next_box();
+		const QString cannot = unusable + "It cannot be read: ";
+		check(hold != INVALID_HANDLE_VALUE && box && box->icon() == QMessageBox::Critical && box->text().startsWith(cannot)
+				  && box->text().size() > cannot.size() && button_texts(box) == close_only && nothing_launched()
+				  && HiveWE::qa_silenced_alerts > alerts,
+			  "project box F8c: a file held by another program: " + (box ? box->text() : QString("no box")));
+		capture(box, "f8c");
+		press(box, "Close");
+		CloseHandle(hold);
+
+		// Not this map's project: as before projects.
+		const auto not_a_project = [&](const QString& name) {
+			test_map();
+			pump_for(300);
+			check(launched_only(preset_launch(javaw, warmash, broken / L"map.w3x")) && failure_boxes().isEmpty(),
+				  "unchanged: " + name + ": " + HiveWE::qa_program_launches.value(0).join(" | "));
+		};
+		write_file(file, R"({"mapdir":"other.w3x"})");
+		not_a_project("a project file that names another folder");
+		write_file(file, R"({"mapdir":"..\\broken\\..\\..\\map.w3x"})");
+		not_a_project("a mapdir that leaves the project folder");
+		fs::remove(file, ec);
+		fs::create_directories(file, ec);
+		not_a_project("warcraft.json is a folder");
+	}
+
+	// --- Something the run needs is missing or cannot be used ---------------------------------------------------------------------------
+	open_map(arena / L"map.w3x");
+	{
+		int alerts = 0;
+		const auto press_test_map = [&]() {
+			alerts = HiveWE::qa_silenced_alerts;
+			test_map();
+			return next_box();
+		};
+		/// The box, nothing started, closed again.
+		const auto not_started_box = [&](const QString& name, const QString& text, const QString& state) {
+			const auto box = press_test_map();
+			expect_box(name, box, QMessageBox::Critical, not_run + text, close_only, alerts);
+			check(nothing_launched(), name + ": nothing was started");
+			if (!state.isEmpty()) {
+				capture(box, state);
+			}
+			press(box, "Close");
+		};
+		const auto runs = [&](const QString& name, const QStringList& expected) {
+			node_does({ "exit=0" });
+			test_map();
+			check(launched_only(expected) && ended(1) && HiveWE::qa_program_ends == QStringList { "exit 0" } && no_box_after_end(),
+				  "project: " + name + ": " + HiveWE::qa_program_launches.value(0).join(" | "));
+		};
+
+		environment.set(L"PATH", L"relative\\nodejs;.;;\\\\server\\nodejs");
+		not_started_box("F9a: Node.js not found",
+						"Node.js was not found.\nInstall Node.js 22 or newer, then restart HiveWE.", "f9a");
+		environment.set(L"ProgramW6432", stub_folder.native());
+		runs("without node.exe in the PATH, the one in Program Files\\nodejs is used", project_launch(node, cli, arena));
+		environment.set(L"ProgramW6432", empty_folder.native());
+		environment.set(L"PATH", usual_path);
+
+		HiveWE::qa_node_version = "20.11.1";
+		not_started_box("F9b: Node.js too old",
+						"Node.js 20.11.1 is too old:\n" + test_launch::shown_path(path_text(node))
+							+ "\nInstall Node.js 22 or newer, then restart HiveWE.",
+						"f9b");
+		HiveWE::qa_node_version = "22.0.0";
+		runs("Node.js 22 is accepted", project_launch(node, cli, arena));
+		HiveWE::qa_node_version.clear();
+
+		environment.set(L"VSCODE_EXTENSIONS", old_extensions.native());
+		not_started_box("F9c: the extension has no command line",
+						"The installed WarMash extension has no command line:\n" + test_launch::shown_path(path_text(old_cli))
+							+ "\nInstall the newest WarMash extension in VS Code.",
+						"f9c");
+		environment.set(L"VSCODE_EXTENSIONS", no_extensions.native());
+		not_started_box("F9f: extension not found",
+						"WarMash extension not found in VS Code.\nInstall the newest WarMash extension in VS Code.", "f9f");
+		QSettings().setValue(setting::vscode_cli, path_text(override_cli));
+		runs("the hidden testVscodeCli setting names the command line", project_launch(node, override_cli, arena));
+		const fs::path missing_cli = fs::path(tools / "missing" / "main.js").make_preferred();
+		QSettings().setValue(setting::vscode_cli, path_text(missing_cli));
+		not_started_box("F9c: testVscodeCli names a missing file",
+						"The installed WarMash extension has no command line:\n" + test_launch::shown_path(path_text(missing_cli))
+							+ "\nInstall the newest WarMash extension in VS Code.",
+						{});
+		QSettings().remove(setting::vscode_cli);
+		environment.set(L"VSCODE_EXTENSIONS", L"");
+		if (check(extensions_in_sandbox(), "project: without VSCODE_EXTENSIONS the folder is in the sandbox's user profile")) {
+			runs("without VSCODE_EXTENSIONS the extensions of the user profile are used", project_launch(node, profile_cli, arena));
+		}
+		environment.set(L"VSCODE_EXTENSIONS", extensions.native());
+
+		use_warmash(javaw, warmash_unreadable);
+		auto box = press_test_map();
+		const QString warmash_text = not_run + "Java cannot receive some characters in the WarMash folder path:\n"
+			+ test_launch::shown_path(path_text(warmash_unreadable))
+			+ "\nMove WarMash to a path without these characters,\nthen choose that folder in Settings.";
+		expect_box("F9e: WarMash folder Java cannot receive", box, QMessageBox::Critical, warmash_text, { "Open Settings", "Close" },
+				   alerts);
+		check(nothing_launched(), "project box F9e: nothing was started");
+		capture(box, "f9e");
+		check(open_editors(window).isEmpty() && press(box, "Open Settings"), "project box F9e: Open Settings closes it");
+		const auto editors = open_editors(window);
+		check(editors.size() == 1 && Editor { editors.value(0) }.on_testing_tab(), "project box F9e: it lands on the Testing tab");
+		cancel_editors();
+		box = press_test_map();
+		check(press(box, "Close") && open_editors(window).isEmpty(), "project box F9e: Close opens nothing");
+
+		use_warmash(javaw, warmash);
+		open_map(unreadable / L"map.w3x");
+		not_started_box("F9d: project folder Java cannot receive",
+						"Java cannot receive some characters in the project folder path:\n"
+							+ test_launch::shown_path(path_text(unreadable)) + "\nMove the project to a path without these characters.",
+						"f9d");
+
+		// --- Settings that do not run WarMash, on a project map -------------------------------------------------------------------------
+		open_map(arena / L"map.w3x");
+		QSettings().setValue(setting::with, "warcraft");
+		HiveWE::qa_program_launches.clear();
+		const QStringList game = test_warcraft();
+		check(game.size() == 1 && game.value(0).contains("-launch -loadfile") && HiveWE::qa_program_launches.isEmpty()
+				  && failure_boxes().isEmpty(),
+			  "unchanged: Warcraft III chosen on a project map: the game, no new box");
+		use_warmash(javaw17, warmash);
+		test_map();
+		pump_for(300);
+		check(launched_only(preset_launch(javaw17, warmash, arena / L"map.w3x")) && failure_boxes().isEmpty(),
+			  "unchanged: a Java 17 setup on a project map is another program: " + HiveWE::qa_program_launches.value(0).join(" | "));
+		configure_stub({ "exit=0", "{map}" });
+		HiveWE::qa_runnable_program = path_text(stub);
+		test_map();
+		check(launched_only({ path_text(stub), path_text(work), "--qa-test-stub", "exit=0", path_text(arena / L"map.w3x") }) && ended(1)
+				  && no_box_after_end(),
+			  "unchanged: another program on a project map is started as before");
+	}
+	if (captures.empty()) {
+		check(true, "SKIPPED: captures of the project boxes need --qa-script-out");
+	} else {
+		check(captured.size() == 17, "capture: 17 box states, in " + path_text(captures));
+	}
+
 	// --- HiveWE quits while the program runs: checked by whoever started this run --------------------------------------------------------
 	if (script_out.empty()) {
 		check(true, "SKIPPED: a program that outlives HiveWE needs --qa-script-out");
@@ -931,5 +1544,19 @@ void qa_test_program_checks(
 		test_map();
 		check(wait_until([&]() { return file_exists(started); }, 30'000) && !file_exists(survivor),
 			  "quit: a program is running; after HiveWE has quit it must write " + path_text(survivor));
+
+		// The same for a project run, whose end HiveWE never hears of.
+		const fs::path project_survivor = to_path(HiveWE::qa_script_out + ".project-survivor");
+		const fs::path project_started = to_path(HiveWE::qa_script_out + ".project-survivor-started");
+		fs::remove(project_survivor, ec);
+		fs::remove(project_started, ec);
+		use_warmash(javaw, warmash);
+		HiveWE::qa_runnable_program = path_text(node);
+		node_does({ "report=" + path_text(fs::absolute(project_started)), "waitparent=" + QString::number(GetCurrentProcessId()),
+					"flood=8", "mark=" + path_text(fs::absolute(project_survivor)) });
+		test_map();
+		check(wait_until([&]() { return file_exists(project_started); }, 30'000) && !file_exists(project_survivor)
+				  && failure_boxes().isEmpty(),
+			  "quit: a project is running; after HiveWE has quit it must write " + path_text(project_survivor));
 	}
 }

@@ -178,6 +178,12 @@ public:
 	/// when the program is qa_runnable_program, which the hook sets to its own harmless stand-in.
 	static inline QList<QStringList> qa_program_launches;
 	static inline QString qa_runnable_program;
+	/// Only with --qa-offscreen, set by --qa-test-map-check: when not 0, the Windows code page the folders given to Java must fit,
+	/// instead of the system's.
+	static inline unsigned int qa_java_code_page = 0;
+	/// Only with --qa-offscreen, set by --qa-test-map-check: when not empty ("20.11.1"), node.exe counts as that version of Node.js instead
+	/// of what its version resource says.
+	static inline QString qa_node_version;
 	/// Under --qa-offscreen: one line per started program that ended ("exit <code>") or could not be started ("failed <error>").
 	static inline QStringList qa_program_ends;
 	/// Installed with QAccessible::installUpdateHandler under --qa-offscreen only. Forwards nothing to the platform backend, which plays the
@@ -305,6 +311,14 @@ private:
 	void apply_open_editors();
 	/// Test Map with "Another program", after the map was saved. Returns at once.
 	void start_test_program();
+	/// Runs the VS Code project of the open map: node (`program`) with the WarMash extension's command line, whose main.js is the first
+	/// argument. Returns at once.
+	void start_project_run(const QString& program, const QStringList& arguments, const QString& directory);
+	/// A project run started for the open map folder has not ended yet.
+	bool project_run_uses_open_map() const;
+	/// The project runs that have not ended: a number of its own and the map folder it was started for. HiveWE quitting leaves them running.
+	std::vector<std::pair<int, fs::path>> project_runs;
+	int last_project_run = 0;
 	/// Shows one of the Test Map failure windows without blocking; its "Open Settings" button opens Settings on the Testing tab.
 	void show_test_failure(QMessageBox* box);
 	bool confirm_map_replacement(const QString& action);

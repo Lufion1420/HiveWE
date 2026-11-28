@@ -49,3 +49,4 @@ Intentional globals: `map`, `camera`, `hierarchy`, `resource_manager`, `gl_threa
 
 - `Map::load()` has no `std::async`. The async work is in `src/base/stock_object_data.ixx`, which rethrows through `.get()` on the main thread.
 - Large SLK/meta merges affect startup — avoid redundant work.
+- Untrusted JSON: nlohmann's callback parser is quadratic for many sibling objects (Needs verification). Use its SAX interface with a depth limit, as `src/base/vscode_project.ixx` does.

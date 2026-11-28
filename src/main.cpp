@@ -82,6 +82,10 @@ int main(int argc, char* argv[]) {
 	if (argc > 1 && std::string_view(argv[1]) == "--qa-test-stub") {
 		return run_qa_test_stub();
 	}
+	// The same for a VS Code project run, which starts a node.exe: only a copy of HiveWE that the check prepared answers to that.
+	if (const auto exit_code = run_qa_node_stub()) {
+		return *exit_code;
+	}
 
 	ZoneScopedN("main");
 

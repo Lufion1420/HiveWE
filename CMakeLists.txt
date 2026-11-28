@@ -120,6 +120,7 @@ endif()
 
 if(WIN32)
 	target_link_libraries(HiveWE_lib PUBLIC CascLib::casc)
+	target_link_libraries(HiveWE_lib PUBLIC version) # GetFileVersionInfoW: the node.exe version of Test Map
 else()
 	target_link_libraries(HiveWE_lib PUBLIC CascLib::casc_static)
 endif()

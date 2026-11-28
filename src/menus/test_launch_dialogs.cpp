@@ -263,7 +263,9 @@ void WarMashSetupDialog::qa_show_state(const QString& state) {
 }
 
 namespace {
-QMessageBox* failure_box(QWidget* parent, const QMessageBox::Icon icon, const QString& text, const QString& details = {}) {
+QMessageBox* failure_box(
+	QWidget* parent, const QMessageBox::Icon icon, const QString& text, const QString& details = {}, const bool with_settings = true
+) {
 	auto* box = new QMessageBox(parent);
 	box->setWindowTitle("Test Map");
 	box->setIcon(icon);
@@ -274,11 +276,63 @@ QMessageBox* failure_box(QWidget* parent, const QMessageBox::Icon icon, const QS
 	if (!details.isEmpty()) {
 		box->setDetailedText(details);
 	}
-	QPushButton* open_settings = box->addButton("Open Settings", QMessageBox::ActionRole);
-	open_settings->setObjectName("testMapOpenSettings");
-	box->setDefaultButton(open_settings);
-	box->setEscapeButton(box->addButton("Close", QMessageBox::RejectRole));
+	QPushButton* open_settings = nullptr;
+	if (with_settings) {
+		open_settings = box->addButton("Open Settings", QMessageBox::ActionRole);
+		open_settings->setObjectName("testMapOpenSettings");
+		box->setDefaultButton(open_settings);
+	}
+	QPushButton* close = box->addButton("Close", QMessageBox::RejectRole);
+	box->setEscapeButton(close);
+	if (!open_settings) {
+		box->setDefaultButton(close);
+	}
 	return box;
+}
+
+/// A box that says why a project was not run.
+QMessageBox* not_run_box(QWidget* parent, const QString& reason, const QString& details = {}, const bool with_settings = false) {
+	return failure_box(
+		parent, QMessageBox::Critical, "The map was saved, but the project was not run.\n\n" + reason, details, with_settings
+	);
+}
+
+/// Short enough that even a line of the widest letters fits the widest label of a message box, which would otherwise cut text off.
+constexpr qsizetype max_shown_word = 80;
+constexpr qsizetype max_shown_path = 400;
+constexpr qsizetype max_shown_message = 500;
+
+/// Line ends and other control characters become spaces: outside text must not lay out the box.
+QString without_controls(QString text) {
+	for (QChar& c : text) {
+		const QChar::Category category = c.category();
+		if (category == QChar::Other_Control || category == QChar::Separator_Line || category == QChar::Separator_Paragraph) {
+			c = ' ';
+		}
+	}
+	return text;
+}
+
+/// The label of a message box wraps at spaces only, so a longer word is broken here, behind a path separator where there is one.
+QString break_long_words(const QString& text) {
+	QStringList words = text.split(' ');
+	for (QString& word : words) {
+		QString broken;
+		qsizetype start = 0;
+		while (word.size() - start > max_shown_word) {
+			const QStringView line = QStringView(word).mid(start, max_shown_word);
+			qsizetype length = std::max(line.lastIndexOf(u'\\'), line.lastIndexOf(u'/')) + 1;
+			if (length < max_shown_word / 2) {
+				// Never between the two halves of one character.
+				length = line.back().isHighSurrogate() ? max_shown_word - 1 : max_shown_word;
+			}
+			broken += QStringView(word).mid(start, length);
+			broken += '\n';
+			start += length;
+		}
+		word = broken + word.mid(start);
+	}
+	return words.join(' ');
 }
 }
 
@@ -316,6 +370,101 @@ QMessageBox* stopped_early_box(QWidget* parent, const QString& program_name, con
 	const QString text = QString("%1 stopped %2 %3 after it started (exit code %4).\nCheck the arguments and the working folder.")
 							 .arg(program_name, QString::number(seconds), seconds == 1 ? "second" : "seconds", QString::number(exit_code));
 	return failure_box(parent, QMessageBox::Warning, text, output);
+}
+
+QString shown_path(const QString& path) {
+	QString text = without_controls(path);
+	if (text.size() > max_shown_path) {
+		QString head = text.left(max_shown_path / 2);
+		if (head.back().isHighSurrogate()) {
+			head.chop(1);
+		}
+		QString tail = text.right(max_shown_path / 2);
+		if (tail.front().isLowSurrogate()) {
+			tail.remove(0, 1);
+		}
+		text = head + "..." + tail;
+	}
+	return break_long_words(text);
+}
+
+QString shown_message(const QString& message) {
+	QString text = without_controls(message);
+	if (text.size() > max_shown_message) {
+		text.truncate(max_shown_message);
+		if (text.back().isHighSurrogate()) {
+			text.chop(1);
+		}
+		text += "...";
+	}
+	return break_long_words(text);
+}
+
+QMessageBox* project_failed_box(QWidget* parent, const QString& location, const QString& message, const QString& output) {
+	QString text = "The map was saved, but the project run failed.\n\n";
+	if (!location.isEmpty()) {
+		text += shown_path(location) + "\n";
+	}
+	return failure_box(parent, QMessageBox::Warning, text + shown_message(message), output, false);
+}
+
+QMessageBox* project_refused_box(QWidget* parent, const QString& cli, const QString& output) {
+	return not_run_box(
+		parent,
+		"The WarMash extension did not accept the command (exit code 2).\nIt may be too old:\n" + shown_path(cli)
+			+ "\n\nInstall the newest WarMash extension in VS Code, then use Test Map again.",
+		output
+	);
+}
+
+QMessageBox* project_running_box(QWidget* parent) {
+	return failure_box(
+		parent, QMessageBox::Warning,
+		"WarMash is still running this project's map.\n\nClose the game, then use Test Map again.\nNothing was saved and nothing was started.",
+		{}, false
+	);
+}
+
+QMessageBox* project_file_box(QWidget* parent, const QString& file, const QString& reason) {
+	return not_run_box(parent, "This project file cannot be used:\n" + shown_path(file) + "\n" + shown_message(reason));
+}
+
+QMessageBox* node_not_found_box(QWidget* parent) {
+	return not_run_box(parent, "Node.js was not found.\nInstall Node.js 22 or newer, then restart HiveWE.");
+}
+
+QMessageBox* node_too_old_box(QWidget* parent, const QString& version, const QString& node) {
+	return not_run_box(
+		parent, "Node.js " + version + " is too old:\n" + shown_path(node) + "\nInstall Node.js 22 or newer, then restart HiveWE."
+	);
+}
+
+QMessageBox* extension_not_found_box(QWidget* parent) {
+	return not_run_box(parent, "WarMash extension not found in VS Code.\nInstall the newest WarMash extension in VS Code.");
+}
+
+QMessageBox* no_command_line_box(QWidget* parent, const QString& cli) {
+	return not_run_box(
+		parent,
+		"The installed WarMash extension has no command line:\n" + shown_path(cli) + "\nInstall the newest WarMash extension in VS Code."
+	);
+}
+
+QMessageBox* project_path_box(QWidget* parent, const QString& folder) {
+	return not_run_box(
+		parent,
+		"Java cannot receive some characters in the project folder path:\n" + shown_path(folder)
+			+ "\nMove the project to a path without these characters."
+	);
+}
+
+QMessageBox* warmash_path_box(QWidget* parent, const QString& folder) {
+	return not_run_box(
+		parent,
+		"Java cannot receive some characters in the WarMash folder path:\n" + shown_path(folder)
+			+ "\nMove WarMash to a path without these characters,\nthen choose that folder in Settings.",
+		{}, true
+	);
 }
 
 QMessageBox* qa_show_failure_box(QWidget* parent, const QString& state) {
