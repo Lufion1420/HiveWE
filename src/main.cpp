@@ -20,6 +20,7 @@
 #include "main_window/hivewe.h"
 #include "main_window/theme.h"
 #include "headless_resave.h"
+#include "qa_test_stub.h"
 #include "DockManager.h"
 
 #ifdef WIN32
@@ -77,6 +78,11 @@ class NoActivateFilter : public QObject {
 }
 
 int main(int argc, char* argv[]) {
+	// The stand-in for a test program that --qa-test-map-check starts: it must not do any of the startup below.
+	if (argc > 1 && std::string_view(argv[1]) == "--qa-test-stub") {
+		return run_qa_test_stub();
+	}
+
 	ZoneScopedN("main");
 
 	Timer start_timer;
@@ -156,6 +162,8 @@ int main(int argc, char* argv[]) {
 				"                       model-editor (stock model units/human/footman/footman.mdx), browse-models (the Model Editor's model browser; with --qa-script-out <file>\n"
 				"                       it waits for the thumbnails, writes result lines to <file> and a PNG of the dialog next to it).\n"
 				"                       asset-manager with --qa-script-out <file> writes each listed file's state and users to <file> and quits.\n"
+				"                       test-map-a1 to test-map-a4 (Settings, Testing), test-map-a5 to test-map-a7 (Set Up WarMash) and test-map-f1,\n"
+				"                       test-map-f1-empty, test-map-f2 to test-map-f4 (Test Map failure windows) show sample states; nothing is started.\n"
 				"  --qa-object <category>:<id>  With --qa-open-dialog object-editor: select this object (default unit:hfoo; categories unit, item,\n"
 				"                       doodad, destructible, ability, upgrade, buff). With --qa-script-out <file> the field rows the details panel\n"
 				"                       shows are written to <file> as \"name | meta | value\" lines, then HiveWE quits (exit 3 if the object is not found).\n"
@@ -220,8 +228,11 @@ int main(int argc, char* argv[]) {
 				"                       parent cycle or missing parent. Writes PASS/FAIL lines and quits. Run it from a sandbox working directory.\n"
 				"                       Exit code 0 only when all pass.\n"
 				"  --qa-test-map-check  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map, runs Test Map with a\n"
-				"                       script that is and is not updated, clicking its real dialogs in-process. Warcraft III is never started.\n"
-				"                       Writes PASS/FAIL lines and quits. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
+				"                       script that is and is not updated, clicking its real dialogs in-process, then \"Another program\": Settings,\n"
+				"                       Set Up WarMash, the launch and its failure windows, with a copy of HiveWE as the harmless program. Settings are\n"
+				"                       kept in the sandbox. Warcraft III and Java are never started. Writes PASS/FAIL lines and quits. With\n"
+				"                       --qa-script-out one such program outlives HiveWE and writes <file>.survivor within 10 seconds of the exit.\n"
+				"                       Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
 				"  --qa-dialog-tab <n> With --qa-open-dialog: select tab n (0-based) of the window's first tab widget.\n"
 				"  --qa-dump-layout <file>  With --qa-offscreen and --palette: 2.5 s after startup, write the widget tree of the open palette\n"
 				"                       (sizes, size hints, policies) to <file>.\n"
@@ -345,7 +356,9 @@ int main(int argc, char* argv[]) {
 			HiveWE::qa_region_palette_check = true;
 		} else if (arguments[i] == "--qa-open-dialog") {
 			static const QStringList names = { "settings", "unit-properties", "item-drop", "map-settings", "scenario", "gameplay-constants", "new-map",
-				"object-editor", "asset-manager", "map-protector", "import-object-data", "item-tables", "config", "tile-setter", "tile-setter-changes", "tile-setter-limits", "tile-pather", "model-editor", "browse-models" };
+				"object-editor", "asset-manager", "map-protector", "import-object-data", "item-tables", "config", "tile-setter", "tile-setter-changes", "tile-setter-limits", "tile-pather", "model-editor", "browse-models",
+				"test-map-a1", "test-map-a2", "test-map-a3", "test-map-a4", "test-map-a5", "test-map-a6", "test-map-a7", "test-map-f1", "test-map-f1-empty",
+				"test-map-f2", "test-map-f3", "test-map-f4" };
 			if (i + 1 >= arguments.size() || !names.contains(arguments[i + 1])) {
 				std::println(stderr, "--qa-open-dialog needs one of: {}. See HiveWE --help.", names.join(", ").toStdString());
 				return 2;

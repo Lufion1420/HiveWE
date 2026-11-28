@@ -128,6 +128,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"model_editor/timeline_math.ixx"
 	"model_editor/tile_animation.ixx"
 	"base/tileset_change.ixx"
+	"base/test_launch.ixx"
 	
 	"test.ixx"
 	"object_editor/ability_list_editor.ixx"
@@ -153,6 +154,7 @@ set(HIVEWE_UI_FILES
 target_sources(HiveWE PRIVATE
 	"main.cpp"
 	"headless_resave.cpp"
+	"qa_test_stub.cpp"
 	${HIVEWE_UI_FILES}
 	"main_window/hivewe.rc"
 )
@@ -191,6 +193,12 @@ target_sources(HiveWE_lib PRIVATE
 	"menus/pathing_palette.cpp"
 	"menus/region_palette.cpp"
 	"menus/settings_editor.cpp"
+	"menus/test_launch_dialogs.cpp"
+	"menus/test_launch_dialogs.h"
+	"menus/test_launch_process.cpp"
+	"menus/test_launch_process.h"
+	"main_window/test_program_qa.cpp"
+	"main_window/test_program_qa.h"
 	"menus/shortcut_config_dialog.cpp"
 	"menus/object_data_import_dialog.cpp"
 	"menus/terrain_palette.cpp"

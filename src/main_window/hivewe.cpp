@@ -4,6 +4,9 @@
 #include "shortcut_config_dialog.h"
 #include "unit_properties_dialog.h"
 #include "item_drop_editor.h"
+#include "test_launch_dialogs.h"
+#include "test_launch_process.h"
+#include "test_program_qa.h"
 #include "theme.h"
 #define __STORMLIB_NO_STATIC_LINK__
 #include "StormLib.h"
@@ -107,6 +110,7 @@ import ScriptPreservation;
 import ProtectionPipeline;
 import MapBackup;
 import MapArchiveExport;
+import TestLaunch;
 
 namespace fs = std::filesystem;
 
@@ -1351,12 +1355,18 @@ void HiveWE::play_test() {
 	if (!map) {
 		return;
 	}
-	// A script that cannot be updated leaves an old or no script in the map, so the game is not started. The save's script error
+	const bool another_program = QSettings().value(test_launch::setting::with).toString() == "program";
+	// A script that cannot be updated leaves an old or no script in the map, so nothing is started. The save's script error
 	// dialog says so, which keeps it to one dialog.
-	map->script_failure_note = "Warcraft III was not started, because the map script could not be updated.";
+	map->script_failure_note = another_program ? "The test program was not started, because the map script could not be updated."
+											   : "Warcraft III was not started, because the map script could not be updated.";
 	const bool saved = save_current_map();
 	map->script_failure_note.clear();
 	if (!saved || map->script_compile_failed) {
+		return;
+	}
+	if (another_program) {
+		start_test_program();
 		return;
 	}
 	QProcess* warcraft = new QProcess;
@@ -1372,11 +1382,89 @@ void HiveWE::play_test() {
 	if (qa_offscreen) {
 		// QA runs never start the game: the command is only recorded, for the hook that checks it.
 		qa_game_launches << warcraft_path + " " + arguments.join(' ');
+		qa_game_arguments = arguments;
 		delete warcraft;
 		return;
 	}
 
 	warcraft->start(warcraft_path, arguments);
+}
+
+void HiveWE::start_test_program() {
+	const QSettings settings;
+	const auto text = [&](const char* key) { return settings.value(key).toString().toStdWString(); };
+	const test_launch::Program program {
+		.program = test_launch::path_from_text(text(test_launch::setting::program)),
+		.arguments = text(test_launch::setting::arguments),
+		.folder = test_launch::path_from_text(text(test_launch::setting::folder)),
+	};
+
+	const auto command = test_launch::prepare(program, test_launch::map_argument(map->filesystem_path));
+	if (!command) {
+		show_test_failure(
+			command.error() == test_launch::Problem::folder_not_found
+				? test_launch::folder_not_found_box(this, display_path(program.folder))
+				: test_launch::program_not_found_box(this, display_path(program.program))
+		);
+		return;
+	}
+
+	const QString path = display_path(command->program);
+	const QString directory = display_path(command->directory);
+	if (!test_launch::is_exe_program(command->program)) {
+		show_test_failure(test_launch::start_failed_box(this, path, "Only .exe programs can be started."));
+		return;
+	}
+	QStringList arguments;
+	for (const std::wstring& argument : command->arguments) {
+		arguments << QString::fromStdWString(argument);
+	}
+
+	if (qa_offscreen) {
+		// QA runs start only the hook's own stand-in, whatever the settings name.
+		qa_program_launches << (QStringList { path, directory } + arguments);
+		if (path != qa_runnable_program) {
+			return;
+		}
+	}
+
+	test_launch::start_program(path, arguments, directory, [window = QPointer<HiveWE>(this), path](const test_launch::ProgramEnd& end) {
+		if (!window) {
+			return;
+		}
+		if (qa_offscreen) {
+			qa_program_ends << (end.start_error.isEmpty() ? "exit " + QString::number(end.exit_code) : "failed " + end.start_error);
+		}
+		if (!end.start_error.isEmpty()) {
+			window->show_test_failure(test_launch::start_failed_box(window, path, end.start_error));
+		} else if (test_launch::is_early_failure(end.exit_code, end.running)) {
+			window->show_test_failure(test_launch::stopped_early_box(
+				window, QFileInfo(path).fileName(), test_launch::reported_seconds(end.running), end.exit_code, end.output
+			));
+		}
+	});
+}
+
+void HiveWE::show_test_failure(QMessageBox* box) {
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	if (auto* open_settings = box->findChild<QPushButton*>("testMapOpenSettings")) {
+		connect(open_settings, &QPushButton::clicked, this, [this]() {
+			// A program can stop while Settings is already open.
+			SettingsEditor* editor = nullptr;
+			for (SettingsEditor* existing : findChildren<SettingsEditor*>(Qt::FindDirectChildrenOnly)) {
+				if (existing->isVisible()) {
+					editor = existing;
+				}
+			}
+			if (!editor) {
+				editor = new SettingsEditor(this);
+				connect(editor, &QDialog::accepted, this, &HiveWE::apply_theme_chrome);
+			}
+			editor->show_testing_tab();
+			editor->raise();
+		});
+	}
+	box->open();
 }
 
 void HiveWE::create_new_map() {
@@ -2636,6 +2724,21 @@ void HiveWE::open_qa_dialog() {
 	const QString& name = qa_open_dialog;
 	if (name == "settings") {
 		shown = new SettingsEditor(this);
+	} else if (name.startsWith("test-map-a") || name.startsWith("test-map-f")) {
+		// The mockup states of designs/proposals/test-map-launch with sample content. Nothing is started, checked or saved.
+		const QString state = name.mid(9);
+		if (state == "a5" || state == "a6" || state == "a7") {
+			auto* setup = new WarMashSetupDialog(this);
+			shown = setup;
+			setup->qa_show_state(state);
+			setup->show();
+		} else if (state.startsWith('a')) {
+			auto* settings_editor = new SettingsEditor(this);
+			shown = settings_editor;
+			settings_editor->qa_show_test_state(state);
+		} else {
+			shown = test_launch::qa_show_failure_box(this, state);
+		}
 	} else if (name == "unit-properties" || name == "item-drop") {
 		// data/test map has only a start location: add a sample hero with two item sets, in memory only.
 		auto unit = std::ranges::find_if(map->units.units, [](const Unit& u) { return u.id != "sloc"; });
@@ -6368,8 +6471,8 @@ void HiveWE::run_qa_test_map_check() {
 
 	// Everything below works on copies in a temporary folder; backups and the generated input.lua go there too.
 	const auto temp = std::make_shared<QTemporaryDir>();
-	QTimer::singleShot(180000, this, [temp]() {
-		std::println("FAIL the Test Map check did not finish within 180 s: a dialog is probably blocking (sandbox was {})", temp->path().toStdString());
+	QTimer::singleShot(300000, this, [temp]() {
+		std::println("FAIL the Test Map check did not finish within 300 s: a dialog is probably blocking (sandbox was {})", temp->path().toStdString());
 		std::fflush(stdout);
 		temp->remove(); // _Exit runs no destructors
 		std::_Exit(3);
@@ -6498,16 +6601,31 @@ void HiveWE::run_qa_test_map_check() {
 		qa_backup_root = QString::fromStdWString((root / "backups").wstring());
 		check(QAccessible::installUpdateHandler(qa_silent_accessibility_update) == qa_silent_accessibility_update,
 			  "the silent accessibility handler is installed (no system sounds)");
+		// From here to the end of the process every default QSettings is a file in the sandbox, so the checks neither read nor change the
+		// user's settings. Deliberately not undone: nothing written while HiveWE quits may reach the registry either.
+		QSettings::setDefaultFormat(QSettings::IniFormat);
+		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdWString((root / "settings").wstring()));
+		if (!check(QSettings().format() == QSettings::IniFormat
+					   && QDir::fromNativeSeparators(QSettings().fileName()).startsWith(QString::fromStdWString(root.generic_wstring()))
+					   && QSettings().allKeys().isEmpty(),
+				   "the settings of this run are an empty file in the sandbox")) {
+			return finish();
+		}
 
 		struct Run {
 			std::shared_ptr<Watch> watch;
 			QStringList launches;
+		};
+		const auto choose_program = [](const bool another_program) {
+			QSettings().setValue(test_launch::setting::with, another_program ? "program" : "warcraft");
 		};
 		// Test Map through the real slot, with its dialogs clicked and the commands it would have started.
 		const auto test_map = [&]() {
 			const fs::path game_directory = hierarchy.root_directory;
 			hierarchy.root_directory = fake_game;
 			qa_game_launches.clear();
+			qa_game_arguments.clear();
+			qa_program_launches.clear();
 			const auto watch = watch_dialogs();
 			play_test();
 			stop_watch(watch);
@@ -6568,6 +6686,13 @@ void HiveWE::run_qa_test_map_check() {
 			check(stopped(broken, "Lua script", QMessageBox::Warning, "war3map.lua was not updated"),
 				  "Lua syntax error: not started, one warning with the error that says so" + dialogs(broken.watch));
 
+			choose_program(true);
+			const Run broken_program = test_map();
+			choose_program(false);
+			check(broken_program.launches.isEmpty() && qa_program_launches.isEmpty() && broken_program.watch->titles == QStringList { "Lua script" }
+					  && broken_program.watch->texts.value(0).contains("The test program was not started"),
+				  "Lua syntax error with another program: neither started, one warning that says so" + dialogs(broken_program.watch));
+
 			map->triggers.global_jass = saved_header;
 			fs::remove(input_lua, ec);
 			fs::create_directories(input_lua, ec); // a folder where input.lua should go: the script cannot be written
@@ -6596,6 +6721,12 @@ void HiveWE::run_qa_test_map_check() {
 			bad_unit.id = "hfoo5";
 			const Run run = test_map();
 			check(run.launches.isEmpty() && run.watch->titles.size() == 1, "refused save: not started, one dialog" + dialogs(run.watch));
+
+			choose_program(true);
+			const Run program = test_map();
+			choose_program(false);
+			check(program.launches.isEmpty() && qa_program_launches.isEmpty() && program.watch->titles.size() == 1,
+				  "refused save with another program: neither started, one dialog" + dialogs(program.watch));
 		}
 
 		// --- A kept script is not generated, so it cannot fail: the game is started -------------------------------------------------------
@@ -6609,6 +6740,47 @@ void HiveWE::run_qa_test_map_check() {
 			const Run run = test_map();
 			check(!map->script_compile_failed && launched(run), "kept script: the game is started, no dialog" + dialogs(run.watch));
 			check(read_file(kept_folder / "war3map.j") == kept_script, "kept script: war3map.j is unchanged");
+		}
+
+		// --- Warcraft III gets exactly the arguments it always got ------------------------------------------------------------------------
+		{
+			const QString opened = QString::fromStdWString(fs::canonical(map->filesystem_path).wstring());
+			// The saved "testArgs" and what follows "-launch -loadfile <map>": split at every space, empty pieces included.
+			const std::vector<std::pair<QString, QStringList>> rows {
+				{ "", {} },
+				{ " -mapdiff 2 -hd 0 -testmapprofile HiveWE -fixedseed 1 -nowfpause",
+				  { "", "-mapdiff", "2", "-hd", "0", "-testmapprofile", "HiveWE", "-fixedseed", "1", "-nowfpause" } },
+				{ "-window  -name \"two words\"", { "-window", "", "-name", "\"two", "words\"" } },
+				{ "-opengl ", { "-opengl", "" } },
+			};
+			for (const bool chosen : { false, true }) {
+				if (chosen) {
+					choose_program(false);
+				} else {
+					QSettings().remove(test_launch::setting::with);
+				}
+				for (const auto& [saved, extra] : rows) {
+					QSettings().setValue("testArgs", saved);
+					const Run run = test_map();
+					check(launched(run) && qa_program_launches.isEmpty()
+							  && qa_game_arguments == QStringList { "-launch", "-loadfile", opened } + extra,
+						  QString("Warcraft III (%1), testArgs \"%2\": the arguments are unchanged: %3")
+							  .arg(chosen ? "chosen" : "nothing saved", saved, qa_game_arguments.join('|')));
+				}
+			}
+			QSettings().remove("testArgs");
+		}
+
+		// --- Another program, with a map in a folder with spaces and non-ASCII text -------------------------------------------------------
+		const fs::path program_map = root / L"My maps Übung 地图" / L"map one";
+		fs::create_directories(program_map.parent_path(), ec);
+		fs::copy(fs::path("data") / "test map", program_map, fs::copy_options::recursive, ec);
+		if (check(!ec, "program: the map copy was made")) {
+			open_map(program_map);
+			qa_test_program_checks(
+				*this, root, program_map, [&](const bool passed, const QString& text) { return check(passed, text); },
+				[&](const fs::path& folder) { open_map(folder); }
+			);
 		}
 
 		finish();

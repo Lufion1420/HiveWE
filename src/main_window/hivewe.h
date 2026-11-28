@@ -26,6 +26,7 @@ namespace fs = std::filesystem;
 #include <memory>
 
 class QAccessibleEvent;
+class QMessageBox;
 
 #include "global_search.h"
 
@@ -164,12 +165,21 @@ public:
 	static inline bool qa_trigger_tree_check = false;
 	void run_qa_trigger_tree_check();
 	/// Set by --qa-test-map-check (needs --qa-offscreen; --qa-script-out <file> optional): on sandbox copies of data/test map, runs Test Map
-	/// and clicks its real dialogs in-process: JASS, Lua, Save As and a kept script, with a script that is and is not updated. The game is
-	/// never started (see qa_game_launches). Writes PASS/FAIL lines. Exit code 0 only when all pass.
+	/// and clicks its real dialogs in-process: JASS, Lua, Save As and a kept script, with a script that is and is not updated, then "Another
+	/// program" (qa_test_program_checks). The game is never started (see qa_game_launches). Writes PASS/FAIL lines. Exit code 0 only when
+	/// all pass.
 	static inline bool qa_test_map_check = false;
 	void run_qa_test_map_check();
 	/// Under --qa-offscreen Test Map never starts Warcraft III: play_test appends the command it would have run here instead.
 	static inline QStringList qa_game_launches;
+	/// The argument list of the last of those commands.
+	static inline QStringList qa_game_arguments;
+	/// Under --qa-offscreen play_test appends each "Another program" command here (program, working folder, arguments) and starts it only
+	/// when the program is qa_runnable_program, which the hook sets to its own harmless stand-in.
+	static inline QList<QStringList> qa_program_launches;
+	static inline QString qa_runnable_program;
+	/// Under --qa-offscreen: one line per started program that ended ("exit <code>") or could not be started ("failed <error>").
+	static inline QStringList qa_program_ends;
 	/// Installed with QAccessible::installUpdateHandler under --qa-offscreen only. Forwards nothing to the platform backend, which plays the
 	/// Windows sound for message boxes (QAccessible::Alert) and menus (PopupMenuStart, MenuCommand), so QA runs make no sound. UIA queries
 	/// (patterns, properties) still work; UIA clients get no change events. Counts the Alert events it swallowed.
@@ -293,6 +303,10 @@ private:
 	void show_saved_status();
 	/// Moves into the map what open editor windows still hold, before a save writes it.
 	void apply_open_editors();
+	/// Test Map with "Another program", after the map was saved. Returns at once.
+	void start_test_program();
+	/// Shows one of the Test Map failure windows without blocking; its "Open Settings" button opens Settings on the Testing tab.
+	void show_test_failure(QMessageBox* box);
 	bool confirm_map_replacement(const QString& action);
 	/// True when quitting or replacing the map now would lose something Save writes.
 	bool has_unsaved_work();

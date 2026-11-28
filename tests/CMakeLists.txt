@@ -53,6 +53,7 @@ add_executable(HiveWE_tests
 	mdx_merge_export_test.cpp
 	model_folder_test.cpp
 	billboard_test.cpp
+	test_launch_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE

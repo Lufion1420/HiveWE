@@ -1084,6 +1084,55 @@ QPushButton[danger="true"]:enabled {
 }
 
 /******************************************************/
+/* Test Map: Settings > Testing (src/menus/settings_editor.cpp) and its windows (src/menus/test_launch_dialogs.cpp) */
+
+QLabel[hintLabel="true"] {
+	color: @{color-text-muted};
+	font-size: @{font-size-small}px;
+}
+
+QLabel[stateText="true"] {
+	font-size: @{font-size-small}px;
+}
+
+/* After the :focus rule, so a marked field keeps its state colour while it has the focus. */
+QLineEdit[fieldState="error"], QPlainTextEdit[fieldState="error"], QComboBox[fieldState="error"] {
+	border-color: @{color-error};
+}
+
+QLineEdit[fieldState="warning"], QPlainTextEdit[fieldState="warning"], QComboBox[fieldState="warning"] {
+	border-color: @{color-warn};
+}
+
+QFrame#testSeparator {
+	background-color: @{color-border};
+	border: none;
+	min-height: 1px;
+	max-height: 1px;
+	margin: 2px 0;
+}
+
+/* 88 px wide with padding and border, like the dialog buttons. */
+QPushButton[testButton="true"] {
+	min-width: 62px;
+}
+
+QPlainTextEdit#testProgramArguments {
+	padding-left: @{space-2}px;
+}
+
+QComboBox#warmashJava {
+	background-color: @{color-input-bg};
+}
+
+QComboBox#warmashJava QLineEdit {
+	background: transparent;
+	border: none;
+	padding: 0;
+	min-height: 0;
+}
+
+/******************************************************/
 /* Model Editor: inspector docks (QDockWidget), timeline strip, toolbar label, status items */
 
 QDockWidget {
