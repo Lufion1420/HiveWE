@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Test Map / VS Code project run messages</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script>if (location.hash === "#light") document.documentElement.dataset.theme = "light";</script>
+</head>
+<body>
+<div class="sheet three">
+
+<div class="line">
+<div class="frame">
+<div class="cap">F5a. Test Map / Project run failed, file and line</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/warning.svg" alt=""><div class="text">The map was saved, but the project run failed.
+
+src/main.lua:3:5
+syntax error: unexpected symbol near '='</div></div>
+<div class="dlgbtns"><div class="btn">Show Details...</div><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">From the last "error:" line. Line or column is left out when the line has none.</div>
+</div>
+
+<div class="frame">
+<div class="cap">F5a. Test Map / Project run failed, Details open</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/warning.svg" alt=""><div class="text">The map was saved, but the project run failed.
+
+src/main.lua:3:5
+syntax error: unexpected symbol near '='</div></div>
+<div class="dlgbtns"><div class="btn">Hide Details...</div><div class="btn default">Close</div></div>
+<div class="details">error: src/main.lua:3:5: syntax error: unexpected symbol near '='
+Run failed.</div>
+</div>
+<div class="capnote">Details is the last 8 KB of the output, as for F4.</div>
+</div>
+
+<div class="frame">
+<div class="cap">F5b. Test Map / Project run failed, no file named</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/warning.svg" alt=""><div class="text">The map was saved, but the project run failed.
+
+WarMash ended with exit code 1 after 612.4 s</div></div>
+<div class="dlgbtns"><div class="btn">Show Details...</div><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">The text after "error:", first line only. Can appear long after the start.</div>
+</div>
+</div>
+
+<div class="line">
+<div class="frame">
+<div class="cap">F5c. Test Map / Project run failed, no "error:" line</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/warning.svg" alt=""><div class="text">The map was saved, but the project run failed.
+
+Node.js ended with exit code 1 and gave no error line.</div></div>
+<div class="dlgbtns"><div class="btn">Show Details...</div><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">With no output at all there is no "Show Details..." button.</div>
+</div>
+
+<div class="frame wide">
+<div class="cap">F6. Test Map / Extension did not accept the command</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+The WarMash extension did not accept the command (exit code 2).
+It may be too old:
+C:\Users\Name\.vscode\extensions\warmash.warmash-vscode-0.1.0\dist\cli\main.js
+
+Install the newest WarMash extension in VS Code, then use Test Map again.</div></div>
+<div class="dlgbtns"><div class="btn">Show Details...</div><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">Details starts with the extension's reason, for example "Unknown command: run".</div>
+</div>
+
+<div class="frame">
+<div class="cap">F7. Test Map / WarMash is still running this map</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/warning.svg" alt=""><div class="text">WarMash is still running this project's map.
+
+Close the game, then use Test Map again.
+Nothing was saved and nothing was started.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+</div>
+
+<div class="line">
+<div class="frame">
+<div class="cap">F8a. Test Map / warcraft.json: no "mapdir"</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+This project file cannot be used:
+D:\Maps\ArenaProject\warcraft.json
+It has no "mapdir" entry.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">F8b. Test Map / warcraft.json: not valid JSON</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+This project file cannot be used:
+D:\Maps\ArenaProject\warcraft.json
+It is not valid JSON (line 4).</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">"(line 4)" is left out when the line is not known.</div>
+</div>
+
+<div class="frame">
+<div class="cap">F8c. Test Map / warcraft.json: cannot be read</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+This project file cannot be used:
+D:\Maps\ArenaProject\warcraft.json
+It cannot be read: Access is denied.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+<div class="capnote">The text after the colon is the Windows error text.</div>
+</div>
+</div>
+
+<div class="line">
+<div class="frame">
+<div class="cap">F9a. Test Map / Node.js not found</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+Node.js was not found.
+Install Node.js 22 or newer, then restart HiveWE.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">F9b. Test Map / Node.js too old</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+Node.js 20.11.1 is too old:
+C:\Program Files\nodejs\node.exe
+Install Node.js 22 or newer, then restart HiveWE.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+
+<div class="frame wide">
+<div class="cap">F9c. Test Map / Extension has no command line</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+The installed WarMash extension has no command line:
+C:\Users\Name\.vscode\extensions\warmash.warmash-vscode-0.1.0\dist\cli\main.js
+Install the newest WarMash extension in VS Code.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+</div>
+
+<div class="line">
+<div class="frame">
+<div class="cap">F9d. Test Map / Project folder path Java cannot receive</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+Java cannot receive some characters in the project folder path:
+D:\Maps\&#31454;&#25216;&#22330;\ArenaProject
+Move the project to a path without these characters.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">F9e. Test Map / WarMash folder path Java cannot receive</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+Java cannot receive some characters in the WarMash folder path:
+D:\Games\&#28216;&#25103;\WarMash
+Move WarMash to a path without these characters,
+then choose that folder in Settings.</div></div>
+<div class="dlgbtns"><div class="btn default">Open Settings</div><div class="btn">Close</div></div>
+</div>
+<div class="capnote">The only new box where Settings can hold the fix.</div>
+</div>
+
+<div class="frame">
+<div class="cap">F9f. Test Map / Extension not found</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the project was not run.
+
+WarMash extension not found in VS Code.
+Install the newest WarMash extension in VS Code.</div></div>
+<div class="dlgbtns"><div class="btn default">Close</div></div>
+</div>
+</div>
+</div>
+
+</div>
+</body>
+</html>

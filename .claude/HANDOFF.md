@@ -6,17 +6,16 @@ Written 2026-11-28 (session 45 of the project). Overwritten at each handoff. For
 
 ## Checks waiting on the user
 Say what each one changes in plain words; the user wants quick, simple steps with files prepared for them.
-1. One yes/no: after closing HiveWE, did WarMash (started with Ctrl+T) keep running? Expected: yes. Neither was running when checked later, so the answer is unknown.
+None open.
 
-Passed or decided, do not relist: Test Map starts WarMash (Lua copy); Model Browser folder picker; Storm R2 effects by eye; preview views gates 1 and 2; model import gate 1 (layout A, all defaults; textures come along; our own format later); Test Map `.exe` only; hover text; effect pack defaults; VFX Sandbox (recent files, dragging a bar moves "Remove at", target middle and caster 500 west); less Opus adopted; Magos check dropped; Asana column order (Backlog far right, never ask again).
+Passed or decided, do not relist: WarMash keeps running after HiveWE closes (user, 2026-11-28); Test Map starts WarMash (Lua copy); Model Browser folder picker; Storm R2 effects by eye; preview views gates 1 and 2; model import gate 1 (layout A, all defaults; textures come along; our own format later); Test Map `.exe` only; hover text; effect pack defaults; VFX Sandbox (recent files, dragging a bar moves "Remove at", target middle and caster 500 west); less Opus adopted; Magos check dropped; Asana column order (Backlog far right, never ask again).
 
 Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save script spot-check, former checks 6 to 15 of session 38, every Warcraft III load check until WarMash testing is done, and the World Editor save that shows which type byte it writes for item Equipment/Tag and unit Occlusion.
 
 ## State
 - Shipped b0d1f250 (Test Map hover text) and 4b0836e8 (1220963821078869 preview views). The preview views ticket is REOPENED (it was marked done too early): its accept line is open. Review APPROVE, QA PASS, ctest 720/720, deployed to the Tools folder. CI run 46193140531 was in progress: check it first. CI run 46185493554 (c0ed456b) passed.
 - Preview views not verified: each model's GIF panel and the user's eye on the 10 acceptance models; HD. Leftovers 1220971180496128. `designs/current/` baseline for the Model Editor is NOT refreshed (one `designer` run). Prototype captures in `designs/proposals/storm-preview-views/prototype/` are untracked.
-- VS Code project Test Map 1220983037699003: unblocked. WarMash 0a8a4279 pushed, extension 0cf45de; WarMash still had to run `gradlew desktop:installDist` and says when. Details in the ticket comments. Until it ships, Test Map runs a project map without its `src` code and imports.
-- WarMash is fixing `Undefined function: BlzCreateItemWithSkin` (JASS maps saved by HiveWE with preplaced items crash it; their ticket 1220971049661618); fix hash pending, no HiveWE change.
+- VS Code project Test Map 1220983037699003: Opus plan (in the ticket comments) done, user took D1 to D4 defaults and approved the message box mockups (`designs/proposals/test-map-project/`, 2026-11-28). No code yet; B1 to B5 can all be built. WarMash `installDist` done (d5d5e0c1). The full run on the user's PC waits on the next WarMash session adding `dist/cli` to the extension .vsix. Until it ships, Test Map runs a project map without its `src` code and imports.
 - Model import 1220970799990460: mockups committed (3852ad6a), next is the gate 2 Qt prototype.
 - Effect packs 1220963798776370: format note `.claude/plans/wmpack_reader.md`; no code. Re-read WarMash `docs/formats/effect-pack.md` (amended in 21f4c325) before step 2.
 - Asked one VFX session (`model-conversions-wip-5d`) whether the kunai effect's large red-orange puff is meant to be there; no answer yet.
