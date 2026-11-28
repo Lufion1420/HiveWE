@@ -65,9 +65,10 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
 - Hitting a permission rule means stop and report. Never rephrase a command to get around it.
 
 ## Session handoff
-- The orchestrator cannot measure context exactly, so it estimates: subagent reports so far, long tool results, whether the session was already summarized.
+- The orchestrator measures its context (user, 2026-11-28): `python -I .claude/tools/session-context/session_context.py <session id>`, where the id is the folder name above `scratchpad` in the scratchpad path. It takes only token counts from the transcript and prints the size of the last model call as `context now` (verified once on 2026-11-28: 259k). Run it after each shipped task and whenever a long stretch ran.
+- From about 150k (user, 2026-11-28) it says so in chat with the number and proposes a new session at the next task boundary: finish the running task, then the usual handoff steps below. It starts no new task past 150k unless the user says so.
 - Spawn budget: after 8 to 10 subagent runs (resumes do not count) it finishes the running task, writes the handoff and offers a new session without being asked; it starts no new task past that point unless the user says so.
-- It suggests a new session when context looks high and at natural points such as a finished ticket. It does not stop mid-task to do so.
+- It may also suggest a new session at natural points such as a finished ticket. It does not stop mid-task to do so.
 - Before suggesting: commit and push finished work so the tree is clean, update the Asana board and guidance docs, and write `.claude/HANDOFF.md` (overwritten each time, committed). Format, in this order:
   1. Header: date, models used, spawn count.
   2. `Checks waiting on the user`: numbered list with exact steps (drop checks the user already passed unless a later commit changed them in a way automation cannot see).
@@ -78,7 +79,7 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
   7. `Retro`: one line with the numbers and accepted proposals from the session retrospective (below).
   8. `Scratch`: absolute paths of scratchpad files the next session needs (they may vanish; say so).
 - Every suggestion includes a paste-ready prompt in the message.
-- Decided 2026-11-24: the orchestrator ends the last message of a real stop (see "Keep working": no eligible ticket, spawn budget reached, or the user said stop), not only when it suggests a new session, with a fixed block titled "Handoff prompt": a short paste-ready prompt naming the next-step Asana ticket, telling the next session to start by listing in chat every check or decision waiting on the user per `HANDOFF.md`, then start working immediately, pick the next ticket itself and not wait for "continue", and giving scratch paths. Not after one small task mid-session, on mid-task status messages, short replies or answers to questions. Reason: the user lost the prompt cache to idle twice on 2026-11-24 because the rule only fired on a "suggestion" and was forgotten.
+- Decided 2026-11-24: the orchestrator ends the last message of a real stop (a stop condition under "Keep working"), not only when it suggests a new session, with a fixed block titled "Handoff prompt": a short paste-ready prompt naming the next-step Asana ticket, telling the next session to start by listing in chat every check or decision waiting on the user per `HANDOFF.md`, then start working immediately, pick the next ticket itself and not wait for "continue", and giving scratch paths. Not after one small task mid-session, on mid-task status messages, short replies or answers to questions. Reason: the user lost the prompt cache to idle twice on 2026-11-24 because the rule only fired on a "suggestion" and was forgotten.
 - After each committed task the orchestrator refreshes `.claude/HANDOFF.md` (a one-line update of `State` and `Next step` is enough), so the Handoff prompt matches it.
 - The user does not read the MD files, including `HANDOFF.md`. Every paste-ready prompt tells the next session to start by listing in chat every check or decision waiting on the user (from `HANDOFF.md` "Open questions"), with exact steps.
 - Anything the user must do is stated in chat, not only in a file.
@@ -86,7 +87,7 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
 ## Keep working (decided 2026-11-24)
 - The orchestrator never ends a turn with text alone while work remains: a status message without a tool call stops the session, and the user had to type "continue" repeatedly.
 - After a subagent notification or a pushed commit, the same turn makes the next tool call: next agent, commit, or the next eligible Asana ticket (HARNESS.md 'Choosing work').
-- A turn may end only when (a) a subagent is still running and nothing else can be done (one brief line), or (b) a stop condition holds: no eligible ticket, spawn budget (8 to 10 runs) reached, or the user said stop.
+- A turn may end only when (a) a subagent is still running and nothing else can be done (one brief line), or (b) a stop condition holds: no eligible ticket, spawn budget (8 to 10 runs) reached, context at about 150k at a task boundary, or the user said stop.
 - At a stop: retrospective, `HANDOFF.md` refresh, commit, Handoff prompt block. Never give a Handoff prompt after one small task mid-session.
 
 ## Session retrospective (decided 2026-11-24)
@@ -97,6 +98,7 @@ Before every handoff the orchestrator runs a retrospective, reports it in chat (
 4. Quality guard: every speed-up must keep code quality. No removal of review on non-trivial source changes, no weaker tests, no skipping QA on behaviour changes. State why each proposal does not lower quality.
 5. What went well and should be kept.
 6. Bug-hunt guard: an investigation past the time cap, or a finding outside HARNESS.md 'Choosing work' criteria, is filed, not chased.
+7. While it runs, the counts of the model-split quality guard (HARNESS.md "Model rule").
 - `docs-keeper` applies proposals that change harness rules without asking only if they weaken no safety rule and no quality gate. Anything else goes to the user as a one-line question.
 
 ## Chat rules

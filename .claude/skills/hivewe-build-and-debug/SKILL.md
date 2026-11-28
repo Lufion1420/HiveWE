@@ -46,6 +46,7 @@ description: >-
 - PowerShell: aliases shadow function names (`R`, `Diff`) and variables are case-insensitive (`$Repo` is `$repo`); `Start-Process -ArgumentList` drops quoting; `run_in_background` on a wrapper returns when `Start-Process` returns, so background the runner script itself and poll for its output file.
 - Never chain `sed` or other steps after a command that can hang (a hung app blocks the whole chain).
 - `ctest -R` matches ctest test names, not doctest case names (there is no prefix): use `HiveWE_tests.exe -tc="*name*"` or `ctest -R` on a keyword in the name. `git diff --stat` omits untracked new test files, so list them with `git status`.
+- The first `ctest` after adding a test file listed the old count (observed once on 2026-11-28, cause Needs verification): check that the new tests are listed.
 - A stale `build.lock` (no build processes running, file older than about 10 minutes) is reported by the agent that finds it and cleared by the orchestrator; one cost about 740 s of waiting on 2026-11-24.
 - Git Bash `sed -i` strips CRLF from CRLF files; check `git ls-files --eol` after edits.
 - Tests must never construct a `QApplication` or `QWidget`: `HiveWE_tests` has no Qt platform plugin and the failure shows a modal Windows error on the user's desktop (happened 2026-11-22).

@@ -50,6 +50,7 @@ HiveWE is a C++23 Warcraft III World Editor replacement (`.ixx` modules + Qt `.c
 - No broad abstractions for one-off editor behavior.
 - Regions/player starts/palettes are recent — check viewport AND save/script paths.
 - Watch Qt ownership, `QProcess`, GL resources on map reload.
+- HiveWE starts with the bundled `data/test map` open and `map->filesystem_path` set to it (`startup_map` in `src/main.cpp`): a feature that writes into "the open map" must exclude it.
 
 ## Keeping guidance current
 

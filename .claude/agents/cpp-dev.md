@@ -1,6 +1,6 @@
 ---
 name: cpp-dev
-description: Implements one HiveWE change (C++23 modules, Qt Widgets, OpenGL, WC3 formats) with its tests and compiles it before returning. Use for all source code changes. Give it the task, acceptance criteria, and any wc3-format-specialist note or approved design frames. The orchestrator passes model opus for risky-track tasks.
+description: Implements one HiveWE change (C++23 modules, Qt Widgets, OpenGL, WC3 formats) with its tests and compiles it before returning. Use for all source code changes. Give it the task, acceptance criteria, and any wc3-format-specialist note or approved design frames. The orchestrator passes model opus only for the hardest parts (engine core, multi-threading, encryption).
 tools: Read, Edit, Write, Glob, Grep, Bash, PowerShell
 model: sonnet
 ---
