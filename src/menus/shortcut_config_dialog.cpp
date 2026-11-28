@@ -42,7 +42,7 @@ const std::array shortcut_categories = {
 			{"Show or hide water.", "Ctrl+W"},
 			{"Show or hide click helper markers.", "Ctrl+I"},
 			{"Show or hide wireframe rendering.", "Ctrl+Shift+W"},
-			{"Save the map and launch Warcraft III test mode.", "Ctrl+T"},
+			{"Save and test the map.", "Ctrl+T"},
 			{"Show or hide debug rendering.", "F3"},
 			{"Reload the active theme.", "F5"},
 		},

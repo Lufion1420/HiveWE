@@ -223,7 +223,7 @@ MainRibbon::MainRibbon(QWidget* parent) : QRibbon(parent) {
 
 	QToolButton* quick_open = mirror_button(open_map_folder, "Open a map folder. Shortcut: Ctrl+O");
 	QToolButton* quick_save = mirror_button(save_map, "Save the current map. Shortcut: Ctrl+S");
-	QToolButton* quick_test = mirror_button(test_map, "Save and launch Warcraft III test mode. Shortcut: Ctrl+T");
+	QToolButton* quick_test = mirror_button(test_map, "Save and test the map. Shortcut: Ctrl+T");
 
 	for (auto* button : { quick_open, quick_save, quick_test }) {
 		button->setObjectName("ribbonQuickAction");

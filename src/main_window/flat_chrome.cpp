@@ -84,7 +84,7 @@ void HiveWE::setup_flat_chrome() {
 	auto* save = hint(link(ribbon->save_map, "Save Map", "save", "Save the current map. Shortcut: Ctrl+S"), "Ctrl+S");
 	auto* save_as = hint(link(ribbon->save_map_as, "Save Map As...", "save-as", "Save the map to a new folder. Shortcut: Ctrl+Shift+S"), "Ctrl+Shift+S");
 	auto* export_mpq = link(ribbon->export_mpq, "Export MPQ...", "export-mpq", "Export the map as an MPQ archive");
-	auto* test_map = hint(link(ribbon->test_map, "Test Map", "test-map", "Save and launch Warcraft III test mode. Shortcut: Ctrl+T"), "Ctrl+T");
+	auto* test_map = hint(link(ribbon->test_map, "Test Map", "test-map", "Save and test the map. Shortcut: Ctrl+T"), "Ctrl+T");
 	auto* settings = link(ribbon->settings, "Settings...", "settings", "Open the HiveWE settings, including the theme");
 	auto* exit = link(ribbon->exit, "Exit", "exit", "Close HiveWE");
 
