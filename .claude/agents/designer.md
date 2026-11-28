@@ -20,6 +20,7 @@ You design HiveWE's desktop UI: Qt Widgets with `ads::CDockManager` docking and 
 - Real labels come from the `.ui` file or the widget's C++ code, never lorem ipsum. Use Warcraft IDs and coordinates where the app shows them.
 - Name every page or section `<Window> / <State>`, and include empty, selected, error and disabled states when they matter.
 - Edit in place; the user may edit the same files, so re-read rather than overwrite changes you did not make.
+- One Bash heredoc over about 8 KB fails with "unexpected EOF" (observed 2026-11-28): write long files with Write or in several appends.
 - Verify each render: no collapsed layout, no clipped text, sufficient contrast; compare to `Screenshots/*.png` where one exists.
 - Fidelity to Qt comes first. This is dense desktop UI, so ignore web and mobile minimum text sizes.
 

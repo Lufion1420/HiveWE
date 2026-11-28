@@ -31,7 +31,7 @@ When you learn a durable repo fact, have `docs-keeper` update the owning rule or
 | `**/*.ixx` | `.claude/rules/hivewe-cpp-modules.md` | Module style, naming, globals, error handling by layer |
 | `src/{main_window,menus,object_editor,trigger_editor,model_editor,custom_widgets}/**/*.{cpp,h,ui}` | `.claude/rules/hivewe-qt-ui.md` | Qt docking, palettes, models, shortcuts |
 | `src/{file_formats,base/map,base/triggers}/**/*` | `.claude/rules/hivewe-file-formats.md` | WC3 binary format compatibility, round-trips |
-| `src/resources/**`, `src/main_window/**`, `data/shaders/**` | `.claude/rules/hivewe-rendering.md` | OpenGL, GPU resources, shaders, debug overlay |
+| `src/resources/**`, `src/main_window/**`, `src/model_editor/**`, `data/shaders/**` | `.claude/rules/hivewe-rendering.md` | OpenGL, GPU resources, shaders, debug overlay |
 
 ## Skills
 
