@@ -33,7 +33,9 @@ Built-in `Explore` and `Plan` handle scoping when ownership is unknown; launch t
 | Standard | Most features and bugs | `cpp-dev`, then `reviewer` and `qa-verifier` in parallel, `release-manager` |
 | Risky | Save or format code, threading, map reload, Map Protector | `wc3-format-specialist`, then Standard with `cpp-dev` on Opus |
 
-Parallel review and QA: as soon as `cpp-dev` returns, launch `reviewer` and `qa-verifier` together. Both are read-only on the diff; QA owns `build/Agent`, the reviewer never builds.
+Parallel review and QA: as soon as `cpp-dev` returns, launch `reviewer` and `qa-verifier` together. Both are read-only on the diff; QA owns `build/Agent`, the reviewer never builds. Exception (2026-11-28): in a fix round with a small diff, wait for the reviewer's short re-review before starting QA (a rejection under a minute in arrived with QA already running). QA is still required afterwards; nothing is skipped.
+
+Brief rule (2026-11-28): when a feature starts an external program with user-chosen paths or arguments, the first-round `cpp-dev` brief asks for hostile-input launch tests (`.bat`/`.cmd`, metacharacters, a command line over 32767 characters) and prefers an allowlist over filtering characters (a missing one cost two extra review rounds on Test Map).
 
 QA tiers: the orchestrator names the tier in each QA brief.
 - **Smoke:** `ctest --preset Agent` plus one `data/test map` save. For small changes and every fix round.
@@ -49,6 +51,7 @@ Add-ons on any track:
 - **Durable fact or convention learned:** run `docs-keeper`.
 - **Toolchain failure:** run `build-engineer`.
 - **Agent definition files (`.claude/agents/*.md` must stay LF).** A CRLF rewrite made an agent unavailable for the rest of a WarMash session (the registry does not reload mid-session). `.gitattributes` pins `eol=lf`, but the working copy can still be CRLF: check `git ls-files --eol` after any edit and convert with `sed -i 's/\r$//'`. `.claude/rules/*.md` can be CRLF in the working copy too (`harness-guardrails.md` was on 2026-11-22): check them the same way.
+- **Bash tool heredocs (Needs verification, one agent's report 2026-11-28):** long heredocs with unbalanced apostrophes, and double backslashes in quoted heredocs, get mangled. Check the written file, or use Write.
 
 Then the orchestrator commits and pushes, only after QA PASS (and reviewer APPROVE on Standard and Risky). Internal-only changes get no changelog entry, so `release-manager` is skipped for them. After each QA-PASS commit the orchestrator also redeploys the Tools folder (standing order, see guardrails "Git and releases"). Watch CI by run id: take it from `gh run list`, then `gh run watch <id>`; do not pass a short SHA.
 

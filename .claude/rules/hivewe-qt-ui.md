@@ -56,6 +56,14 @@ Qt Widgets + docking (`ads::CDockManager`). Respect `.ui` layout files.
 - Trigger Explorer (2026-11-26): drag and drop is switched off by `TreeModel::supportedDropActions()` (Asana 1220928841134189). Triggers and variables with a missing category are listed directly under the map header, so do not assume the header's children are all categories.
 - `QList::size()` streams through `QDataStream` as 64 bits: cast to the type the reader expects.
 
+## External programs (verified 2026-11-28, pattern in `src/menus/test_launch_process.cpp`)
+
+- A program that prints without pause: QProcess's own pipes on Windows buffer it without bound, also when drained from another thread. Use `ForwardedChannels` plus your own pipe.
+- Qt adds `CREATE_NO_WINDOW` only when HiveWE has no console: set it yourself.
+- An inheritable pipe handle created on one thread leaks into other threads' `CreateProcess` calls (follow-up: Asana 1220970633044765).
+- Never start a user-chosen `.bat` or `.cmd` with user or map paths: Qt quotes only arguments containing spaces or tabs and `cmd.exe` ignores backslash escapes, so metacharacters run commands. Test Map's other-program launch accepts only `.exe` (`test_launch::is_exe_program`); keep that.
+- A file check on an offline UNC path blocks for about 21 s: mind which thread checks user-entered paths.
+
 ## Flat themes (074f2d1)
 
 - Data: `data/themes/Flat.tokens` plus `Flat.qss.in`. `src/utilities/theme_tokens.ixx`: an unknown token is an error; `apply_with_fallback` goes Flat -> Dark -> unstyled.
