@@ -72,7 +72,7 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
   1. Header: date, models used, spawn count.
   2. `Checks waiting on the user`: numbered list with exact steps (drop checks the user already passed unless a later commit changed them in a way automation cannot see).
   3. `State`: what is committed, running or unfinished.
-  4. `Next step`: names an Asana ticket from "Next up".
+  4. `Next step`: names an Asana ticket chosen per HARNESS.md 'Choosing work'.
   5. `Backlog only, not next steps`: one line of leftovers.
   6. `Decisions`: the user's, then orchestrator calls the user may overrule, each dated.
   7. `Retro`: one line with the numbers and accepted proposals from the session retrospective (below).
@@ -85,7 +85,7 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
 
 ## Keep working (decided 2026-11-24)
 - The orchestrator never ends a turn with text alone while work remains: a status message without a tool call stops the session, and the user had to type "continue" repeatedly.
-- After a subagent notification or a pushed commit, the same turn makes the next tool call: next agent, commit, or the next eligible Asana "Next up" ticket.
+- After a subagent notification or a pushed commit, the same turn makes the next tool call: next agent, commit, or the next eligible Asana ticket (HARNESS.md 'Choosing work').
 - A turn may end only when (a) a subagent is still running and nothing else can be done (one brief line), or (b) a stop condition holds: no eligible ticket, spawn budget (8 to 10 runs) reached, or the user said stop.
 - At a stop: retrospective, `HANDOFF.md` refresh, commit, Handoff prompt block. Never give a Handoff prompt after one small task mid-session.
 

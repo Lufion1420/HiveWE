@@ -54,6 +54,16 @@ namespace mdx {
 				}
 				continue;
 			}
+			if (c == '/' && pos + 1 < source.size() && source[pos + 1] == '*') {
+				const uint32_t start_line = line;
+				const size_t end = source.find("*/", pos + 2);
+				if (end == std::string_view::npos) {
+					return failure(std::format("Unterminated comment starting at line {}", start_line));
+				}
+				line += static_cast<uint32_t>(std::count(source.begin() + pos, source.begin() + end, '\n'));
+				pos = end + 2;
+				continue;
+			}
 
 			if (c == '"') {
 				const uint32_t start_line = line;
@@ -94,6 +104,9 @@ namespace mdx {
 				}
 				pos += 1;
 			}
+			if (pos == start) {
+				pos += 1; // every pass takes at least one character, so no input can push empty tokens forever
+			}
 			tokens.push_back({source.substr(start, pos - start), line});
 		}
 
@@ -108,8 +121,16 @@ namespace mdx {
 			return position >= tokens.size();
 		}
 
+		/// What to reserve for `count` entries read from the file: each entry takes at least one token, so no more than the tokens left can
+		/// follow. A forged count then cannot commit memory the file does not hold.
+		size_t reservable(const uint64_t count) const {
+			return static_cast<size_t>(std::min<uint64_t>(count, tokens.size() - std::min(position, tokens.size())));
+		}
+
+		/// Past the end (a file cut short, where a `while (!peek_is("}"))` loop keeps going) this is an "end of file" token.
 		const Token& peek(const size_t offset = 0) const {
-			return tokens[position + offset];
+			static const Token end_of_file { "end of file", 0 };
+			return position + offset < tokens.size() ? tokens[position + offset] : end_of_file;
 		}
 
 		bool peek_is(const std::string_view t) const {
@@ -266,7 +287,7 @@ namespace mdx {
 				track.global_sequence_ID = static_cast<int32_t>(gs);
 			}
 
-			track.tracks.reserve(count);
+			track.tracks.reserve(reservable(count));
 			for (uint32_t i = 0; i < count; i++) {
 				Track<T> k {};
 				OUTCOME_TRY(auto frame, consume_i64());
@@ -710,7 +731,7 @@ namespace mdx {
 			if (kw.text == "Vertices") {
 				OUTCOME_TRY(auto n, r.consume_u32());
 				TRY(r.consume("{"));
-				g.vertices.reserve(n);
+				g.vertices.reserve(r.reservable(n));
 				for (uint32_t i = 0; i < n; i++) {
 					OUTCOME_TRY(auto v, r.consume_vec3());
 					g.vertices.push_back(v);
@@ -719,7 +740,7 @@ namespace mdx {
 			} else if (kw.text == "Normals") {
 				OUTCOME_TRY(auto n, r.consume_u32());
 				TRY(r.consume("{"));
-				g.normals.reserve(n);
+				g.normals.reserve(r.reservable(n));
 				for (uint32_t i = 0; i < n; i++) {
 					OUTCOME_TRY(auto v, r.consume_vec3());
 					g.normals.push_back(v);
@@ -729,7 +750,7 @@ namespace mdx {
 				OUTCOME_TRY(auto n, r.consume_u32());
 				TRY(r.consume("{"));
 				std::vector<glm::vec2> uvs;
-				uvs.reserve(n);
+				uvs.reserve(r.reservable(n));
 				for (uint32_t i = 0; i < n; i++) {
 					OUTCOME_TRY(auto v, r.consume_vec2());
 					uvs.push_back(v);
@@ -739,7 +760,7 @@ namespace mdx {
 			} else if (kw.text == "Tangents") {
 				OUTCOME_TRY(auto n, r.consume_u32());
 				TRY(r.consume("{"));
-				g.tangents.reserve(n);
+				g.tangents.reserve(r.reservable(n));
 				for (uint32_t i = 0; i < n; i++) {
 					OUTCOME_TRY(auto v, r.consume_vec4());
 					g.tangents.push_back(v);
@@ -748,8 +769,8 @@ namespace mdx {
 			} else if (kw.text == "SkinWeights") {
 				OUTCOME_TRY(auto n, r.consume_u32());
 				TRY(r.consume("{"));
-				g.skin.reserve(n * 8);
-				for (uint32_t i = 0; i < n * 8; i++) {
+				g.skin.reserve(r.reservable(uint64_t { n } * 8));
+				for (uint64_t i = 0; i < uint64_t { n } * 8; i++) {
 					OUTCOME_TRY(auto v, r.consume_u32());
 					if (v > 0xFFFF) {
 						return failure(std::format("SkinWeights entry {} does not fit 16 bits", v));
@@ -771,7 +792,7 @@ namespace mdx {
 				TRY(r.consume("{"));
 				TRY(r.consume("Triangles"));
 				TRY(r.consume("{"));
-				g.faces.reserve(index_count);
+				g.faces.reserve(r.reservable(index_count));
 				// Accept either one combined `{ i, i, i, ... }` block OR many per-triangle `{ a, b, c }` blocks.
 				while (!r.peek_is("}")) {
 					TRY(r.consume("{"));
@@ -1421,7 +1442,7 @@ namespace mdx {
 					OUTCOME_TRY(auto gs, r.consume_i64());
 					ev.global_sequence_id = static_cast<int>(gs);
 				}
-				ev.times.reserve(count);
+				ev.times.reserve(r.reservable(count));
 				for (uint32_t i = 0; i < count; i++) {
 					OUTCOME_TRY(auto t, r.consume_u32());
 					ev.times.push_back(t);
@@ -1527,7 +1548,7 @@ namespace mdx {
 		TRY(r.consume("Matrices"));
 		OUTCOME_TRY(auto count, r.consume_u32());
 		TRY(r.consume("{"));
-		mdx.bind_poses.reserve(count * 12);
+		mdx.bind_poses.reserve(r.reservable(uint64_t { count } * 12));
 		for (uint32_t i = 0; i < count; i++) {
 			TRY(r.consume("{"));
 			for (int j = 0; j < 12; j++) {

@@ -123,6 +123,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"utilities/theme_tokens.ixx"
 
 	"model_editor/model_catalog.ixx"
+	"model_editor/model_folder.ixx"
 	"model_editor/timeline_math.ixx"
 	"model_editor/tile_animation.ixx"
 	"base/tileset_change.ixx"
@@ -241,6 +242,8 @@ target_sources(HiveWE_lib PRIVATE
 	"model_editor/model_thumbnail_cache.h"
 	"model_editor/browse_models_dialog.cpp"
 	"model_editor/browse_models_dialog.h"
+	"model_editor/model_browser_panel.cpp"
+	"model_editor/model_browser_panel.h"
 
 	"object_editor/icon_view.cpp"
 	"object_editor/model_view.cpp"

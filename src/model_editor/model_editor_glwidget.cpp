@@ -221,13 +221,13 @@ void ModelEditorGLWidget::wheelEvent(QWheelEvent* event) {
 	camera.mouse_scroll_event(event);
 }
 
-void ModelEditorGLWidget::set_model(std::shared_ptr<mdx::MDX> model) {
+void ModelEditorGLWidget::set_model(std::shared_ptr<mdx::MDX> model, ModelTextureSource source) {
 	if (mdx == model) {
 		return;
 	}
 
 	mdx = std::move(model);
-	texture_source = {};
+	texture_source = std::move(source);
 	current_sequence = -1;
 	playhead = 0.0;
 	hidden_geosets.clear();

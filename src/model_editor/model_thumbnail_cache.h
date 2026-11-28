@@ -50,6 +50,9 @@ class ModelThumbnailCache : public QObject {
 	void request(const QStringList& paths);
 	/// Drops everything queued; in-flight parses are discarded when they finish.
 	void cancel();
+	/// Reload: cancel() and stop_animation(), then forget which models failed and the file times read so far, so changed or repaired
+	/// files are read and drawn again on the next request (an unchanged file finds its thumbnail under the same key).
+	void forget();
 
 	/// Animated tiles (see TileAnimation): `paths` play their preview sequence, everything else goes back to its still thumbnail. Models
 	/// already playing keep playing; new ones are parsed on workers once the still thumbnails are done and set up a couple per tick. A

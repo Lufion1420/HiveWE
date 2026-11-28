@@ -821,7 +821,8 @@ namespace mdx {
 
 	void read_BPOS(BinaryReader& reader, MDX& mdx) {
 		const uint32_t size = reader.read<uint32_t>();
-		mdx.bind_poses = reader.read_vector<float>(reader.read<uint32_t>() * 12);
+		// In 64 bits: a forged count times 12 must not wrap to a small size that passes read_vector's bounds check.
+		mdx.bind_poses = reader.read_vector<float>(static_cast<size_t>(reader.read<uint32_t>()) * 12);
 	}
 
 	void read_TXAN(BinaryReader& reader, MDX& mdx) {

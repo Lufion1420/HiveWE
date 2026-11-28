@@ -42,6 +42,7 @@ Intentional globals: `map`, `camera`, `hierarchy`, `resource_manager`, `gl_threa
 - A multi-step delete of a set that code later recognises (for example a backup set) renames it first, so a partial delete cannot look complete.
 - `resave_smoke` already runs inside `ctest --preset Agent`. Its cases in `tests/resave_smoke.cmake` share one sandbox: a case that plants a fixture must restore the original file before the next case.
 - `.ixx` line endings are not uniform: most are CRLF in the working copy (so `git apply` of saved diffs fails; use Edit), but some, such as `units.ixx`, are LF. Check with `git ls-files --eol` before a scripted rewrite.
+- Writing C++ backslashes through Python in a Bash heredoc turned `'\\n'` into a real newline: use Edit or Write.
 - `asset_obfuscation.ixx` has no `u8`/`u32` aliases: write `uint8_t`/`uint32_t`.
 
 ## Performance

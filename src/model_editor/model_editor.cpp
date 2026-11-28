@@ -3,7 +3,10 @@
 #include "model_editor_glwidget.h"
 #include "animation_timeline.h"
 #include "model_inspector.h"
+#include "model_browser_panel.h"
 
+#include <QDockWidget>
+#include <QStyle>
 #include <QObject>
 #include <QAction>
 #include <QApplication>
@@ -35,9 +38,10 @@
 #include <DockAreaTitleBar.h>
 #include <DockAreaTabBar.h>
 #include <DockComponentsFactory.h>
+#include <DockWidgetTab.h>
 
+#include "browse_models_dialog.h" // qa_working_set_mb for the browser-browse hook
 #include "hivewe.h"
-#include "browse_models_dialog.h"
 #include "theme.h"
 
 import std;
@@ -46,6 +50,9 @@ import BinaryWriter;
 import Hierarchy;
 import MDX;
 import GPUTexture;
+import ModelFolder;
+import ResourceManager;
+import TileAnimation;
 import Utilities;
 
 class CCustomComponentsFactory: public ads::CDockComponentsFactory {
@@ -59,22 +66,37 @@ class CCustomComponentsFactory: public ads::CDockComponentsFactory {
 	ads::CDockAreaTitleBar* createDockAreaTitleBar(ads::CDockAreaWidget* dock_area) const override {
 		const auto title_bar = new ads::CDockAreaTitleBar(dock_area);
 
-		const auto add_tab = new QToolButton(title_bar);
-		add_tab->setToolTip("Browse Models");
-		add_tab->setText("Browse Models");
-		add_tab->setMinimumSize(110, 28);
-		add_tab->setAutoRaise(false);
+		// Next to the tabs; ModelEditor::refresh_keep_tab shows it while the preview tab is on top.
+		const auto keep = new QToolButton(title_bar);
+		keep->setObjectName("modelKeepTab");
+		keep->setToolTip("Keep this preview as a normal tab (Enter in the Model Browser)");
+		keep->setText("Keep Tab");
+		keep->setIconSize(QSize(16, 16));
+		keep->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		keep->setAutoRaise(true);
+		keep->hide();
 
 		const int index = title_bar->indexOf(title_bar->tabBar());
-		title_bar->insertWidget(index + 1, add_tab);
+		title_bar->insertWidget(index + 1, keep);
 
-		QObject::connect(add_tab, &QToolButton::clicked, [=] {
-			model_editor.browse_models(dock_area);
+		QObject::connect(keep, &QToolButton::clicked, &model_editor, [editor = &model_editor] {
+			editor->keep_preview_tab();
 		});
 
 		return title_bar;
 	}
 };
+
+/// A read the Model Browser asked for, running on a worker (load_browser_model touches neither GL nor Qt).
+struct ModelEditor::PreviewLoad {
+	QString path;
+	std::future<std::expected<std::shared_ptr<mdx::MDX>, std::string>> result;
+	QElapsedTimer clock;
+	std::shared_ptr<mdx::MDX> model; // filled when done
+	QString error;
+};
+
+ModelEditor::~ModelEditor() = default; // a running read is waited for by its future
 
 ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	setWindowTitle("Model Editor");
@@ -105,8 +127,8 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	central_layout->addWidget(timeline);
 	setCentralWidget(central);
 
-	QLabel* image = new QLabel();
-	image->setPixmap(QPixmap("data/icons/model_editor/background.png"));
+	QLabel* image = new QLabel("Pick a model in the Model Browser,<br>or press Open for a single file.");
+	image->setObjectName("modelEditorEmpty");
 	image->setAlignment(Qt::AlignCenter);
 
 	const auto centraldock_widget = dock_manager->createDockWidget("CentralWidget");
@@ -114,10 +136,17 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	centraldock_widget->setFeature(ads::CDockWidget::NoTab, true);
 	dock_area = dock_manager->setCentralWidget(centraldock_widget);
 
+	resources_at_open = resource_manager.snapshot_keys();
+	preview_timer = new QTimer(this);
+	preview_timer->setInterval(10);
+	connect(preview_timer, &QTimer::timeout, this, &ModelEditor::poll_preview_load);
+
+	build_browser();
 	build_toolbar();
 	build_status_bar();
 
 	inspector = new ModelInspector(this);
+	resizeDocks({ browser_dock }, { 320 }, Qt::Horizontal);
 	connect(inspector, &ModelInspector::sequence_selected, this, [this](const int index) {
 		if (active) {
 			active->set_sequence(index);
@@ -167,6 +196,34 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	show();
 }
 
+void ModelEditor::build_browser() {
+	browser = new ModelBrowserPanel;
+	browser_dock = new QDockWidget("Model Browser", this);
+	browser_dock->setObjectName("dockModelBrowser");
+	browser_dock->setWidget(browser);
+	addDockWidget(Qt::LeftDockWidgetArea, browser_dock);
+
+	connect(browser, &ModelBrowserPanel::model_selected, this, &ModelEditor::preview_model);
+	connect(browser, &ModelBrowserPanel::keep_requested, this, &ModelEditor::keep_selected_preview);
+	connect(browser, &ModelBrowserPanel::reload_requested, this, &ModelEditor::reload_preview);
+	connect(browser, &ModelBrowserPanel::play_pause_requested, this, &ModelEditor::toggle_playback);
+	browser->restore_settings();
+}
+
+void ModelEditor::recreate_browser() {
+	ModelBrowserPanel* old = browser;
+	old->stop_work();
+	browser = new ModelBrowserPanel;
+	browser->set_settings_file(qa_browser_settings);
+	connect(browser, &ModelBrowserPanel::model_selected, this, &ModelEditor::preview_model);
+	connect(browser, &ModelBrowserPanel::keep_requested, this, &ModelEditor::keep_selected_preview);
+	connect(browser, &ModelBrowserPanel::reload_requested, this, &ModelEditor::reload_preview);
+	connect(browser, &ModelBrowserPanel::play_pause_requested, this, &ModelEditor::toggle_playback);
+	browser_dock->setWidget(browser);
+	old->deleteLater();
+	browser->restore_settings();
+}
+
 void ModelEditor::build_toolbar() {
 	auto* toolbar = addToolBar("Model Editor");
 	toolbar->setObjectName("modelEditorToolbar");
@@ -182,9 +239,10 @@ void ModelEditor::build_toolbar() {
 	};
 
 	connect(add("Open", "open", "Open a model file (.mdx or .mdl)", true), &QAction::triggered, this, [this] { open_file(); });
-	connect(add("Browse Models", "model-editor", "Browse the game and map models", true), &QAction::triggered, this, [this] {
-		browse_models(dock_area);
-	});
+	QAction* browser_action = browser_dock->toggleViewAction();
+	browser_action->setToolTip("Show or hide the Model Browser panel");
+	toolbar->addAction(browser_action);
+	toolbar_icons.push_back({ browser_action, "model-editor", true });
 	toolbar->addSeparator();
 
 	wireframe_action = add("Wireframe", "view-wireframe", "Draw the model as wireframe", false);
@@ -236,6 +294,8 @@ void ModelEditor::build_status_bar() {
 	status_vertices = add("Vertices of the drawn geosets (LOD 0), as in the Info panel");
 	status_triangles = add("Triangles of the drawn geosets (LOD 0), as in the Info panel");
 	status_bones = add("Bones");
+	status_textures = add("Textures the model names that were not found or could not be read");
+	status_textures->setStyleSheet("color: #e0a030;");
 	status_camera = add("Viewport camera");
 	status_camera->setText("Camera: orbit");
 	statusBar()->showMessage("Ready");
@@ -251,6 +311,9 @@ void ModelEditor::refresh_icons() {
 			button->setToolButtonStyle(!flat ? Qt::ToolButtonTextOnly : (with_text ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly));
 		}
 	}
+	for (auto* keep : dock_manager->findChildren<QToolButton*>("modelKeepTab")) {
+		keep->setIcon(flat ? theme::icon("keep-tab") : QIcon());
+	}
 }
 
 void ModelEditor::changeEvent(QEvent* event) {
@@ -261,6 +324,14 @@ void ModelEditor::changeEvent(QEvent* event) {
 }
 
 void ModelEditor::closeEvent(QCloseEvent* event) {
+	// Workers read through the Hierarchy: they must be done before a map change, which closes this window first.
+	browser->stop_work();
+	preview_timer->stop();
+	if (preview_loading && preview_loading->result.valid()) {
+		preview_loading->result.wait();
+	}
+	preview_loading.reset();
+	preview_queued.clear();
 	if (!HiveWE::qa_offscreen) {
 		QSettings settings;
 		settings.setValue("ModelEditor/geometry", saveGeometry());
@@ -322,6 +393,19 @@ void ModelEditor::refresh_sequence_ui() {
 }
 
 void ModelEditor::refresh_status() {
+	// Missing textures leave the model drawn with placeholders, so this is a mark, not an error.
+	QStringList missing;
+	if (active && active->mdx && active->mesh) {
+		for (std::size_t i = 0; i < active->mesh->textures.size() && i < active->mdx->textures.size(); ++i) {
+			if (active->mesh->textures[i]->missing) {
+				missing << QString::fromStdWString(active->mdx->textures[i].file_name.wstring());
+			}
+		}
+	}
+	status_textures->setText(missing.isEmpty() ? QString() : QString("! %1 textures not found").arg(missing.size()));
+	status_textures->setToolTip(missing.join('\n'));
+	status_textures->setVisible(!missing.isEmpty());
+
 	if (!active || !active->mdx) {
 		statusBar()->showMessage("Ready");
 		for (QLabel* label : { status_name, status_vertices, status_triangles, status_bones }) {
@@ -437,19 +521,235 @@ void ModelEditor::open_file() {
 	show_model(fs::path(file_name.toStdWString()), true);
 }
 
-void ModelEditor::browse_models(ads::CDockAreaWidget* parent) {
-	auto* dialog = new BrowseModelsDialog(parent);
-	dialog->setAttribute(Qt::WA_DeleteOnClose);
-	dialog->setWindowModality(Qt::WindowModality::WindowModal);
+/// The italic title of the preview tab (see the themes, ads--CDockWidgetTab[preview="true"]).
+static void mark_preview(ads::CDockWidget* dock_tab, const bool preview) {
+	QWidget* tab = dock_tab->tabWidget();
+	tab->setProperty("preview", preview);
+	QList<QWidget*> widgets = tab->findChildren<QWidget*>();
+	widgets.prepend(tab);
+	for (QWidget* widget : widgets) {
+		widget->style()->unpolish(widget);
+		widget->style()->polish(widget);
+	}
+	tab->updateGeometry();
+}
 
-	connect(dialog, &QDialog::accepted, this, [this, dialog, parent] {
-		const QString path = dialog->selected_path();
-		if (!path.isEmpty()) {
-			show_model(fs::path(path.toStdWString()), false, parent);
+
+/// The message over a preview tab's view (loading, unreadable), made on first use. Empty text hides it.
+static void set_view_message(ModelEditorGLWidget* widget, const QString& html) {
+	auto* label = widget->findChild<QLabel*>("modelViewMessage");
+	if (!label) {
+		if (html.isEmpty()) {
+			return;
 		}
-	});
+		label = new QLabel(widget);
+		label->setObjectName("modelViewMessage");
+		label->setAlignment(Qt::AlignCenter);
+		label->setWordWrap(true);
+		label->setTextFormat(Qt::RichText);
+		label->setAttribute(Qt::WA_TransparentForMouseEvents);
+		// The view is cleared to a fixed dark grey in every theme (ModelEditorGLWidget), so the text colour is fixed too.
+		label->setStyleSheet("color: #e6e6e6; background: transparent;");
+		auto* layout = new QVBoxLayout(widget); // the layout keeps the label over the whole view
+		layout->addWidget(label);
+	}
+	label->setText(html);
+	label->setVisible(!html.isEmpty());
+}
 
-	dialog->show();
+void ModelEditor::preview_model(const QString& path) {
+	if (path.isEmpty()) {
+		return;
+	}
+	if (path != preview_wanted) {
+		keep_when_shown = false; // Enter was meant for the model picked before
+	}
+	preview_wanted = path;
+	// A model already kept in a tab is shown there; nothing is read again.
+	if (ads::CDockWidget* kept = tab_showing(path)) {
+		preview_queued.clear();
+		kept->setAsCurrentTab();
+		return;
+	}
+	if (preview_loading) {
+		preview_queued = path; // the latest pick wins; the running read is dropped when it ends
+		return;
+	}
+	if (preview_tab && preview_path == path) {
+		preview_tab->setAsCurrentTab();
+		return;
+	}
+	start_preview_load(path);
+}
+
+void ModelEditor::start_preview_load(const QString& path) {
+	preview_loading = std::make_unique<PreviewLoad>();
+	preview_loading->path = path;
+	preview_loading->clock.start();
+	preview_loading->result = std::async(std::launch::async, [file = fs::path(path.toStdWString())] { return load_browser_model(file); });
+	preview_timer->start();
+}
+
+void ModelEditor::poll_preview_load() {
+	if (!preview_loading) {
+		preview_timer->stop();
+		return;
+	}
+	PreviewLoad& load = *preview_loading;
+	if (load.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+		// A quick read shows no message at all.
+		if (load.clock.elapsed() >= 150 && preview_tab) {
+			const QString name = QString::fromStdWString(fs::path(load.path.toStdWString()).filename().wstring());
+			set_view_message(qobject_cast<ModelEditorGLWidget*>(preview_tab->widget()), "<b>Loading " + name.toHtmlEscaped() + "</b>");
+			statusBar()->showMessage("Loading...");
+		}
+		return;
+	}
+	auto result = load.result.get();
+	if (result) {
+		load.model = std::move(result.value());
+	} else {
+		load.error = QString::fromStdString(result.error());
+	}
+	const std::unique_ptr<PreviewLoad> done = std::move(preview_loading);
+	preview_timer->stop();
+
+	if (!preview_queued.isEmpty() && preview_queued != done->path) {
+		reread_when_done = false; // the newer pick is read now anyway
+		preview_model(std::exchange(preview_queued, QString())); // a newer pick: this read is dropped
+		return;
+	}
+	preview_queued.clear();
+	if (preview_wanted != done->path) {
+		// A model kept in a tab was picked while this one was read: that tab stays in front, the read is dropped.
+		reread_when_done = false;
+		if (!done->model) {
+			browser->mark_failed(done->path);
+		}
+		return;
+	}
+	show_preview(*done);
+	if (std::exchange(reread_when_done, false) && !preview_path.isEmpty()) {
+		start_preview_load(preview_path); // Reload was pressed while this read ran: it may have read the old file
+	}
+}
+
+void ModelEditor::keep_selected_preview() {
+	if (preview_loading || !preview_queued.isEmpty()) {
+		// The preview still shows the model picked before: keep the selected one once it is shown.
+		keep_when_shown = preview_wanted == (preview_queued.isEmpty() ? preview_loading->path : preview_queued);
+		return;
+	}
+	if (preview_tab && preview_path == preview_wanted) {
+		keep_preview_tab();
+	}
+}
+
+void ModelEditor::reload_preview() {
+	if (preview_loading) {
+		reread_when_done = true;
+		return;
+	}
+	// Only while the preview shows the selection: a kept tab in front stays in front.
+	if (preview_tab && !preview_path.isEmpty() && preview_wanted == preview_path) {
+		start_preview_load(preview_path);
+	}
+}
+
+void ModelEditor::show_preview(PreviewLoad& load) {
+	const fs::path file(load.path.toStdWString());
+	const QString name = QString::fromStdWString(file.filename().wstring());
+	// A model from disk looks for its textures in its own folder first; map and game models resolve through the Hierarchy alone.
+	ModelTextureSource source = file.is_absolute() ? ModelTextureSource::beside(file) : ModelTextureSource {};
+
+	ModelEditorGLWidget* widget = nullptr;
+	if (preview_tab) {
+		widget = qobject_cast<ModelEditorGLWidget*>(preview_tab->widget());
+		widget->set_model(load.model, std::move(source));
+		preview_tab->setWindowTitle(name);
+	} else {
+		widget = new ModelEditorGLWidget(nullptr, load.model, false, std::move(source));
+		preview_tab = create_tab(widget, name);
+		mark_preview(preview_tab, true);
+		dock_manager->addDockWidget(ads::CenterDockWidgetArea, preview_tab, dock_area);
+	}
+	preview_tab->setProperty("modelPath", load.path);
+	preview_path = load.path;
+
+	// "Stand" first, one-shot effects loop, and every model is framed afresh.
+	widget->set_wireframe(wireframe_action->isChecked());
+	widget->set_loop(true);
+	widget->set_playing(true);
+	if (load.model) {
+		std::vector<SequenceCandidate> candidates;
+		for (const mdx::Sequence& sequence : load.model->sequences) {
+			candidates.push_back({ sequence.name, true });
+		}
+		widget->set_sequence(preferred_preview_sequence(candidates)); // ignored when there is none
+	}
+	widget->reset_camera();
+
+	if (load.model) {
+		set_view_message(widget, {});
+	} else {
+		set_view_message(widget,
+			QString("<p style='font-size:22px'>&#9888;</p><p><b>%1<br>is not a readable model</b></p><p>%2</p><p>Press Down for the next model.</p>")
+				.arg(name.toHtmlEscaped(), load.error.toHtmlEscaped()));
+	}
+
+	preview_tab->setAsCurrentTab();
+	set_active(widget);
+	refresh_keep_tab();
+	release_unused_resources(widget);
+	if (!load.model) {
+		statusBar()->showMessage("Could not load " + name);
+		browser->mark_failed(load.path);
+	}
+	if (std::exchange(keep_when_shown, false) && load.model) {
+		keep_preview_tab(); // Enter was pressed while this model was read
+	}
+}
+
+ads::CDockWidget* ModelEditor::tab_showing(const QString& path) const {
+	const QString wanted = QDir::fromNativeSeparators(path);
+	// Through the areas, not the manager's widget map: that is keyed by object name, which the model tabs do not set.
+	for (int i = 0; i < dock_manager->dockAreaCount(); ++i) {
+		for (ads::CDockWidget* tab : dock_manager->dockArea(i)->openedDockWidgets()) {
+			if (tab != preview_tab && QDir::fromNativeSeparators(tab->property("modelPath").toString()).compare(wanted, Qt::CaseInsensitive) == 0) {
+				return tab;
+			}
+		}
+	}
+	return nullptr;
+}
+
+void ModelEditor::release_unused_resources(ModelEditorGLWidget* widget) {
+	// GPU objects are destroyed on this thread, so a context that shares them must be current. Before its first paint the view has none;
+	// what the previous model left is then released with the next one.
+	if (!widget->isValid()) {
+		return;
+	}
+	widget->makeCurrent();
+	resource_manager.evict_unused_since(resources_at_open);
+	widget->doneCurrent();
+}
+
+void ModelEditor::keep_preview_tab() {
+	if (!preview_tab) {
+		return;
+	}
+	mark_preview(preview_tab, false);
+	preview_tab = nullptr;
+	preview_path.clear();
+	refresh_keep_tab();
+}
+
+void ModelEditor::refresh_keep_tab() {
+	for (auto* keep : dock_manager->findChildren<QToolButton*>("modelKeepTab")) {
+		QWidget* title_bar = keep->parentWidget();
+		const auto* area = title_bar ? qobject_cast<ads::CDockAreaWidget*>(title_bar->parentWidget()) : nullptr;
+		keep->setVisible(preview_tab && area && preview_tab->dockAreaWidget() == area && area->currentDockWidget() == preview_tab);
+	}
 }
 
 bool ModelEditor::show_model(const fs::path& path, const bool local_file, ads::CDockAreaWidget* area, std::string* error) {
@@ -471,42 +771,37 @@ std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::
 	// path::string() throws for characters the system code page cannot hold.
 	const QString file_name = QString::fromStdWString(path.filename().wstring());
 	const QString extension = QString::fromStdWString(path.extension().wstring()).toLower();
-	try {
-		if (extension == ".mdl") {
-			const auto file = read_text_file(path);
-			auto result = mdx::MDX::from_mdl(file);
-			if (!result.has_value()) {
-				return std::unexpected(result.error());
-			}
-			mdx = std::make_shared<mdx::MDX>(std::move(result.value()));
-		} else if (extension == ".mdx") {
-			auto result = [&] {
-				if (local_file) {
-					return read_file(path);
-				} else {
-					return hierarchy.open_file(path);
-				}
-			}();
-
-			if (!result.has_value()) {
-				return std::unexpected(result.error());
-			}
-			mdx = std::make_shared<mdx::MDX>(result.value());
-		} else {
-			return std::unexpected("Unsupported file type");
+	// A .mdl is always read from disk.
+	if (local_file || extension != ".mdx") {
+		auto loaded = load_model_from_disk(path);
+		if (!loaded.has_value()) {
+			return std::unexpected(loaded.error());
 		}
-	} catch (const std::exception& e) {
-		return std::unexpected(std::format("{} is not a readable model: {}", file_name.toStdString(), e.what()));
+		mdx = std::move(loaded.value());
+	} else {
+		auto loaded = load_browser_model(path); // a Hierarchy path; catches what the reader throws
+		if (!loaded.has_value()) {
+			return std::unexpected(loaded.error());
+		}
+		mdx = std::move(loaded.value());
 	}
 
 	// A model from disk looks for its textures in its own folder first; map and game models resolve through the Hierarchy alone.
 	auto* gl_widget = new ModelEditorGLWidget(nullptr, mdx, false, local_file ? ModelTextureSource::beside(path) : ModelTextureSource {});
 	gl_widget->set_wireframe(wireframe_action->isChecked());
 
+	ads::CDockWidget* dock_tab = create_tab(gl_widget, file_name);
+	// The Model Browser brings this tab forward instead of reading the model again (see tab_showing).
+	dock_tab->setProperty("modelPath", QString::fromStdWString(local_file ? fs::absolute(path).generic_wstring() : path.generic_wstring()));
+	return dock_tab;
+}
+
+ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const QString& title) {
 	// Only the tab that is on top drives the timeline, inspector and status bar.
 	connect(gl_widget, &ModelEditorGLWidget::sequence_changed, this, [this, gl_widget] {
 		if (active == gl_widget) {
 			refresh_sequence_ui();
+			refresh_status(); // the scene (and its textures) is built on the first paint
 		}
 	});
 	connect(gl_widget, &ModelEditorGLWidget::frame_changed, this, [this, gl_widget](const double frame) {
@@ -522,17 +817,23 @@ std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::
 	auto* dock_tab = dock_manager->createDockWidget("");
 	dock_tab->setFeature(ads::CDockWidget::DockWidgetFeature::DockWidgetDeleteOnClose, true);
 	dock_tab->setWidget(gl_widget);
-	dock_tab->setWindowTitle(file_name);
+	dock_tab->setWindowTitle(title);
 	// Closing the last tab leaves nothing to take over, so the panels are cleared here (another tab's visibilityChanged has already run otherwise).
-	connect(dock_tab, &ads::CDockWidget::closed, this, [this, gl_widget] {
+	connect(dock_tab, &ads::CDockWidget::closed, this, [this, gl_widget, dock_tab] {
+		if (preview_tab == dock_tab) {
+			preview_tab = nullptr;
+			preview_path.clear();
+		}
 		if (active == gl_widget) {
 			set_active(nullptr);
 		}
+		refresh_keep_tab();
 	});
 	connect(dock_tab, &ads::CDockWidget::visibilityChanged, this, [this, gl_widget](const bool visible) {
 		if (visible && active != gl_widget) {
 			set_active(gl_widget);
 		}
+		refresh_keep_tab();
 	});
 
 	return dock_tab;
@@ -556,6 +857,27 @@ std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::
 //          | texture=<g>[.<l>]/<texture id>  (the layer's current texture after the flipbook)
 //          | uv=<g>[.<l>]/<tu>,<tv>[,<rz>,<rw>,<su>,<sv>]  (the layer's current UV transform, each within 0.001)
 // "mark" remembers the playhead and the clock; advanced, same and rate compare against it.
+// Model Browser steps (they work without an open model):
+//   size:<W>x<H> (the Model Editor window)  browser-folder:<absolute folder>  browser-wait:<ms> (until the folder walk and thumbnails are
+//   done; FAIL after <ms>)  browser-tree:<folder below the chosen one, empty for the root>  browser-select:<file name>
+//   browser-search:<text, empty clears>  browser-view:thumbs|compact  browser-keep (clicks Keep Tab)
+//   browser-state (INFO: source, listed models, selected row, failed and animated rows, message, status line, tabs with the preview one
+//   marked)  shot: also works without an open model
+//   browser-source:folder|game|map  browser-option:subfolders=0|1 / underscore=0|1  browser-button:1|2 (the message's buttons)
+//   browser-key:space|down|up|enter (a key press handed to the list in-process)  browser-close  browser-open (the panel's dock)
+//   browser-settings:<absolute INI file> (remember there instead of the user's settings)  browser-recreate (a new panel that restores
+//   what it remembered, as when the Model Editor opens again)  browser-row:<n>  preview-wait:<ms> (until the preview read is done)
+//   browser-browse:<n> (selects rows 0..n-1 one by one, each read and drawn, and samples memory and cached resources)
+//   browser-expect:<key>=<value> (listed, failed, tabs exact; animated, missing-textures minimums; message, status, view-message
+//   current (shown tab title), primary (the accent message button) substrings, empty for none; playing, loading, tree (folder tree
+//   shown), preview-tab 0 or 1)
+//   browser-click:<row>  browser-dclick:<row> (a left click / double click handed to the list's viewport in-process, no window message)
+//   browser-reload (presses Reload)  browser-combo:<n> (picks entry n of the recent-folders box, as from its drop-down)
+//   preview-close (closes the preview tab, as its close button does)
+//   fs-rename:<absolute from>|<absolute to> (both below the result file's folder: plants a folder that goes missing and comes back)
+//   editor-reopen (closes this Model Editor, reads running or not, and goes on in a new one; the result lines carry over)
+//   editor-map-change (loads the open map again through the main window, which closes this Model Editor first; goes on in a new one)
+//   A new Model Editor has no model open, and reads browser-settings back when that was set.
 
 void ModelEditor::run_qa_script(const QString& steps, const QString& out_file) {
 	if (out_file.isEmpty()) {
@@ -572,16 +894,90 @@ void ModelEditor::run_qa_script(const QString& steps, const QString& out_file) {
 	QTimer::singleShot(0, this, &ModelEditor::qa_continue);
 }
 
+void ModelEditor::resume_qa_script(const QStringList& steps, const QStringList& log, const QString& out_file, const QString& settings_file) {
+	qa_steps = steps;
+	qa_index = 0;
+	qa_out = out_file;
+	qa_log = log;
+	qa_view_counts.clear();
+	if (!settings_file.isEmpty()) {
+		qa_browser_settings = settings_file;
+		recreate_browser(); // what the closed panel remembered, read back from the same file
+	}
+	qa_log << QString("INFO [resume] a new Model Editor goes on, source %1, status '%2'")
+				  .arg(static_cast<int>(browser->current_source()))
+				  .arg(browser->status_text());
+	qa_continue();
+}
+
 /// An offscreen window is never exposed, so Qt stops its frameSwapped repaint loop; paint by hand while waiting so playback time advances.
 void ModelEditor::qa_tick() {
 	if (active) {
 		(void)active->grabFramebuffer(); // renders through paintGL even when the window is never exposed (repaint() does not)
 	}
-	if (qa_wait_timer.elapsed() >= qa_wait_ms) {
+	const bool browser_done = !qa_browser_wait.isEmpty() && (qa_wait_preview ? !preview_loading && preview_queued.isEmpty() : browser->idle());
+	if (browser_done || qa_wait_timer.elapsed() >= qa_wait_ms) {
+		if (!qa_browser_wait.isEmpty()) {
+			qa_log << QString("%1 [%2] after %3 ms, %4 listed, status '%5'")
+						  .arg(browser_done ? "PASS" : "FAIL", qa_browser_wait)
+						  .arg(qa_wait_timer.elapsed())
+						  .arg(browser->shown_models())
+						  .arg(browser->status_text());
+			qa_browser_wait.clear();
+			qa_wait_preview = false;
+		}
 		qa_continue();
 	} else {
 		QTimer::singleShot(16, this, &ModelEditor::qa_tick);
 	}
+}
+
+/// browser-browse:<n>: selects the listed rows one after the other, each once its read is done and it was drawn, and samples memory and
+/// the ResourceManager's size. Browsing must not grow either without bound (textures of models no longer shown are released).
+void ModelEditor::qa_browse_tick() {
+	if (preview_loading || !preview_queued.isEmpty()) {
+		QTimer::singleShot(10, this, &ModelEditor::qa_browse_tick);
+		return;
+	}
+	if (active) {
+		(void)active->grabFramebuffer(); // builds the scene and loads its textures, as on screen
+	}
+	const auto sample = [&](const QString& when) {
+		qa_log << QString("INFO [%1] %2: %3 models, working set %4 MB, private %5 MB, %6 cached resources")
+					  .arg(qa_browse_step, when)
+					  .arg(qa_browse_done)
+					  .arg(BrowseModelsDialog::qa_working_set_mb(false), 0, 'f', 1)
+					  .arg(BrowseModelsDialog::qa_working_set_mb(true), 0, 'f', 1)
+					  .arg(resource_manager.snapshot_keys().size());
+	};
+	if (qa_browse_done == 10) {
+		qa_browse_ws_first = BrowseModelsDialog::qa_working_set_mb(true);
+		qa_browse_resources_first = resource_manager.snapshot_keys().size();
+		sample("after 10");
+	} else if (qa_browse_done > 0 && qa_browse_done % 50 == 0) {
+		sample("progress");
+	}
+	// Past the last row it starts again at the top, so a long browse can run over a short list.
+	if (qa_browse_left > 0 && browser->shown_models() > 0 && browser->select_row(qa_browse_row % browser->shown_models())) {
+		++qa_browse_row;
+		--qa_browse_left;
+		++qa_browse_done;
+		QTimer::singleShot(10, this, &ModelEditor::qa_browse_tick);
+		return;
+	}
+	sample("end");
+	if (qa_browse_done > 10) {
+		// The preview holds one model; a few textures shared between neighbours may stay. 64 is far below one per model browsed.
+		const std::size_t resources = resource_manager.snapshot_keys().size();
+		const double growth = BrowseModelsDialog::qa_working_set_mb(true) - qa_browse_ws_first;
+		qa_log << QString("%1 [%2] %3 models browsed, cached resources %4 -> %5, private bytes +%6 MB after the first 10")
+					  .arg(resources <= qa_browse_resources_first + 64 ? "PASS" : "FAIL", qa_browse_step)
+					  .arg(qa_browse_done)
+					  .arg(qa_browse_resources_first)
+					  .arg(resources)
+					  .arg(growth, 0, 'f', 1);
+	}
+	qa_continue();
 }
 
 void ModelEditor::qa_finish() {
@@ -623,6 +1019,303 @@ void ModelEditor::qa_continue() {
 		}
 		if (command == "quit") {
 			break;
+		}
+		if (command == "size") {
+			const int width = argument.section('x', 0, 0).toInt();
+			const int height = argument.section('x', 1).toInt();
+			if (width < 200 || height < 200) {
+				log("FAIL", "needs <width>x<height>");
+			} else {
+				resize(width, height);
+				log("INFO", QString("window %1x%2").arg(this->width()).arg(this->height()));
+			}
+			continue;
+		}
+		if (command == "browser-folder") {
+			const std::filesystem::path folder(argument.toStdWString());
+			std::error_code ec;
+			if (!folder.is_absolute()) {
+				log("FAIL", "needs an absolute folder");
+			} else {
+				browser->set_folder(argument); // a missing one shows the Folder not found state
+				log("INFO", std::filesystem::is_directory(folder, ec) ? "scan started" : "folder does not exist");
+			}
+			continue;
+		}
+		if (command == "browser-wait" || command == "preview-wait") {
+			qa_wait_ms = argument.toInt();
+			qa_browser_wait = step;
+			qa_wait_preview = command == "preview-wait";
+			qa_wait_timer.start();
+			qa_tick();
+			return;
+		}
+		if (command == "browser-source") {
+			const QStringList names { "folder", "game", "map" };
+			const int index = static_cast<int>(names.indexOf(argument.toLower()));
+			if (index < 0) {
+				log("FAIL", "needs folder, game or map");
+			} else {
+				browser->set_source(static_cast<ModelBrowserPanel::Source>(index));
+				log("INFO", QString("%1 listed, status '%2'").arg(browser->shown_models()).arg(browser->status_text()));
+			}
+			continue;
+		}
+		if (command == "browser-option") {
+			const QString name = argument.section('=', 0, 0);
+			const bool on = argument.section('=', 1) == "1";
+			if (name == "subfolders") {
+				browser->set_include_subfolders(on);
+			} else if (name == "underscore") {
+				browser->set_show_underscore(on);
+			} else {
+				log("FAIL", "needs subfolders=0|1 or underscore=0|1");
+				continue;
+			}
+			log("INFO", QString("%1 listed").arg(browser->shown_models()));
+			continue;
+		}
+		if (command == "browser-button") {
+			check(browser->press_message_button(argument.toInt() - 1), "message button pressed");
+			continue;
+		}
+		if (command == "browser-key") {
+			// Delivered to the list widget in this process (no window message): the same handlers as a key press with the list focused.
+			const QHash<QString, int> keys { { "space", Qt::Key_Space }, { "down", Qt::Key_Down }, { "up", Qt::Key_Up }, { "enter", Qt::Key_Return } };
+			if (!keys.contains(argument)) {
+				log("FAIL", "needs space, down, up or enter");
+			} else {
+				const bool was_playing = active && active->playing();
+				browser->send_list_key(keys.value(argument));
+				log("INFO", QString("row %1, playing %2 -> %3").arg(browser->selected_row()).arg(was_playing).arg(active && active->playing()));
+			}
+			continue;
+		}
+		if (command == "browser-close" || command == "browser-open") {
+			const bool open = command == "browser-open";
+			if (open) {
+				browser_dock->show();
+			} else {
+				browser_dock->close();
+			}
+			check(browser_dock->isVisible() == open && browser_dock->toggleViewAction()->isChecked() == open, open ? "panel shown" : "panel closed");
+			continue;
+		}
+		if (command == "browser-settings") {
+			// QA only: remember in this INI file (the user's settings are never read or written offscreen).
+			if (!QFileInfo(argument).isAbsolute()) {
+				log("FAIL", "needs an absolute INI file path");
+			} else {
+				qa_browser_settings = argument;
+				browser->set_settings_file(argument);
+				log("INFO", "settings file set");
+			}
+			continue;
+		}
+		if (command == "browser-recreate") {
+			recreate_browser();
+			log("INFO", QString("source %1, status '%2'").arg(static_cast<int>(browser->current_source())).arg(browser->status_text()));
+			continue;
+		}
+		if (command == "browser-row") {
+			check(browser->select_row(argument.toInt()), "row selected");
+			continue;
+		}
+		if (command == "browser-click" || command == "browser-dclick") {
+			check(browser->click_row(argument.toInt(), command == "browser-dclick"), "mouse events handed to the row");
+			continue;
+		}
+		if (command == "browser-reload") {
+			browser->press_reload();
+			log("INFO", QString("loading %1, status '%2'").arg(preview_loading ? 1 : 0).arg(browser->status_text()));
+			continue;
+		}
+		if (command == "browser-combo") {
+			check(browser->choose_recent_folder(argument.toInt()), "recent folder chosen");
+			continue;
+		}
+		if (command == "preview-close") {
+			const bool had = preview_tab != nullptr;
+			if (preview_tab) {
+				preview_tab->closeDockWidget(); // as its tab's close button does
+			}
+			check(had && !preview_tab, "preview tab closed");
+			continue;
+		}
+		if (command == "fs-rename") {
+			// Plants a state (a folder that goes missing and comes back). Both paths must lie below the result file's folder.
+			// The error_code overloads: an exception must not leave this slot.
+			std::error_code ec;
+			const fs::path base = fs::weakly_canonical(fs::path(QFileInfo(qa_out).absolutePath().toStdWString()), ec);
+			const fs::path from = fs::weakly_canonical(fs::path(argument.section('|', 0, 0).toStdWString()), ec);
+			const fs::path to = fs::weakly_canonical(fs::path(argument.section('|', 1).toStdWString()), ec);
+			const auto inside = [&](const fs::path& path) {
+				const auto [end, ignored] = std::mismatch(base.begin(), base.end(), path.begin(), path.end());
+				return !base.empty() && end == base.end() && path != base;
+			};
+			if (ec || !inside(from) || !inside(to)) {
+				log("FAIL", "refused: both paths must lie below the result file's folder");
+			} else {
+				fs::rename(from, to, ec);
+				check(!ec, ec ? QString::fromStdString(ec.message()) : QString("renamed"));
+			}
+			continue;
+		}
+		if (command == "editor-reopen" || command == "editor-map-change") {
+			// The Model Editor closes while reads may run (and, for editor-map-change, the map is loaded again, as Open Map does); a new
+			// Model Editor goes on with the remaining steps once this one is gone.
+			log("INFO", QString("closing with preview loading %1, browser idle %2").arg(preview_loading ? 1 : 0).arg(browser->idle()));
+			const QStringList rest = qa_steps.mid(qa_index);
+			const QStringList carried = qa_log;
+			const QString out = qa_out;
+			const QString settings_file = qa_browser_settings;
+			qa_steps.clear(); // nothing more runs in this window
+			connect(this, &QObject::destroyed, qApp, [rest, carried, out, settings_file] {
+				bool created = false;
+				auto* editor = window_handler.create_or_raise<ModelEditor>(nullptr, created);
+				QTimer::singleShot(0, editor, [editor, rest, carried, out, settings_file] { editor->resume_qa_script(rest, carried, out, settings_file); });
+			});
+			if (command == "editor-map-change") {
+				HiveWE* main_window = nullptr;
+				for (QWidget* widget : QApplication::topLevelWidgets()) {
+					main_window = main_window ? main_window : qobject_cast<HiveWE*>(widget);
+				}
+				if (!main_window) {
+					qa_log << QString("FAIL [%1] no main window").arg(step);
+					qa_finish();
+					return;
+				}
+				// From the event loop, as a menu command: load_map closes every tool window (this one) before the map changes.
+				const fs::path map_folder = hierarchy.map_directory;
+				QTimer::singleShot(0, main_window, [main_window, map_folder] { main_window->load_map(map_folder); });
+			} else {
+				close();
+			}
+			return;
+		}
+		if (command == "browser-browse") {
+			qa_browse_step = step;
+			qa_browse_left = std::max(1, argument.toInt());
+			qa_browse_row = 0;
+			qa_browse_done = 0;
+			qa_browse_tick();
+			return;
+		}
+		if (command == "browser-expect") {
+			// <key>=<value>: listed, failed and tabs are exact; animated and missing-textures are minimums; message, status and
+			// view-message and current (the shown tab's title) are substrings (empty: none shown); playing and loading are 0 or 1.
+			const QString key = argument.section('=', 0, 0);
+			const QString value = argument.section('=', 1);
+			int tabs = 0;
+			for (int i = 0; i < dock_manager->dockAreaCount(); ++i) {
+				for (const ads::CDockWidget* tab : dock_manager->dockArea(i)->openedDockWidgets()) {
+					tabs += tab->windowTitle() != "CentralWidget";
+				}
+			}
+			QString current;
+			for (int i = 0; i < dock_manager->dockAreaCount(); ++i) {
+				for (const ads::CDockWidget* tab : dock_manager->dockArea(i)->openedDockWidgets()) {
+					if (active && tab->widget() == active) {
+						current = tab->windowTitle();
+					}
+				}
+			}
+			int missing = 0;
+			if (active && active->mesh) {
+				for (const auto& texture : active->mesh->textures) {
+					missing += texture->missing;
+				}
+			}
+			const QHash<QString, QString> actual {
+				{ "listed", QString::number(browser->shown_models()) },
+				{ "failed", QString::number(browser->failed_rows()) },
+				{ "tabs", QString::number(tabs) },
+				{ "current", current },
+				{ "missing-textures", QString::number(missing) },
+				{ "animated", QString::number(browser->animated_tiles()) },
+				{ "message", browser->message_text() },
+				{ "status", browser->status_text() },
+				{ "playing", QString::number(active && active->playing() ? 1 : 0) },
+				{ "loading", QString::number(preview_loading ? 1 : 0) },
+				{ "tree", QString::number(browser->tree_shown() ? 1 : 0) },
+				{ "primary", browser->primary_button() },
+				{ "preview-tab", QString::number(preview_tab ? 1 : 0) },
+				{ "view-message", active ? [&] {
+					const auto* label = active->findChild<QLabel*>("modelViewMessage");
+					return label && !label->isHidden() ? label->text() : QString();
+				}() : QString() },
+			};
+			if (!actual.contains(key)) {
+				log("FAIL", "unknown key");
+				continue;
+			}
+			const QString got = actual.value(key);
+			bool ok = false;
+			if (key == "message" || key == "status" || key == "view-message" || key == "current" || key == "primary") {
+				ok = value.isEmpty() ? got.isEmpty() : got.contains(value, Qt::CaseInsensitive);
+			} else if (key == "animated" || key == "missing-textures") {
+				ok = got.toInt() >= value.toInt();
+			} else {
+				ok = got == value;
+			}
+			check(ok, QString("%1 is '%2'").arg(key, got));
+			continue;
+		}
+		if (command == "browser-tree") {
+			check(browser->select_folder(argument), "folder selected");
+			continue;
+		}
+		if (command == "browser-select") {
+			check(browser->select_model(argument), "model selected");
+			continue;
+		}
+		if (command == "browser-search") {
+			browser->set_search(argument);
+			log("INFO", QString("%1 listed").arg(browser->shown_models()));
+			continue;
+		}
+		if (command == "browser-view") {
+			browser->set_thumbnail_list(argument != "compact");
+			log("INFO", argument == "compact" ? "compact list" : "thumbnails");
+			continue;
+		}
+		if (command == "browser-keep") {
+			QToolButton* shown = nullptr;
+			for (auto* keep : dock_manager->findChildren<QToolButton*>("modelKeepTab")) {
+				if (!keep->isHidden()) {
+					shown = keep;
+				}
+			}
+			if (shown) {
+				shown->click();
+			}
+			check(shown != nullptr && !preview_tab, "Keep Tab clicked, no preview tab left");
+			continue;
+		}
+		if (command == "browser-state") {
+			QStringList tabs;
+			// Through the areas, not the manager's widget map: that is keyed by object name, which the model tabs do not set.
+			for (int i = 0; i < dock_manager->dockAreaCount(); ++i) {
+				for (const ads::CDockWidget* tab : dock_manager->dockArea(i)->openedDockWidgets()) {
+					if (tab->windowTitle() != "CentralWidget") {
+						tabs << tab->windowTitle() + (tab == preview_tab ? " (preview)" : "");
+					}
+				}
+			}
+			log("INFO", QString("source %1, %2 listed, row %3, failed %4, animated %5, message '%6', status '%7', tabs: %8")
+							.arg(static_cast<int>(browser->current_source()))
+							.arg(browser->shown_models())
+							.arg(browser->selected_row())
+							.arg(browser->failed_rows())
+							.arg(browser->animated_tiles())
+							.arg(browser->message_text(), browser->status_text(), tabs.join(", ")));
+			continue;
+		}
+		if (command == "shot") {
+			if (const QString path = png_path(argument); !path.isEmpty()) {
+				check(grab().save(path), "window saved");
+			}
+			continue;
 		}
 		if (!active) {
 			log("FAIL", "no model is open");
@@ -783,10 +1476,6 @@ void ModelEditor::qa_continue() {
 			log("INFO", QString("frame=%1").arg(qa_mark_frame));
 		} else if (command == "state") {
 			log("INFO", state);
-		} else if (command == "shot") {
-			if (const QString path = png_path(argument); !path.isEmpty()) {
-				check(grab().save(path), "window saved");
-			}
 		} else if (command == "viewshot") {
 			const QString path = png_path(argument);
 			if (path.isEmpty()) {

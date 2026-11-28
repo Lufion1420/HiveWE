@@ -91,20 +91,25 @@ namespace mdx {
 			IDs.push_back(node.id);
 		});
 
-		const int max_id = *std::max_element(IDs.begin(), IDs.end());
-		std::vector<int> remapping(max_id + 1);
+		// A map, not a vector indexed by ID: the IDs come from the file, so a damaged one can be huge. An ID or parent ID that names no
+		// node becomes 0, as an unfilled vector slot did before.
+		std::unordered_map<int, int> remapping;
 		for (size_t i = 0; i < IDs.size(); i++) {
-			remapping[IDs[i]] = i;
+			remapping[IDs[i]] = static_cast<int>(i);
 		}
+		const auto remapped = [&](const int id) {
+			const auto found = remapping.find(id);
+			return found == remapping.end() ? 0 : found->second;
+		};
 
 		for_each_node([&](mdx::Node& node) {
-			if (node.id == -1) {
-				std::println("Error: Invalid node \"{}\" with ID -1", node.name);
+			if (node.id < 0) {
+				std::println("Error: Invalid node \"{}\" with ID {}", node.name, node.id);
 				return;
 			}
-			node.id = remapping[node.id];
+			node.id = remapped(node.id);
 			if (node.parent_id != -1) {
-				node.parent_id = remapping[node.parent_id];
+				node.parent_id = remapped(node.parent_id);
 			}
 		});
 
@@ -162,5 +167,147 @@ namespace mdx {
 				}
 			}
 		}
+	}
+
+	std::optional<std::string> MDX::render_problem() const {
+		// Geometry: what EditableMesh and SkinnedMesh upload per geoset. A per-vertex array may be empty (SD models have no tangents; the
+		// upload then passes no data, as it always did) but never shorter than the vertex list. EditableMesh (every Model Editor view:
+		// browser, thumbnails, preview, open tabs, Browse Models) uploads only LOD 0 geosets, so the others are never read.
+		for (std::size_t g = 0; g < geosets.size(); ++g) {
+			const Geoset& geoset = geosets[g];
+			if (geoset.lod != 0) {
+				continue;
+			}
+			const std::size_t vertices = geoset.vertices.size();
+			const auto short_of = [&](const std::size_t size) {
+				return size != 0 && size < vertices;
+			};
+			if (geoset.uv_sets.empty()) {
+				return std::format("geoset {} has no UV set", g);
+			}
+			if (short_of(geoset.uv_sets.front().size()) || short_of(geoset.normals.size()) || short_of(geoset.tangents.size())) {
+				return std::format("geoset {} has fewer UVs, normals or tangents than its {} vertices", g, vertices);
+			}
+			for (const std::uint16_t face : geoset.faces) {
+				if (face >= vertices) {
+					return std::format("geoset {} has a face on vertex {} of {}", g, face, vertices);
+				}
+			}
+			if (!geoset.skin.empty()) {
+				if (geoset.skin.size() != vertices * 8 || !skin_fits_u8(geoset)) {
+					return std::format("geoset {} has skin weights that do not fit its vertices", g);
+				}
+				continue;
+			}
+			// SD bone weights: every vertex group names a matrix group, and every matrix group (1 or more bones) lies within the indices.
+			if (short_of(geoset.vertex_groups.size())) {
+				return std::format("geoset {} has fewer vertex groups than vertices", g);
+			}
+			for (const std::uint8_t group : geoset.vertex_groups) {
+				if (group >= geoset.matrix_groups.size()) {
+					return std::format("geoset {} has a vertex in matrix group {} of {}", g, group, geoset.matrix_groups.size());
+				}
+			}
+			std::uint64_t matrices = 0;
+			for (const std::uint32_t group_size : geoset.matrix_groups) {
+				if (group_size == 0) {
+					return std::format("geoset {} has an empty matrix group", g);
+				}
+				matrices += group_size;
+			}
+			if (matrices > geoset.matrix_indices.size()) {
+				return std::format("geoset {} has matrix groups of {} bones but {} matrix indices", g, matrices, geoset.matrix_indices.size());
+			}
+		}
+
+		// ParticleEmitter2Simulation::init allocates a pool of 1.15 * peak rate * life span particles up front.
+		for (std::size_t e = 0; e < emitters2.size(); ++e) {
+			float peak_rate = emitters2[e].emission_rate;
+			for (const auto& track : emitters2[e].KP2E.tracks) {
+				peak_rate = std::max(peak_rate, track.value);
+			}
+			if (const float capacity = 1.15f * peak_rate * emitters2[e].life_span; capacity > 1'000'000.f) {
+				return std::format("particle emitter {} would hold {} particles", e, capacity);
+			}
+		}
+
+		for (const Texture& texture : textures) {
+			if (texture.replaceable_id != 0 && !replaceable_id_to_texture.contains(static_cast<int>(texture.replaceable_id))) {
+				return std::format("a texture has the unknown replaceable id {}", texture.replaceable_id);
+			}
+		}
+
+		// Nodes: SkeletalModelInstance fills one render node per id and leaves any other slot empty, then reads every slot, the parent's
+		// matrix and the pivot. So the ids must be 0 to count-1, each once.
+		std::vector<const Node*> nodes;
+		const auto add = [&](const Node& node) {
+			nodes.push_back(&node);
+		};
+		std::ranges::for_each(bones, [&](const Bone& bone) { add(bone.node); });
+		std::ranges::for_each(lights, [&](const Light& light) { add(light.node); });
+		std::ranges::for_each(help_bones, add);
+		std::ranges::for_each(attachments, [&](const Attachment& attachment) { add(attachment.node); });
+		std::ranges::for_each(emitters1, [&](const ParticleEmitter1& emitter) { add(emitter.node); });
+		std::ranges::for_each(emitters2, [&](const ParticleEmitter2& emitter) { add(emitter.node); });
+		std::ranges::for_each(ribbons, [&](const RibbonEmitter& ribbon) { add(ribbon.node); });
+		std::ranges::for_each(event_objects, [&](const EventObject& event) { add(event.node); });
+		std::ranges::for_each(collision_shapes, [&](const CollisionShape& shape) { add(shape.node); });
+		std::ranges::for_each(corn_emitters, [&](const CornEmitter& emitter) { add(emitter.node); });
+
+		const std::size_t node_count = nodes.size();
+		std::vector<bool> seen(node_count, false);
+		for (const Node* node : nodes) {
+			if (node->id < 0 || static_cast<std::size_t>(node->id) >= node_count || seen[node->id]) {
+				return std::format("node \"{}\" has the id {}, not one of 0 to {} used once", node->name, node->id, node_count - 1);
+			}
+			seen[node->id] = true;
+			if (node->parent_id != -1 && (node->parent_id < 0 || static_cast<std::size_t>(node->parent_id) >= node_count)) {
+				return std::format("node \"{}\" has the parent id {} of {} nodes", node->name, node->parent_id, node_count);
+			}
+		}
+		if (pivots.size() < node_count) {
+			return std::format("{} pivot points for {} nodes", pivots.size(), node_count);
+		}
+
+		// Tracks the skeleton advances and samples: its keyframe slot, the global sequence, and the sequence it reads them in.
+		// Without sequences SkeletalModelInstance::update returns early, so node and emitter tracks are never sampled. Geoset animation
+		// and layer alpha tracks are: EditableMesh::layer_state samples them whenever sequence_index >= 0, and sequence_index stays 0
+		// when there is no sequence to pick, so interpolate_keyframes would read sequences[0]. (MDX::load adds a sequence; from_mdl
+		// does not.)
+		std::optional<std::string> problem;
+		const auto check_track = [&](const auto& header, const bool sampled_without_sequences) {
+			if (problem || header.id == -1) {
+				return;
+			}
+			if (header.id < -1 || header.id >= unique_tracks) {
+				problem = std::format("a track has the id {} of {}", header.id, unique_tracks);
+			} else if (header.global_sequence_ID >= 0 && !global_sequences.empty()
+				&& static_cast<std::size_t>(header.global_sequence_ID) >= global_sequences.size()) {
+				problem = std::format("a track uses global sequence {} of {}", header.global_sequence_ID, global_sequences.size());
+			} else if (sampled_without_sequences && sequences.empty()) {
+				problem = std::string("a geoset animation or layer alpha track in a model without sequences");
+			}
+		};
+		for (const Node* node : nodes) {
+			check_track(node->KGTR, false);
+			check_track(node->KGRT, false);
+			check_track(node->KGSC, false);
+		}
+		for (const GeosetAnimation& animation : animations) {
+			check_track(animation.KGAC, true);
+			check_track(animation.KGAO, true);
+		}
+		for (const Material& material : materials) {
+			for (const Layer& layer : material.layers) {
+				check_track(layer.KMTA, true);
+			}
+		}
+		for (const ParticleEmitter2& emitter : emitters2) {
+			for (const auto* track : { &emitter.KP2S, &emitter.KP2R, &emitter.KP2L, &emitter.KP2G, &emitter.KP2E, &emitter.KP2N, &emitter.KP2W,
+					 &emitter.KP2V }) {
+				check_track(*track, false);
+			}
+		}
+		return problem;
 	}
 } // namespace mdx

@@ -50,6 +50,9 @@ class BrowseModelsDialog : public QDialog {
 	/// Stops the thumbnail work at once when the dialog closes (accepted, rejected or closed).
 	void done(int result) override;
 
+	/// Working set (or private bytes) of this process in MB; 0 where not available. Also used by the Model Editor's QA hooks.
+	static double qa_working_set_mb(bool private_bytes);
+
   protected:
 	void showEvent(QShowEvent* event) override;
 	void hideEvent(QHideEvent* event) override;
@@ -71,8 +74,6 @@ class BrowseModelsDialog : public QDialog {
 	void qa_step();
 	void qa_reopen_step();
 	void qa_finish();
-	/// Working set (or private bytes) of this process in MB; 0 where not available.
-	static double qa_working_set_mb(bool private_bytes);
 
 	// Null until the constructor sets them: the window events below can arrive while it runs (winId()).
 	ModelThumbnailCache* cache = nullptr;

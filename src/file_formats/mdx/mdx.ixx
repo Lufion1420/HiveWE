@@ -803,6 +803,12 @@ namespace mdx {
 
 		void validate();
 
+		/// Why the model cannot be drawn safely, or nothing when it can: an index or array size that EditableMesh, SkinnedMesh's geometry
+		/// upload or SkeletalModelInstance would read past (faces, per-vertex arrays, vertex and matrix groups, node ids, parents and
+		/// pivots, track ids and global sequence ids, replaceable ids, particle pool sizes). validate() only reports some of these and
+		/// stops at the first bad geoset. Reads only; the model is not changed.
+		[[nodiscard]] std::optional<std::string> render_problem() const;
+
 		void merge_with(const MDX& mdx, const glm::mat4& transform);
 
 		/// One model of the Doodad palette's merge export (mdx::merged_for_export in module MdxMergeExport)

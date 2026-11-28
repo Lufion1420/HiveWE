@@ -20,6 +20,7 @@ import EditableMesh;
 import Hierarchy;
 import MDX;
 import ModelCatalog;
+import ModelFolder;
 import ResourceManager;
 import Shader;
 import SkeletalModelInstance;
@@ -40,16 +41,27 @@ namespace {
 
 	using ParseResult = std::pair<std::shared_ptr<mdx::MDX>, std::string>;
 
+	/// A file on disk (the browser's Folder source) is named by an absolute path; map and game models are not.
+	bool is_local_model(const QString& path) {
+		return fs::path(path.toStdWString()).is_absolute();
+	}
+
+	/// Like the Model Editor: a model from disk looks for its textures in its own folder first.
+	ModelTextureSource texture_source_of(const QString& path) {
+		return is_local_model(path) ? ModelTextureSource::beside(fs::path(path.toStdWString())) : ModelTextureSource {};
+	}
+
 	/// Reads and parses a model on a worker. The worker never touches GL or Qt.
 	std::future<ParseResult> parse_async(const QString& path) {
 		const std::wstring name = path.toStdWString();
 		return std::async(std::launch::async, [name]() -> ParseResult {
 			try {
-				auto reader = hierarchy.open_file(fs::path(name));
-				if (!reader) {
-					return { nullptr, reader.error() };
+				// Through the Model Editor's loader: a damaged model is refused before it reaches the mesh and skeleton.
+				auto loaded = load_browser_model(fs::path(name));
+				if (!loaded) {
+					return { nullptr, loaded.error() };
 				}
-				return { std::make_shared<mdx::MDX>(reader.value()), std::string() };
+				return { std::move(loaded.value()), std::string() };
 			} catch (const std::exception& e) {
 				return { nullptr, e.what() };
 			} catch (...) {
@@ -83,6 +95,39 @@ namespace {
 		const glm::vec3 up = { 0, 0, 1 };
 		const glm::vec3 eye = fit_position - dir * fit_distance;
 		return { glm::perspective(glm::radians(k_fov_deg), 1.f, k_near, k_far) * glm::lookAt(eye, fit_position, up), dir };
+	}
+
+	/// The square around everything that differs from the corner (background) colour, with a margin, but never less than a third of the
+	/// picture so that a speck is not blown up. The whole picture when nothing differs.
+	QRect content_square(const QImage& image) {
+		const QRgb background = image.pixel(0, 0);
+		QRect content;
+		for (int y = 0; y < image.height(); ++y) {
+			for (int x = 0; x < image.width(); ++x) {
+				const QRgb pixel = image.pixel(x, y);
+				if (std::abs(qRed(pixel) - qRed(background)) + std::abs(qGreen(pixel) - qGreen(background))
+						+ std::abs(qBlue(pixel) - qBlue(background))
+					> 24) {
+					content |= QRect(x, y, 1, 1);
+				}
+			}
+		}
+		if (content.isEmpty()) {
+			return image.rect();
+		}
+		const int limit = std::min(image.width(), image.height());
+		const int side = std::clamp(std::max(content.width(), content.height()) * 23 / 20, limit / 3, limit);
+		const int left = std::clamp(content.center().x() - side / 2, 0, image.width() - side);
+		const int top = std::clamp(content.center().y() - side / 2, 0, image.height() - side);
+		return QRect(left, top, side, side);
+	}
+
+	/// The same square as a change of the camera: applied to a pose, the drawn picture is that square of the picture `size` wide.
+	glm::mat4 crop_matrix(const QRect& square, const int size) {
+		const float center_x = (square.x() + square.width() * 0.5f) / size * 2.f - 1.f;
+		const float center_y = 1.f - (square.y() + square.height() * 0.5f) / size * 2.f; // the picture is top-down, the view bottom-up
+		const float scale = static_cast<float>(size) / static_cast<float>(square.width());
+		return glm::scale(glm::mat4(1.f), glm::vec3(scale, scale, 1.f)) * glm::translate(glm::mat4(1.f), glm::vec3(-center_x, -center_y, 0.f));
 	}
 
 	/// The GL state both the still and the animated thumbnails draw with, and the clear to the tile colour.
@@ -153,7 +198,8 @@ class ModelThumbnailCache::Renderer {
 
 	/// Null image with `error` filled in when the model cannot be drawn.
 	/// `evicted` is increased by the number of cached resources (the model's textures) released again after the draw.
-	QImage render(const std::shared_ptr<mdx::MDX>& mdx, std::string& error, std::size_t& evicted) {
+	/// A model from disk is cropped to what was drawn (content_square); `crop` receives that square when given.
+	QImage render(const std::shared_ptr<mdx::MDX>& mdx, const QString& path, std::string& error, std::size_t& evicted, QRect* crop = nullptr) {
 		if (!usable) {
 			error = "no OpenGL context for thumbnails";
 			return {};
@@ -187,7 +233,7 @@ class ModelThumbnailCache::Renderer {
 
 			{
 				// The mesh and skeleton die at the end of this block, while our context is still current.
-				const auto mesh = std::make_shared<EditableMesh>(mdx, std::nullopt);
+				const auto mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, texture_source_of(path));
 				SkeletalModelInstance skeleton(mdx);
 
 				// Same pose rules as the Object Editor grid: "stand", else a sequence that has content.
@@ -199,6 +245,14 @@ class ModelThumbnailCache::Renderer {
 				}
 
 				const Pose pose = fit_pose(*mdx, skeleton.sequence_index);
+
+				// Many one-shot effects show nothing on their first frame: a model from disk is pictured part way into the sequence.
+				if (is_local_model(path) && skeleton.sequence_index >= 0 && skeleton.sequence_index < static_cast<int>(mdx->sequences.size())) {
+					const auto& sequence = mdx->sequences[skeleton.sequence_index];
+					if (sequence.end_frame > sequence.start_frame) {
+						skeleton.current_frame = static_cast<int>(sequence.start_frame + (sequence.end_frame - sequence.start_frame) * 2 / 5);
+					}
+				}
 
 				skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
 				// A node can come before its parent in the list, so one update leaves its matrix a step behind: update until it settles.
@@ -237,8 +291,16 @@ class ModelThumbnailCache::Renderer {
 			}
 			return {};
 		}
-		return image.convertToFormat(QImage::Format_RGB32)
-			.scaled(ModelThumbnailCache::thumbnail_size, ModelThumbnailCache::thumbnail_size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+		image = image.convertToFormat(QImage::Format_RGB32);
+		// Effects on disk are often small inside their extent: fill the tile with what was drawn.
+		if (is_local_model(path)) {
+			const QRect square = content_square(image);
+			if (crop) {
+				*crop = square;
+			}
+			image = image.copy(square);
+		}
+		return image.scaled(ModelThumbnailCache::thumbnail_size, ModelThumbnailCache::thumbnail_size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 	}
 
 	// --- Animated tiles. Every call below makes the context current itself and leaves the caller's context as it was. -------------------
@@ -280,6 +342,11 @@ class ModelThumbnailCache::Renderer {
 			return TileResult::Failed;
 		}
 		std::string error;
+		// A model from disk plays in the square its still thumbnail was cropped to, so the tile does not jump when it starts.
+		QRect crop;
+		if (is_local_model(path) && render(mdx, path, error, evicted, &crop).isNull()) {
+			crop = QRect();
+		}
 		if (!make_current(error)) {
 			return TileResult::Failed;
 		}
@@ -295,7 +362,7 @@ class ModelThumbnailCache::Renderer {
 			tile.path = path;
 			tile.norm = norm;
 			tile.mdx = mdx;
-			tile.mesh = std::make_shared<EditableMesh>(mdx, std::nullopt);
+			tile.mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, texture_source_of(path));
 			tile.skeleton = std::make_unique<SkeletalModelInstance>(mdx);
 			tile.skeleton->set_sequence(sequence);
 			tile.skeleton->update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
@@ -303,6 +370,9 @@ class ModelThumbnailCache::Renderer {
 				tile.skeleton->update(0.0, false, false);
 			}
 			tile.pose = fit_pose(*mdx, sequence);
+			if (!crop.isNull()) {
+				tile.pose.projection_view = crop_matrix(crop, ModelThumbnailCache::render_size) * tile.pose.projection_view;
+			}
 			tile.start = mdx->sequences[sequence].start_frame;
 			tile.end = mdx->sequences[sequence].end_frame;
 			tile.frame = tile.start;
@@ -679,15 +749,25 @@ void ModelThumbnailCache::cancel() {
 	timer->stop();
 }
 
+void ModelThumbnailCache::forget() {
+	cancel();
+	stop_animation();
+	failed_paths.clear();
+	temporarily_failed.clear();
+	still_only.clear();
+	file_keys.clear();
+	done.clear();
+}
+
 std::string ModelThumbnailCache::file_key(const QString& path, const std::string& norm) {
 	if (const auto it = file_keys.find(norm); it != file_keys.end()) {
 		return it->second;
 	}
-	// A map model is stamped with its file's time, a stock one with the game build.
+	// A model from disk or from the map is stamped with its file's time, a stock one with the game build.
 	std::string stamp = game_stamp;
-	if (!hierarchy.map_directory.empty()) {
+	if (is_local_model(path) || !hierarchy.map_directory.empty()) {
 		std::error_code ec;
-		const fs::path on_disk = hierarchy.map_directory / fs::path(path.toStdWString());
+		const fs::path on_disk = hierarchy.map_directory / fs::path(path.toStdWString()); // an absolute path stays as it is
 		if (fs::is_regular_file(on_disk, ec)) {
 			stamp = std::to_string(fs::last_write_time(on_disk, ec).time_since_epoch().count());
 		}
@@ -803,7 +883,7 @@ void ModelThumbnailCache::tick() {
 
 		std::string error;
 		std::size_t evicted = 0;
-		const QImage image = ensure_renderer().render(item.mdx, error, evicted);
+		const QImage image = ensure_renderer().render(item.mdx, item.path, error, evicted);
 		evicted_count += static_cast<int>(evicted);
 		item.mdx.reset();
 		if (image.isNull()) {

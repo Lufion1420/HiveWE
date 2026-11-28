@@ -217,6 +217,11 @@ ads--CDockWidgetTab[activeTab="true"] {
     border-color: palette(highlight);
 }
 
+/* Model Editor: the preview tab of the Model Browser. */
+ads--CDockWidgetTab[preview="true"] QLabel {
+	font-style: italic;
+}
+
 ads--CDockWidgetTab[focused="true"]>#tabCloseButton:hover {
 	background: rgba(255, 255, 255, 48);
 }

@@ -12,27 +12,44 @@ namespace fs = std::filesystem;
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <memory>
+#include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <DockManager.h>
 #include <DockAreaWidget.h>
 
 class AnimationTimeline;
+class ModelBrowserPanel;
 class ModelEditorGLWidget;
 class ModelInspector;
 class QAction;
 class QComboBox;
+class QDockWidget;
 class QLabel;
+class QTimer;
 
 class ModelEditor : public QMainWindow {
 	Q_OBJECT
 
 public:
 	explicit ModelEditor(QWidget* parent = nullptr);
+	~ModelEditor() override;
 
 	void open_file();
-	/// Parent specifies which dock area widget the model will open in
-	void browse_models(ads::CDockAreaWidget* parent);
+
+	/// Shows a Model Browser pick (an absolute file, or a Hierarchy path for Game and Map models) in the one preview tab (made on first
+	/// use, italic until kept), or brings forward a kept tab that already shows it. The model is read on a worker thread; while another
+	/// read runs only the latest pick is kept. A model that cannot be read leaves the tab empty with the reason in it and the status bar.
+	void preview_model(const QString& path);
+	/// Turns the preview tab into a normal tab; the next preview gets a new one.
+	void keep_preview_tab();
+	/// Enter or a double click in the Model Browser: keeps the selected model's preview. While it is still being read, it is kept as soon
+	/// as it is shown (not the model the preview showed before). Nothing happens when the selection is a model already kept in a tab.
+	void keep_selected_preview();
+	/// Reload in the Model Browser: reads the previewed model again (after a running read, if any).
+	void reload_preview();
 
 	/// Loads a model and builds its dock tab without adding it anywhere. The tab is owned by the caller until it is added.
 	[[nodiscard]] std::expected<ads::CDockWidget*, std::string> open_model(const fs::path& path, bool local_file);
@@ -43,6 +60,8 @@ public:
 	/// Driven by --qa-model-editor-script (needs --qa-offscreen): runs the steps through the real widgets and slots, one after the other
 	/// from the event loop, writes PASS/FAIL/INFO lines to `out_file` and quits the application. Steps are separated by ';', see model_editor.cpp.
 	void run_qa_script(const QString& steps, const QString& out_file);
+	/// QA: goes on with the steps a closed Model Editor left (editor-reopen, editor-map-change), adding to its result lines.
+	void resume_qa_script(const QStringList& steps, const QStringList& log, const QString& out_file, const QString& settings_file);
 
 	void keyPressEvent(QKeyEvent* event) override {
 		if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
@@ -68,8 +87,26 @@ protected:
 	void changeEvent(QEvent* event) override;
 
 private:
+	struct PreviewLoad;
+
+	void build_browser();
+	/// QA: replaces the panel with a new one that reads its remembered state again (the Model Editor reopened).
+	void recreate_browser();
+	void start_preview_load(const QString& path);
+	void poll_preview_load();
+	/// Shows a finished read in the preview tab.
+	void show_preview(PreviewLoad& load);
+	/// The kept tab (not the preview tab) that shows `path`, or null.
+	ads::CDockWidget* tab_showing(const QString& path) const;
+	/// Releases the cached resources (textures) that models shown since the editor opened loaded and nothing holds any more.
+	void release_unused_resources(ModelEditorGLWidget* widget);
+	void qa_browse_tick();
 	void build_toolbar();
 	void build_status_bar();
+	/// A dock tab around `widget`, wired to the timeline, inspector and status bar. Not added to any area yet.
+	ads::CDockWidget* create_tab(ModelEditorGLWidget* widget, const QString& title);
+	/// Shows the Keep Tab button of the dock area whose top tab is the preview tab, and no other.
+	void refresh_keep_tab();
 	/// Points the timeline, inspector, sequence list and status bar at `widget` (null for no model).
 	void set_active(ModelEditorGLWidget* widget);
 	void refresh_status();
@@ -90,6 +127,17 @@ private:
 
 	AnimationTimeline* timeline = nullptr;
 	ModelInspector* inspector = nullptr;
+	ModelBrowserPanel* browser = nullptr;
+	QDockWidget* browser_dock = nullptr;
+	QPointer<ads::CDockWidget> preview_tab;
+	QString preview_path;
+	std::unique_ptr<PreviewLoad> preview_loading;
+	QString preview_queued; // picked while a read was running; read next
+	QString preview_wanted; // the latest pick, also a model kept in a tab: a read of anything else is not shown when it ends
+	bool keep_when_shown = false; // Enter while preview_wanted was being read: keep it once shown
+	bool reread_when_done = false; // Reload while a read was running: read the preview again after it
+	QTimer* preview_timer = nullptr;
+	std::unordered_set<std::string> resources_at_open; // ResourceManager keys when the editor opened: never released by it
 	QComboBox* sequence_box = nullptr;
 	QAction* wireframe_action = nullptr;
 	QAction* reset_camera_action = nullptr;
@@ -100,6 +148,7 @@ private:
 	QLabel* status_triangles = nullptr;
 	QLabel* status_bones = nullptr;
 	QLabel* status_camera = nullptr;
+	QLabel* status_textures = nullptr;
 
 	struct ToolbarIcon {
 		QAction* action;
@@ -118,6 +167,18 @@ private:
 	QElapsedTimer qa_mark_timer;
 	QElapsedTimer qa_wait_timer;
 	int qa_wait_ms = 0;
+	/// The step the current wait belongs to when it ends as soon as the model browser is idle (browser-wait) or the preview read is done
+	/// (preview-wait), else empty.
+	QString qa_browser_wait;
+	bool qa_wait_preview = false;
+	QString qa_browser_settings;
+	// browser-browse
+	QString qa_browse_step;
+	int qa_browse_left = 0;
+	int qa_browse_row = 0;
+	int qa_browse_done = 0;
+	double qa_browse_ws_first = 0.0;
+	std::size_t qa_browse_resources_first = 0;
 	std::vector<long long> qa_view_counts;
 
 	QElapsedTimer double_shift_timer;

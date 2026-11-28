@@ -1123,6 +1123,48 @@ QStatusBar QLabel#modelStatusItem {
 }
 
 /******************************************************/
+/* Model Editor: Model Browser panel and its preview tab (designs/proposals/model-browser) */
+
+ads--CDockWidgetTab[preview="true"] QLabel {
+	font-style: italic;
+	font-weight: normal;
+}
+
+ads--CDockAreaTitleBar QToolButton#modelKeepTab {
+	padding: 0 @{space-3}px;
+	min-height: @{control-inner}px;
+	margin-left: 6px;
+}
+
+QTabBar#modelBrowserSources {
+	border-bottom: 1px solid @{color-border};
+}
+
+QTreeView#modelBrowserFolders::item {
+	min-height: @{row-height}px;
+}
+
+QTreeView#modelBrowserList[thumbnails="false"]::item {
+	min-height: @{row-height}px;
+}
+
+QTreeView#modelBrowserList[thumbnails="true"]::item {
+	color: @{color-text};
+	border: 1px solid transparent;
+}
+
+QTreeView#modelBrowserList[thumbnails="true"]::item:selected {
+	background-color: @{color-selection};
+	color: @{color-selection-text};
+	border: 1px solid @{color-accent};
+}
+
+QLabel#modelBrowserStatus {
+	color: @{color-text-muted};
+	font-size: @{font-size-small}px;
+}
+
+/******************************************************/
 /* Model Editor: Browse Models dialog */
 
 QDialog#browseModelsDialog QLabel#browseSectionHeader {

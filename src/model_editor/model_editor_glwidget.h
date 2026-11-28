@@ -27,7 +27,7 @@ class ModelEditorGLWidget: public QOpenGLWidget {
 	double delta = 0.0;
 
 	ModelEditorGLWidget() = delete;
-	/// `texture_source` belongs to `model` alone (a model opened from disk); set_model drops it.
+	/// `texture_source` belongs to `model` alone (a model opened from disk); set_model replaces it with its own.
 	explicit ModelEditorGLWidget(
 		QWidget* parent,
 		std::shared_ptr<mdx::MDX> model,
@@ -47,7 +47,8 @@ class ModelEditorGLWidget: public QOpenGLWidget {
 	void mouseReleaseEvent(QMouseEvent* event) override;
 	void wheelEvent(QWheelEvent* event) override;
 
-	void set_model(std::shared_ptr<mdx::MDX> model);
+	/// Shows another model in this widget. `source` is that model's texture source (see the constructor).
+	void set_model(std::shared_ptr<mdx::MDX> model, ModelTextureSource source = {});
 
 	/// Playback. These only change view state, never the model. Calls before the GL context exists are kept and applied on init.
 	/// Out-of-range sequence indices are ignored.
