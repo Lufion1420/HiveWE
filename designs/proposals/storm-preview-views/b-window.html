@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Model Editor / Layout B: toolbar buttons and Show menu</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"></head>
+<body><div id="root"></div>
+<script src="viewport.js"></script><script src="common.js"></script>
+<script>
+/* New items follow the Sequence combo, which ends at x 759 in the screenshot. No new strip: the viewport keeps its height. */
+const tool = `<div style="display:flex;align-items:center;gap:2px;height:100%;background:var(--color-window)"><div class="tsep"></div>
+  <span class="muted" style="padding:0 4px">View</span>${viewButtons('Game')}<div style="width:6px"></div>
+  <div class="tbtn checked">Show<div class="arrow"></div></div></div>`;
+const mi = (tick, text, sub, sel) => `<div class="mi${sel ? ' sel' : ''}"><span class="tick">${tick}</span>${text}${sub ? '<span class="sub"></span>' : ''}</div>`;
+const menu = `<div class="menu" style="width:164px">${mi('&#10003;', 'Grid')}${mi('&#10003;', 'Forward Arrow')}${mi('&#10003;', 'Size Figure')}<div class="msep"></div>${mi('', 'Background', true, true)}</div>`;
+const sub = `<div class="menu" style="width:140px">${Object.entries(BACKGROUNDS).map(([id, n]) => `<div class="mi"><span class="tick">${id === 'greygreen' ? '&#9679;' : ''}</span>${swatch(id)}${n}</div>`).join('')}</div>`;
+document.getElementById('root').innerHTML = `<div class="shot"><img class="base" src="${SHOT()}">
+  ${at(332.8, 96, 628.8, 675.2, viewport({ w: 628.8, h: 675.2, view: 'game', grid: true, arrow: true, figure: true, model: 'ghoul', k: 1.12, ox: 370, oy: 408, side: -192, ghoulWidth: 250, arrowLength: 168 }))}
+  ${at(767, 28, 330, 35.2, tool)}
+  ${at(988, 61, 164, 112, menu)}
+  ${at(1151, 136, 140, 82, sub)}
+  ${at(780, 804, 506.4, 21, statusItems('Game view'))}
+</div>`;
+</script></body></html>

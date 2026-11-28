@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Model Editor / Viewport: four views and background choices</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"></head>
+<body><div id="root"></div>
+<script src="viewport.js"></script><script src="common.js"></script>
+<script>
+const cell = (cap, o) => `<div class="cell"><div class="cap">${cap}</div><div class="box">${viewport(o)}</div></div>`;
+const base = { w: 500, h: 360, grid: true, arrow: true, figure: true, model: 'effect', k: 0.9, ox: 305, side: -195, arrowLength: 188 };
+const bg = (cap, id) => cell(cap, { ...base, w: 328, h: 250, k: 0.66, ox: 200, oy: 168, view: 'game', bg: id });
+document.getElementById('root').innerHTML = `<div class="sheet">
+  <h1>Model Editor / Viewport views (effect drawing is a placeholder)</h1>
+  <div class="cells">${cell('Game: 56 degrees down, camera in front (+X)', { ...base, view: 'game', oy: 215 })}
+    ${cell('Front: level, camera on +X (forward points at you: a dot)', { ...base, view: 'front', oy: 265 })}</div>
+  <div class="cells">${cell("Side: level, camera on the model's right (-Y), forward points right", { ...base, view: 'side', oy: 265 })}
+    ${cell('Top: straight down, forward points down', { ...base, view: 'top', oy: 170 })}</div>
+  <div class="cells">${bg('Background "Grey-green" #2f3d2c (recommended default)', 'greygreen')}
+    ${bg('"Dark grey" #2e2e2e (as the GIF panels)', 'darkgrey')}${bg('"Grey" #4c4c4c (today)', 'grey')}</div>
+  <div class="muted">Grid: lines every 64 units, brighter every 128 (one terrain tile), 1024 x 1024, at height 0. Amber = the lines through the origin
+    (the ground line in Front and Side). Yellow arrow = forward (+X). Figure = 184 units, to the left of the model on screen.</div>
+</div>`;
+</script></body></html>

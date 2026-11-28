@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Storm VFX R3: preview views, ground grid and size figure</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><script src="common.js"></script></head>
+<body style="overflow:auto"><div class="sheet" style="max-width:760px;line-height:1.6">
+<h1>Storm VFX R3: preview views, ground grid and size figure</h1>
+<div class="muted">Add #light to a page address for Flat Light. Renders are in renders/.</div>
+<div><a href="a-window.html">Layout A (recommended)</a>: a view bar between the 3D view and the timeline.</div>
+<div><a href="a-states.html">Layout A states</a></div>
+<div><a href="views.html">Viewport: Game, Front, Side, Top and the three backgrounds</a></div>
+<div><a href="b-window.html">Layout B</a>: view buttons in the toolbar, overlays and background in a Show menu.</div>
+
+<h1>Behaviour (same for A and B)</h1>
+<div>Speed: no change. The timeline already has 0.25x, 0.5x, 1.0x, 1.5x and 2.0x with Loop, Play, Restart and the slider.</div>
+<div>Game, Front, Side, Top: orthographic like the GIF panels; the view frames the model and the figure. Pan and zoom keep the view.
+Orbiting leaves it: no button stays checked and the camera is perspective again. Status bar: "Camera: Game view", "Camera: orbit", and so on.</div>
+<div>Reset Camera frames the model again in the checked view (Game when none is checked).</div>
+<div>View, Grid, Arrow, Figure and Background are one setting for the whole Model Editor: kept across models and tabs and remembered in QSettings.</div>
+<div>The sidebar model preview, the Browse dialog and the thumbnails do not change.</div>
+<div>Grid: 64 unit lines, brighter every 128, 1024 x 1024 at height 0, drawn with depth test before the transparent pass. No fading of parts under the ground.</div>
+<div>Arrow: from the origin along +X, length the larger of 160 and the model's reach along +X plus 48; crossed head.</div>
+<div>Figure: flat unlit low-poly mesh from the preview tool's rings (184 high), 60 units outside the model on the screen's left side, following the view.</div>
+</div></body></html>

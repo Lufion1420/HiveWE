@@ -1,0 +1,79 @@
+/* Each class maps to a Qt widget (named in the comment). QSS only: no shadows, filters, transforms or transitions. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100vw; height: 100vh; overflow: hidden; background: var(--color-window); color: var(--color-text);
+  font-family: var(--font-family); font-size: var(--font-size-base); line-height: 1.25; }
+.muted { color: var(--color-text-muted); }
+
+/* the real window (screenshot, 125 %) with the new parts drawn on top */
+.shot { position: relative; width: 1294.4px; height: 831.2px; overflow: hidden; }
+.shot > img.base { position: absolute; left: 0; top: 0; width: 1294.4px; height: 831.2px; }
+.abs { position: absolute; overflow: hidden; }
+
+/* #modelViewBar: QWidget + QHBoxLayout, margins 8,4,8,4, spacing 6, same strip style as #modelTimeline */
+.viewbar { height: 33px; display: flex; align-items: center; gap: 6px; padding: 4px var(--space-3); border-top: 1px solid var(--color-border);
+  background: var(--color-window); white-space: nowrap; }
+.viewbar .grow { flex: 1 1 0; }
+.viewbar .label { color: var(--color-text-muted); }
+.views { display: flex; gap: var(--space-1); }
+/* QToolButton, checkable, in an ExclusiveOptional QActionGroup */
+.tbtn { height: var(--control-height); display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 var(--space-3);
+  border: 1px solid transparent; border-radius: var(--radius-button); white-space: nowrap; flex: none; }
+.tbtn.checked { background: var(--color-checked-bg); border-color: var(--color-checked-border); }
+.tbtn.hover { background: var(--color-hover); }
+.tbtn.disabled { color: var(--color-text-disabled); }
+.tbtn.disabled.checked { background: var(--color-window); border-color: var(--color-border); }
+.tsep { width: 1px; height: 20px; background: var(--color-border); margin: 0 var(--space-2); flex: none; }
+
+/* QCheckBox */
+.check { display: flex; align-items: center; gap: 6px; margin-right: var(--space-2); flex: none; }
+.check i { width: 14px; height: 14px; border: 1px solid var(--color-border-strong); background: var(--color-input-bg); border-radius: 2px; position: relative; }
+.check.on i { background: var(--color-accent); border-color: var(--color-accent); }
+.check.on i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 8px; height: 8px; background: var(--color-accent-text);
+  clip-path: polygon(0 55%, 15% 40%, 38% 62%, 85% 12%, 100% 28%, 38% 92%); }  /* check.png */
+.check.disabled { color: var(--color-text-disabled); }
+.check.disabled i { background: var(--color-window); border-color: var(--color-border); }
+.check.on.disabled i { background: var(--color-border); }
+.check.on.disabled i::after { background: var(--color-text-muted); }
+
+/* QComboBox#viewportBackground (item icon = 12 px colour swatch, a QPixmap) */
+.combo { height: var(--control-height); display: flex; align-items: center; border: 1px solid var(--color-border-strong); border-radius: var(--radius-input);
+  background: var(--color-button-top); padding-left: var(--space-3); flex: none; width: 124px; }
+.combo > span { flex: 1; display: flex; align-items: center; gap: 6px; }
+.combo .dd { width: 20px; height: 100%; display: flex; align-items: center; justify-content: center; border-left: 1px solid var(--color-border-strong); }
+.combo.disabled { color: var(--color-text-disabled); background: var(--color-window); border-color: var(--color-border); }
+.combo.disabled .sw { background: var(--color-border) !important; }
+.sw { width: 12px; height: 12px; border: 1px solid var(--color-border-strong); flex: none; display: inline-block; }
+.arrow { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 4px solid var(--color-text-muted); flex: none; }
+
+/* QMenu and combo popup */
+.menu { background: var(--color-menu-bg); border: 1px solid var(--color-border-strong); padding: var(--space-2) 0; white-space: nowrap; }
+.mi { height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 var(--space-4) 0 var(--space-3); }
+.mi.sel { background: var(--color-selection); }
+.mi .tick { width: 14px; text-align: center; flex: none; }
+.mi .sub { margin-left: auto; width: 0; height: 0; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 4px solid var(--color-text-muted); }
+.msep { height: 1px; background: var(--color-border); margin: var(--space-2) 0; }
+.tooltip { display: inline-block; background: var(--color-menu-bg); border: 1px solid var(--color-border-strong); padding: 3px 6px; white-space: nowrap; }
+
+/* QStatusBar items (redrawn so the camera item can change its text) */
+.status { height: 22px; display: flex; align-items: center; justify-content: flex-end; background: var(--color-window); color: var(--color-text-muted);
+  font-size: var(--font-size-small); white-space: nowrap; padding-right: 8px; }
+.status .sg { border-left: 1px solid var(--color-border); padding: 0 var(--space-3); line-height: 16px; }
+
+/* #modelTimeline (state sheet only; in the window pages it is part of the screenshot) */
+.timeline { height: 33px; display: flex; align-items: center; gap: 6px; padding: 4px var(--space-3); border-top: 1px solid var(--color-border); }
+.slider { position: relative; height: 14px; flex: 1; }
+.slider .g { position: absolute; left: 0; right: 0; top: 5px; height: 4px; border-radius: 2px; background: var(--color-border-strong); }
+
+/* OpenGL viewport */
+.vp { position: relative; overflow: hidden; }
+.vp svg { display: block; }
+.vpmsg { position: absolute; left: 20px; right: 20px; top: 40%; text-align: center; color: #e6e6e6; line-height: 1.5; }
+
+/* sheets (not part of the app) */
+.sheet { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.cells { display: flex; gap: 14px; align-items: flex-start; }
+.cell { display: flex; flex-direction: column; gap: 5px; }
+.cell > .cap { color: var(--color-text-muted); white-space: nowrap; }
+.box { border: 1px solid var(--color-border); }
+h1 { font-size: 16px; font-weight: 600; }
+a { color: var(--color-accent); }

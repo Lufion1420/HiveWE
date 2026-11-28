@@ -1,0 +1,57 @@
+/* Storm preview views: Flat Dark (default) and Flat Light. Names and values equal data/themes/Flat.tokens.
+   The --vp-* values are the viewport (OpenGL) colours; they are the same in both themes.
+   A page picks Light with #light in the URL (common.js sets <html data-theme="light">). */
+@font-face { font-family: "Inter"; font-weight: 400; src: url("../../../data/fonts/Inter-Regular.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("../../../data/fonts/Inter-SemiBold.ttf"); }
+
+:root {
+  --font-family: "Inter", "Segoe UI", sans-serif;
+  --font-size-base: 12px;
+  --font-size-small: 11px;
+  --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px;
+  --radius-button: 3px; --radius-input: 3px;
+  --row-height: 22px; --control-height: 24px; --statusbar-height: 22px;
+
+  --color-window: #2b2d30;
+  --color-base: #1e1f22;
+  --color-menu-bg: #2b2d30;
+  --color-border: #393b40;
+  --color-border-strong: #4e5157;
+  --color-text: #dfe1e5;
+  --color-text-muted: #9da0a8;
+  --color-text-disabled: #5c5f66;
+  --color-accent: #3574f0;
+  --color-accent-text: #ffffff;
+  --color-hover: #393b40;
+  --color-selection: #2e436e;
+  --color-checked-bg: #2e436e;
+  --color-checked-border: #3574f0;
+  --color-button-top: #393b40;
+  --color-input-bg: #1e1f22;
+
+  /* viewport: new */
+  --vp-greygreen: #2f3d2c;            /* @color-viewport, already in Flat.tokens, not used by the Model Editor today */
+  --vp-darkgrey: #2e2e2e;             /* the GIF panels (--bg 0.18) */
+  --vp-grey: #4c4c4c;                 /* today (glClearColor 0.3) */
+  --vp-grid-minor: rgba(255,255,255,0.08);   /* every 64 units */
+  --vp-grid-major: rgba(255,255,255,0.19);   /* every 128 units */
+  --vp-axis: #d68a3e;                 /* the two lines through the origin; the ground line in Front and Side */
+  --vp-arrow: #ffd24a;                /* forward (+X) */
+  --vp-figure: #699669;               /* the GIF figure (105,150,105) */
+}
+
+[data-theme="light"] {
+  --color-window: #f2f3f5;
+  --color-base: #ffffff;
+  --color-menu-bg: #ffffff;
+  --color-border: #d1d3d9;
+  --color-border-strong: #b4b8bf;
+  --color-text: #1e1f22;
+  --color-text-muted: #6c707e;
+  --color-text-disabled: #a8adb8;
+  --color-hover: #e6e8ec;
+  --color-selection: #d5e2fc;
+  --color-checked-bg: #d5e2fc;
+  --color-button-top: #e6e8ec;
+  --color-input-bg: #ffffff;
+}

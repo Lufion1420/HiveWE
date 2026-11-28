@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Model Editor / Layout A: view bar, Game view</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"></head>
+<body><div id="root"></div>
+<script src="viewport.js"></script><script src="common.js"></script>
+<script>
+document.getElementById('root').innerHTML = `<div class="shot"><img class="base" src="${SHOT()}">
+  ${at(332.8, 96, 628.8, 642.2, viewport({ w: 628.8, h: 642.2, view: 'game', grid: true, arrow: true, figure: true, model: 'ghoul', k: 1.12, ox: 370, oy: 390, side: -192, ghoulWidth: 250, arrowLength: 168 }))}
+  ${at(332.8, 738.2, 628.8, 33, viewBar())}
+  ${at(780, 804, 506.4, 21, statusItems('Game view'))}
+</div>`;
+</script></body></html>
