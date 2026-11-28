@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Settings / Testing (layout A)</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script>if (location.hash === "#light") document.documentElement.dataset.theme = "light";</script>
+</head>
+<body>
+<div class="sheet" style="width:1488px">
+
+<div class="frame">
+<div class="cap">A1. Settings / Testing: Warcraft III (default)</div>
+<div class="win settings">
+<div class="wtitle"><span class="appicon"></span><span>Settings</span><span class="close">&#215;</span></div>
+<div class="client">
+<div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">
+<div class="row"><div class="lbl">Test with</div><div class="radios"><div class="radio on"><span class="dot"></span>Warcraft III (default)</div><div class="radio"><span class="dot"></span>Another program</div></div></div>
+<div class="hline"></div>
+<div class="row"><div class="lbl">Arguments:</div><div class="edit grow"></div></div>
+<div class="row"><div class="lbl">Difficulty</div><div class="combo">Hard<span class="dd"></span></div></div>
+<div class="row"><div class="lbl">Window Mode</div><div class="combo">Default<span class="dd"></span></div></div>
+<div class="row"><div class="lbl">Asset Mode</div><div class="combo">SD<span class="dd"></span></div></div>
+<div class="row"><div class="lbl">Teen Mode</div><div class="combo">Default<span class="dd"></span></div></div>
+<div class="row"><div class="lbl">Profile Name</div><div class="edit grow">HiveWE</div></div>
+<div class="indent"><div class="chk on"><span class="box"></span>Fixed random Seed</div></div>
+<div class="indent"><div class="chk on"><span class="box"></span>No Windows Focus Pause</div></div>
+<div class="row"><div class="lbl">Final arguments:</div><div class="edit grow"> -mapdiff 2 -hd 0 -testmapprofile HiveWE -fixedseed 1 -nowfpause</div></div>
+</div>
+<div class="dlgbtns"><div class="btn default">OK</div><div class="btn">Cancel</div></div>
+</div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">A2. Settings / Testing: Another program, nothing chosen yet</div>
+<div class="win settings">
+<div class="wtitle"><span class="appicon"></span><span>Settings</span><span class="close">&#215;</span></div>
+<div class="client">
+<div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">
+<div class="row"><div class="lbl">Test with</div><div class="radios"><div class="radio"><span class="dot"></span>Warcraft III (default)</div><div class="radio on"><span class="dot"></span>Another program</div></div></div>
+<div class="hline"></div>
+<div class="row"><div class="lbl"></div><div class="btn">Set Up WarMash...</div><div class="muted">Fills in the three fields below.</div></div>
+<div class="row"><div class="lbl">Program</div><div class="edit grow ph">Program to start (.exe)</div><div class="btn">Browse...</div></div>
+<div class="row top"><div class="lbl">Arguments</div><div class="plain grow ph">One argument per line, for example:
+-loadfile
+{map}</div></div>
+<div class="row"><div class="lbl"></div><div class="muted grow">One argument per line, without quotes. {map} becomes the full path of the saved map.</div><div class="btn">Insert {map}</div></div>
+<div class="row"><div class="lbl">Working folder</div><div class="edit grow ph">Empty: the folder of the program</div><div class="btn">Browse...</div></div>
+<div class="spacer"></div>
+<div class="muted">Difficulty, Window Mode and the other Warcraft III options are not passed to this program. They are kept.</div>
+</div>
+<div class="dlgbtns"><div class="btn default">OK</div><div class="btn">Cancel</div></div>
+</div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">A3. Settings / Testing: Another program, filled in for WarMash</div>
+<div class="win settings">
+<div class="wtitle"><span class="appicon"></span><span>Settings</span><span class="close">&#215;</span></div>
+<div class="client">
+<div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">
+<div class="row"><div class="lbl">Test with</div><div class="radios"><div class="radio"><span class="dot"></span>Warcraft III (default)</div><div class="radio on"><span class="dot"></span>Another program</div></div></div>
+<div class="hline"></div>
+<div class="row"><div class="lbl"></div><div class="btn">Set Up WarMash...</div><div class="muted">Fills in the three fields below.</div></div>
+<div class="row"><div class="lbl">Program</div><div class="edit grow">C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot\bin\java.exe</div><div class="btn">Browse...</div></div>
+<div class="row top"><div class="lbl">Arguments</div><div class="plain grow">-Xmx6g
+-cp
+D:\Games\WarMash\desktop\build\install\warsmash\lib\*
+com.etheller.warsmash.desktop.DesktopLauncher
+-window
+-loadfile
+{map}</div></div>
+<div class="row"><div class="lbl"></div><div class="muted grow">One argument per line, without quotes. {map} becomes the full path of the saved map.</div><div class="btn">Insert {map}</div></div>
+<div class="row"><div class="lbl">Working folder</div><div class="edit grow">D:\Games\WarMash\core\assets</div><div class="btn">Browse...</div></div>
+<div class="spacer"></div>
+<div class="muted">Difficulty, Window Mode and the other Warcraft III options are not passed to this program. They are kept.</div>
+</div>
+<div class="dlgbtns"><div class="btn default">OK</div><div class="btn">Cancel</div></div>
+</div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">A4. Settings / Testing: errors and warning (OK stays enabled)</div>
+<div class="win settings">
+<div class="wtitle"><span class="appicon"></span><span>Settings</span><span class="close">&#215;</span></div>
+<div class="client">
+<div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">
+<div class="row"><div class="lbl">Test with</div><div class="radios"><div class="radio"><span class="dot"></span>Warcraft III (default)</div><div class="radio on"><span class="dot"></span>Another program</div></div></div>
+<div class="hline"></div>
+<div class="row"><div class="lbl"></div><div class="btn">Set Up WarMash...</div><div class="muted">Fills in the three fields below.</div></div>
+<div class="row"><div class="lbl">Program</div><div class="edit grow invalid">C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\java.exe</div><div class="btn">Browse...</div></div>
+<div class="indent state"><img src="icons/error.svg" alt="">Program not found.</div>
+<div class="row top"><div class="lbl">Arguments</div><div class="plain grow warned">-Xmx6g
+-cp
+D:\Games\WarMash\desktop\build\install\warsmash\lib\*
+com.etheller.warsmash.desktop.DesktopLauncher
+-window</div></div>
+<div class="indent state"><img src="icons/warning.svg" alt="">No {map} in the arguments, so the program is not told which map to open.</div>
+<div class="row"><div class="lbl"></div><div class="muted grow">One argument per line, without quotes. {map} becomes the full path of the saved map.</div><div class="btn">Insert {map}</div></div>
+<div class="row"><div class="lbl">Working folder</div><div class="edit grow invalid">D:\Games\WarMash-old\core\assets</div><div class="btn">Browse...</div></div>
+<div class="indent state"><img src="icons/error.svg" alt="">Folder not found.</div>
+<div class="spacer"></div>
+<div class="muted">Difficulty, Window Mode and the other Warcraft III options are not passed to this program. They are kept.</div>
+</div>
+<div class="dlgbtns"><div class="btn default">OK</div><div class="btn">Cancel</div></div>
+</div>
+</div>
+</div>
+
+</div>
+</body>
+</html>

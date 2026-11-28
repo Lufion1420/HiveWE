@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Test Map / Launch failures</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script>if (location.hash === "#light") document.documentElement.dataset.theme = "light";</script>
+</head>
+<body>
+<div class="sheet" style="width:1024px">
+
+<div class="frame">
+<div class="cap">F1. Test Map / Program not found</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body" style="height:136px"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the test program was not started.
+
+Program not found:
+C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\java.exe</div></div>
+<div class="dlgbtns"><div class="btn default">Open Settings</div><div class="btn">Close</div></div>
+</div>
+<div class="capnote">Empty Program field: the last two lines read "No program is chosen."</div>
+</div>
+
+<div class="frame">
+<div class="cap">F2. Test Map / Working folder not found</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body" style="height:136px"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the test program was not started.
+
+Working folder not found:
+D:\Games\WarMash-old\core\assets</div></div>
+<div class="dlgbtns"><div class="btn default">Open Settings</div><div class="btn">Close</div></div>
+</div>
+</div>
+
+<div class="frame">
+<div class="cap">F3. Test Map / Windows could not start the program</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body" style="height:136px"><img src="icons/error.svg" alt=""><div class="text">The map was saved, but the test program could not be started.
+
+D:\Tools\launcher.exe
+Access is denied.</div></div>
+<div class="dlgbtns"><div class="btn default">Open Settings</div><div class="btn">Close</div></div>
+</div>
+<div class="capnote">The second line is the Windows error text.</div>
+</div>
+
+<div class="frame">
+<div class="cap">F4. Test Map / Program stopped right away (open question 3)</div>
+<div class="win msg">
+<div class="wtitle"><span class="appicon"></span><span>Test Map</span><span class="close">&#215;</span></div>
+<div class="body" style="height:70px"><img src="icons/warning.svg" alt=""><div class="text">java.exe stopped 1 second after it started (exit code 1).
+Check the arguments and the working folder.</div></div>
+<div class="dlgbtns"><div class="btn">Hide Details...</div><div class="btn default">Open Settings</div><div class="btn">Close</div></div>
+<div class="details">Error: Could not find or load main class
+com.etheller.warsmash.desktop.DesktopLauncher
+Caused by: java.lang.ClassNotFoundException:
+com.etheller.warsmash.desktop.DesktopLauncher</div>
+</div>
+<div class="capnote">Only within 10 seconds and with an exit code other than 0 or -1 (WarMash closes with -1).</div>
+</div>
+
+</div>
+</body>
+</html>

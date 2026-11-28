@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Settings / Testing (layout B)</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script>if (location.hash === "#light") document.documentElement.dataset.theme = "light";</script>
+</head>
+<body>
+<div class="sheet" style="width:734px">
+
+<div class="frame">
+<div class="cap">B1. Settings / Testing: WarMash as a built-in choice</div>
+<div class="win settings">
+<div class="wtitle"><span class="appicon"></span><span>Settings</span><span class="close">&#215;</span></div>
+<div class="client">
+<div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">
+<div class="row"><div class="lbl">Test with</div><div class="combo">WarMash<span class="dd"></span></div><div class="muted">Warcraft III (default), WarMash, Another program</div></div>
+<div class="hline"></div>
+<div class="row"><div class="lbl">WarMash folder</div><div class="edit grow">D:\Games\WarMash</div><div class="btn">Browse...</div></div>
+<div class="indent state"><img src="icons/ok.svg" alt="">Installed build found, from 2026-11-27 18:40.</div>
+<div class="row"><div class="lbl">Java</div><div class="combo field grow">C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot\bin\java.exe<span class="dd"></span></div><div class="btn">Browse...</div></div>
+<div class="indent state"><img src="icons/ok.svg" alt="">Java 21.0.12</div>
+<div class="row"><div class="lbl">Memory</div><div class="spin edit" style="width:90px">6 GB</div></div>
+<div class="row top"><div class="lbl">Command</div><div class="plain grow ph" style="height:150px">-Xmx6g
+-cp
+D:\Games\WarMash\desktop\build\install\warsmash\lib\*
+com.etheller.warsmash.desktop.DesktopLauncher
+-window
+-loadfile
+{map}
+Working folder: D:\Games\WarMash\core\assets</div></div>
+<div class="spacer"></div>
+<div class="muted">After changing WarMash, run .\gradlew.bat desktop:installDist in its folder. Otherwise the old build starts.</div>
+</div>
+<div class="dlgbtns"><div class="btn default">OK</div><div class="btn">Cancel</div></div>
+</div>
+</div>
+<div class="capnote">The command is read-only. "Another program" shows the three free fields of A2 to A4; "Warcraft III" shows A1.</div>
+</div>
+
+</div>
+</body>
+</html>
