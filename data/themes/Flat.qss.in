@@ -1160,6 +1160,39 @@ QDockWidget > QWidget {
 	color: @{color-text-muted};
 }
 
+/* The view bar above the timeline (designs/proposals/storm-preview-views, layout A) */
+#modelViewBar {
+	background-color: @{color-window};
+	border-top: 1px solid @{color-border};
+}
+
+#modelViewBar QLabel#viewBarLabel {
+	color: @{color-text-muted};
+}
+
+#modelViewBar QLabel#viewBarLabel:disabled {
+	color: @{color-text-disabled};
+}
+
+#modelViewBar QToolButton {
+	padding: 0 @{space-3}px;
+	min-height: @{control-inner}px;
+}
+
+#modelViewBar QToolButton:checked:disabled {
+	background-color: @{color-window};
+	border-color: @{color-border};
+}
+
+#modelViewBar QFrame#viewBarSeparator {
+	background-color: @{color-border};
+	border: none;
+}
+
+#modelViewBar QCheckBox {
+	margin-right: @{space-2}px;
+}
+
 QToolBar QLabel#toolbarLabel {
 	color: @{color-text-muted};
 	padding: 0 @{space-2}px;

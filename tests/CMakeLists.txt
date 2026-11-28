@@ -54,6 +54,7 @@ add_executable(HiveWE_tests
 	model_folder_test.cpp
 	billboard_test.cpp
 	test_launch_test.cpp
+	preview_view_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE

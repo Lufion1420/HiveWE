@@ -51,6 +51,7 @@ import Hierarchy;
 import MDX;
 import GPUTexture;
 import ModelFolder;
+import PreviewView;
 import ResourceManager;
 import TileAnimation;
 import Utilities;
@@ -117,13 +118,15 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 
 	dock_manager->setComponentsFactory(new CCustomComponentsFactory(*this));
 
-	// The model tabs sit above the timeline strip.
+	// The model tabs sit above the view bar and the timeline strip.
+	view_bar = new ModelViewBar;
 	timeline = new AnimationTimeline;
 	auto* central = new QWidget;
 	auto* central_layout = new QVBoxLayout(central);
 	central_layout->setContentsMargins(0, 0, 0, 0);
 	central_layout->setSpacing(0);
 	central_layout->addWidget(dock_manager, 1);
+	central_layout->addWidget(view_bar);
 	central_layout->addWidget(timeline);
 	setCentralWidget(central);
 
@@ -157,6 +160,29 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 			active->set_geoset_visible(geoset, visible);
 		}
 	});
+
+	load_view_settings();
+	view_bar->set_overlays(view_settings);
+	connect(view_bar, &ModelViewBar::view_requested, this, [this](const int view) {
+		view_settings.view = view;
+		// One setting for the editor: every open model turns to the view and is framed in it.
+		for (const auto& widget : model_views) {
+			if (widget) {
+				widget->set_view(static_cast<PreviewViewKind>(view));
+			}
+		}
+		save_view_settings();
+		refresh_view_ui();
+	});
+	connect(view_bar, &ModelViewBar::overlays_changed, this,
+		[this](const bool grid, const bool arrow, const bool figure, const int background) {
+			view_settings.grid = grid;
+			view_settings.arrow = arrow;
+			view_settings.figure = figure;
+			view_settings.background = background;
+			apply_view_overlays();
+			save_view_settings();
+		});
 
 	connect(timeline, &AnimationTimeline::play_toggled, this, [this](const bool playing) {
 		if (active) {
@@ -257,6 +283,10 @@ void ModelEditor::build_toolbar() {
 	connect(reset_camera_action, &QAction::triggered, this, [this] {
 		if (active) {
 			active->reset_camera();
+			if (const auto view = active->current_view()) {
+				view_settings.view = static_cast<int>(*view); // Game after an orbit by hand
+				save_view_settings();
+			}
 		}
 	});
 	toolbar->addSeparator();
@@ -297,8 +327,68 @@ void ModelEditor::build_status_bar() {
 	status_textures = add("Textures the model names that were not found or could not be read");
 	status_textures->setStyleSheet("color: #e0a030;");
 	status_camera = add("Viewport camera");
-	status_camera->setText("Camera: orbit");
 	statusBar()->showMessage("Ready");
+}
+
+void ModelEditor::refresh_view_ui() {
+	int view = view_settings.view;
+	if (active && active->mdx) {
+		const auto current = active->current_view();
+		view = current ? static_cast<int>(*current) : -1;
+	}
+	view_bar->set_view(view);
+	if (view < 0) {
+		status_camera->setText("Camera: orbit");
+	} else {
+		const std::string_view name = preview_view_name(static_cast<PreviewViewKind>(view));
+		status_camera->setText("Camera: " + QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())) + " view");
+	}
+}
+
+static PreviewOptions preview_options_of(const ModelViewSettings& settings) {
+	return { settings.grid, settings.arrow, settings.figure, static_cast<PreviewBackground>(settings.background) };
+}
+
+void ModelEditor::apply_view_overlays() {
+	for (const auto& widget : model_views) {
+		if (widget) {
+			widget->set_preview_options(preview_options_of(view_settings));
+		}
+	}
+}
+
+void ModelEditor::load_view_settings() {
+	// Same convention as the Model Browser: a --qa-offscreen run never touches the user's settings.
+	if (HiveWE::qa_offscreen && qa_browser_settings.isEmpty()) {
+		return;
+	}
+	const std::unique_ptr<QSettings> settings(
+		HiveWE::qa_offscreen ? new QSettings(qa_browser_settings, QSettings::IniFormat) : new QSettings);
+	const ModelViewSettings defaults;
+	const auto view = parse_preview_view(settings->value("ModelEditor/view").toString().toStdString());
+	const auto background = parse_preview_background(settings->value("ModelEditor/background").toString().toStdString());
+	view_settings.view = view ? static_cast<int>(*view) : defaults.view;
+	view_settings.background = background ? static_cast<int>(*background) : defaults.background;
+	view_settings.grid = settings->value("ModelEditor/grid", defaults.grid).toBool();
+	view_settings.arrow = settings->value("ModelEditor/arrow", defaults.arrow).toBool();
+	view_settings.figure = settings->value("ModelEditor/figure", defaults.figure).toBool();
+}
+
+void ModelEditor::save_view_settings() const {
+	if (HiveWE::qa_offscreen && qa_browser_settings.isEmpty()) {
+		return;
+	}
+	const std::unique_ptr<QSettings> settings(
+		HiveWE::qa_offscreen ? new QSettings(qa_browser_settings, QSettings::IniFormat) : new QSettings);
+	const auto text = [](const std::string_view value) {
+		return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+	};
+	settings->setValue("ModelEditor/view", text(preview_view_key(static_cast<PreviewViewKind>(view_settings.view))));
+	settings->setValue(
+		"ModelEditor/background", text(preview_background_key(static_cast<PreviewBackground>(view_settings.background))));
+	settings->setValue("ModelEditor/grid", view_settings.grid);
+	settings->setValue("ModelEditor/arrow", view_settings.arrow);
+	settings->setValue("ModelEditor/figure", view_settings.figure);
 }
 
 void ModelEditor::refresh_icons() {
@@ -344,6 +434,8 @@ void ModelEditor::set_active(ModelEditorGLWidget* widget) {
 	active = widget;
 	const bool has_model = widget != nullptr && widget->mdx != nullptr;
 
+	view_bar->setEnabled(has_model);
+	refresh_view_ui();
 	timeline->setEnabled(has_model);
 	sequence_box->setEnabled(has_model);
 	for (QAction* action : { wireframe_action, reset_camera_action, edit_mdl_action, save_mdx_action }) {
@@ -548,7 +640,7 @@ static void set_view_message(ModelEditorGLWidget* widget, const QString& html) {
 		label->setWordWrap(true);
 		label->setTextFormat(Qt::RichText);
 		label->setAttribute(Qt::WA_TransparentForMouseEvents);
-		// The view is cleared to a fixed dark grey in every theme (ModelEditorGLWidget), so the text colour is fixed too.
+		// The view's background is dark in every theme (ModelEditorGLWidget), so the text colour is fixed too.
 		label->setStyleSheet("color: #e6e6e6; background: transparent;");
 		auto* layout = new QVBoxLayout(widget); // the layout keeps the label over the whole view
 		layout->addWidget(label);
@@ -687,7 +779,7 @@ void ModelEditor::show_preview(PreviewLoad& load) {
 		}
 		widget->set_sequence(preferred_preview_sequence(candidates)); // ignored when there is none
 	}
-	widget->reset_camera();
+	widget->set_view(static_cast<PreviewViewKind>(view_settings.view));
 
 	if (load.model) {
 		set_view_message(widget, {});
@@ -797,6 +889,15 @@ std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::
 }
 
 ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const QString& title) {
+	std::erase_if(model_views, [](const QPointer<ModelEditorGLWidget>& widget) { return widget.isNull(); });
+	model_views.emplace_back(gl_widget);
+	gl_widget->set_preview_options(preview_options_of(view_settings));
+	gl_widget->set_view(static_cast<PreviewViewKind>(view_settings.view));
+	connect(gl_widget, &ModelEditorGLWidget::view_changed, this, [this, gl_widget] {
+		if (active == gl_widget) {
+			refresh_view_ui();
+		}
+	});
 	// Only the tab that is on top drives the timeline, inspector and status bar.
 	connect(gl_widget, &ModelEditorGLWidget::sequence_changed, this, [this, gl_widget] {
 		if (active == gl_widget) {
@@ -848,7 +949,17 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   seq:<sequence name>  (case-insensitive, whole name)
 //   at:<ms>  (pause <ms> into the sequence with a fresh camera, particles and global sequences stepped from its start: repeatable)
 //   textures  (one INFO line per model texture with the file used, then FAIL if any shows a placeholder or did not decode)
-//   camera:<yaw>,<pitch>  (orbit angles in degrees after at:, default -90,-56: in front of the model; -90,-89 looks down from above)
+//   camera:<yaw>,<pitch>  (perspective orbit angles in degrees after at:, which leaves the camera on the fixed view; -90,-56 is in
+//            front of the model; -90,-89 looks down from above)
+//   view:Game|Front|Side|Top (clicks the view bar button)  overlay:Grid|Arrow|Figure=0|1  background:Grey-green|Dark grey|Grey
+//   orbit:<dx>,<dy>  pan:<dx>,<dy> (camera moves by a mouse distance in pixels, handed to the camera in-process)
+//   reset-camera (the toolbar action)  view-state (view bar, status item and camera; also without a model)
+//   mouse-check (needs a model; drives what the mouse handlers call, without input events: wheel zoom and left, middle, right and
+//            Ctrl + right drags in every fixed view, in perspective, and on a compact preview that is never shown; PASS/FAIL per check;
+//            leaves the view on the remembered fixed view)
+//   expect:view=Game|Front|Side|Top|orbit  (button, status item and projection agree)
+//   viewshot pixel counts (viewmin, viewfewer) include the grid, arrow and figure: switch them off to count the model alone.
+//   The view settings are remembered in the browser-settings file and read back by editor-reopen.
 //   layers  (one INFO line per geoset layer in draw order at the current time: geoset, layer, filter, plane, centre Z, pass,
 //            current texture id, UV transform t(u,v) r(z,w) s(u,v), geoset/layer alpha, visible, hidden)
 //   billboard-check  (paints the view, then one PASS/FAIL line per camera-facing node with the cosine between its turned axis and
@@ -908,6 +1019,9 @@ void ModelEditor::resume_qa_script(const QStringList& steps, const QStringList& 
 	if (!settings_file.isEmpty()) {
 		qa_browser_settings = settings_file;
 		recreate_browser(); // what the closed panel remembered, read back from the same file
+		load_view_settings();
+		view_bar->set_overlays(view_settings);
+		refresh_view_ui();
 	}
 	qa_log << QString("INFO [resume] a new Model Editor goes on, source %1, status '%2'")
 				  .arg(static_cast<int>(browser->current_source()))
@@ -994,6 +1108,179 @@ void ModelEditor::qa_finish() {
 		std::println(stderr, "--qa-script-out: cannot write {}", qa_out.toStdString());
 	}
 	QApplication::quit();
+}
+
+/// --qa-model-editor-script "mouse-check": calls what the view's mouse handlers call, on plain values and without input events.
+/// `view` is the shown Model Editor view; the compact preview is made here and never shown. `ui_shows` tells whether the view bar
+/// and the status item show that fixed view (empty: orbit).
+static void qa_check_mouse_routing(
+	ModelEditorGLWidget& view,
+	const std::function<bool(std::optional<PreviewViewKind>)>& ui_shows,
+	const std::function<void(bool, const QString&)>& check
+) {
+	constexpr float dx = 30.f;
+	constexpr float dy = -20.f;
+	constexpr int notch = 120;
+
+	struct Pose {
+		glm::vec3 position;
+		float distance;
+		float yaw;
+		float pitch;
+		bool orthographic;
+	};
+	const auto pose = [](const ModelEditorGLWidget& widget) {
+		const ModelEditorCamera& camera = widget.camera;
+		return Pose { camera.position, camera.distance, camera.horizontal_angle, camera.vertical_angle, camera.orthographic };
+	};
+	const auto close = [](const float a, const float b) {
+		return std::abs(a - b) <= 0.0001f * std::max({ 1.f, std::abs(a), std::abs(b) });
+	};
+	const auto same_place = [&](const glm::vec3& a, const glm::vec3& b) {
+		return close(a.x, b.x) && close(a.y, b.y) && close(a.z, b.z);
+	};
+	const auto same_angles = [&](const Pose& a, const Pose& b) {
+		return close(a.yaw, b.yaw) && close(a.pitch, b.pitch);
+	};
+	const auto untouched = [&](const Pose& a, const Pose& b) {
+		return same_place(a.position, b.position) && close(a.distance, b.distance) && same_angles(a, b) && a.orthographic == b.orthographic;
+	};
+	const auto zoomed = [&](const Pose& a, const Pose& b, const int delta) {
+		const bool direction = delta > 0 ? b.distance < a.distance : b.distance > a.distance;
+		return direction && close(b.distance, a.distance * std::pow(0.999f, static_cast<float>(delta)))
+			&& same_place(a.position, b.position) && same_angles(a, b) && a.orthographic == b.orthographic;
+	};
+	const auto orbited = [&](const Pose& a, const Pose& b) {
+		return !b.orthographic && close(b.yaw, a.yaw + dx * 0.01f) && close(b.pitch, a.pitch - dy * 0.01f)
+			&& same_place(a.position, b.position) && close(a.distance, b.distance);
+	};
+	// Perspective: the orbit centre slides over the ground.
+	const auto panned_on_ground = [&](const ModelEditorGLWidget& widget, const Pose& a, const Pose& b) {
+		const float step = 0.025f * (a.distance / 30.f);
+		const glm::vec3 expected = a.position + widget.camera.X * (-dx * step) + widget.camera.forward * (-dy * step);
+		return !b.orthographic && same_place(b.position, expected) && !same_place(b.position, a.position) && close(a.distance, b.distance)
+			&& same_angles(a, b);
+	};
+	// Fixed view: the picture follows the mouse, so the old orbit centre moves from the middle of the view by the drag, in pixels.
+	const auto panned_on_screen = [&](const ModelEditorGLWidget& widget, const Pose& a, const Pose& b) {
+		const glm::vec4 clip = widget.camera.projection_view * glm::vec4(a.position, 1.f);
+		const float x = clip.x / clip.w * 0.5f * widget.width();
+		const float y = -clip.y / clip.w * 0.5f * widget.height();
+		return b.orthographic && std::abs(x - dx) < 0.5f && std::abs(y - dy) < 0.5f && close(a.distance, b.distance) && same_angles(a, b);
+	};
+	const auto report = [&](const QString& where, const QString& what, const bool passed, const ModelEditorGLWidget& widget) {
+		const Pose now = pose(widget);
+		check(passed, QString("%1: %2 (orthographic=%3 distance=%4 centre=(%5,%6,%7) yaw=%8 pitch=%9)")
+						  .arg(where, what)
+						  .arg(now.orthographic)
+						  .arg(now.distance)
+						  .arg(now.position.x)
+						  .arg(now.position.y)
+						  .arg(now.position.z)
+						  .arg(now.yaw)
+						  .arg(now.pitch));
+	};
+
+	for (const PreviewViewKind kind : { PreviewViewKind::game, PreviewViewKind::front, PreviewViewKind::side, PreviewViewKind::top }) {
+		const QString name = QString::fromStdString(std::string(preview_view_name(kind)));
+		const auto kept = [&] {
+			return view.current_view() == kind && view.camera.orthographic && ui_shows(kind);
+		};
+		const auto left_for_orbit = [&] {
+			return !view.current_view() && ui_shows(std::nullopt);
+		};
+
+		view.set_view(kind);
+		report(name, "fixed view set", kept(), view);
+
+		Pose before = pose(view);
+		view.drag_by(Qt::NoButton, Qt::NoModifier, dx, dy);
+		report(name, "a move without buttons does nothing", untouched(before, pose(view)) && kept(), view);
+
+		view.drag_by(Qt::LeftButton, Qt::NoModifier, 0.f, 0.f);
+		report(name, "a left drag of no distance does nothing", untouched(before, pose(view)) && kept(), view);
+
+		view.wheel_by(notch);
+		report(name, "wheel up zooms in and keeps the view", zoomed(before, pose(view), notch) && kept(), view);
+
+		before = pose(view);
+		view.wheel_by(-notch);
+		report(name, "wheel down zooms out and keeps the view", zoomed(before, pose(view), -notch) && kept(), view);
+
+		before = pose(view);
+		view.press_button(Qt::RightButton);
+		view.drag_by(Qt::RightButton, Qt::NoModifier, dx, dy);
+		view.release_button(Qt::RightButton);
+		report(name, "right drag pans with the mouse and keeps the view", panned_on_screen(view, before, pose(view)) && kept(), view);
+
+		view.set_view(kind);
+		before = pose(view);
+		view.press_button(Qt::LeftButton);
+		view.drag_by(Qt::LeftButton, Qt::NoModifier, dx, dy);
+		view.release_button(Qt::LeftButton);
+		report(name, "left drag orbits into perspective", orbited(before, pose(view)) && left_for_orbit(), view);
+
+		before = pose(view);
+		view.drag_by(Qt::RightButton, Qt::NoModifier, dx, dy);
+		report(name, "then right drag pans in perspective", panned_on_ground(view, before, pose(view)) && left_for_orbit(), view);
+
+		before = pose(view);
+		view.wheel_by(notch);
+		report(name, "then the wheel zooms in perspective", zoomed(before, pose(view), notch) && left_for_orbit(), view);
+
+		view.set_view(kind);
+		before = pose(view);
+		view.drag_by(Qt::RightButton, Qt::ControlModifier, dx, dy);
+		report(name, "Ctrl + right drag orbits into perspective", orbited(before, pose(view)) && left_for_orbit(), view);
+
+		view.set_view(kind);
+		before = pose(view);
+		view.press_button(Qt::MiddleButton);
+		view.drag_by(Qt::MiddleButton, Qt::NoModifier, dx, dy);
+		view.release_button(Qt::MiddleButton);
+		report(name, "middle drag orbits into perspective", orbited(before, pose(view)) && left_for_orbit(), view);
+
+		view.set_view(kind);
+		before = pose(view);
+		view.drag_by(Qt::MiddleButton, Qt::NoModifier, dx, dy);
+		report(name, "the middle button's release ends its drag", untouched(before, pose(view)) && kept(), view);
+	}
+
+	// The sidebar and Browse Models previews: perspective throughout, and the fixed views do not apply.
+	ModelEditorGLWidget compact(nullptr, nullptr, true);
+	const QString name = "compact preview";
+
+	Pose before = pose(compact);
+	compact.set_view(PreviewViewKind::front);
+	report(name, "a fixed view is ignored", untouched(before, pose(compact)) && !before.orthographic, compact);
+
+	compact.drag_by(Qt::NoButton, Qt::NoModifier, dx, dy);
+	report(name, "a move without buttons does nothing", untouched(before, pose(compact)), compact);
+
+	compact.wheel_by(notch);
+	report(name, "wheel up zooms in", zoomed(before, pose(compact), notch), compact);
+
+	before = pose(compact);
+	compact.wheel_by(-notch);
+	report(name, "wheel down zooms out", zoomed(before, pose(compact), -notch), compact);
+
+	before = pose(compact);
+	compact.drag_by(Qt::RightButton, Qt::NoModifier, dx, dy);
+	report(name, "right drag pans over the ground", panned_on_ground(compact, before, pose(compact)), compact);
+
+	before = pose(compact);
+	compact.drag_by(Qt::LeftButton, Qt::NoModifier, dx, dy);
+	report(name, "left drag orbits", orbited(before, pose(compact)), compact);
+
+	before = pose(compact);
+	compact.press_button(Qt::MiddleButton);
+	compact.drag_by(Qt::MiddleButton, Qt::NoModifier, dx, dy);
+	compact.release_button(Qt::MiddleButton);
+	report(name, "middle drag orbits", orbited(before, pose(compact)), compact);
+
+	before = pose(compact);
+	compact.drag_by(Qt::MiddleButton, Qt::NoModifier, dx, dy);
+	report(name, "the middle button's release ends its drag", untouched(before, pose(compact)), compact);
 }
 
 void ModelEditor::qa_continue() {
@@ -1360,6 +1647,35 @@ void ModelEditor::qa_continue() {
 			}
 			continue;
 		}
+		// The view bar, the status bar's camera item and the shown view's camera.
+		const auto view_state = [&] {
+			QString text = QString("bar=%1 enabled=%2 status='%3' options grid=%4 arrow=%5 figure=%6 background=%7")
+							   .arg(view_bar->checked_view())
+							   .arg(view_bar->isEnabled())
+							   .arg(status_camera->text())
+							   .arg(view_settings.grid)
+							   .arg(view_settings.arrow)
+							   .arg(view_settings.figure)
+							   .arg(view_settings.background);
+			if (active) {
+				const ModelEditorCamera& camera = active->camera;
+				text += QString(" orthographic=%1 distance=%2 centre=(%3,%4,%5) yaw=%6 pitch=%7 view=%8x%9")
+							.arg(camera.orthographic)
+							.arg(camera.distance, 0, 'f', 1)
+							.arg(camera.position.x, 0, 'f', 1)
+							.arg(camera.position.y, 0, 'f', 1)
+							.arg(camera.position.z, 0, 'f', 1)
+							.arg(camera.horizontal_angle * 180.0 / std::numbers::pi, 0, 'f', 1)
+							.arg(camera.vertical_angle * 180.0 / std::numbers::pi, 0, 'f', 1)
+							.arg(active->width())
+							.arg(active->height());
+			}
+			return text;
+		};
+		if (command == "view-state") {
+			log("INFO", view_state());
+			continue;
+		}
 		if (!active) {
 			log("FAIL", "no model is open");
 			continue;
@@ -1474,10 +1790,56 @@ void ModelEditor::qa_continue() {
 				log("FAIL", "needs <yaw>,<pitch> in degrees, pitch between -90 and 90 exclusive");
 				continue;
 			}
-			active->camera.horizontal_angle = static_cast<float>(yaw * std::numbers::pi / 180.0);
-			active->camera.vertical_angle = static_cast<float>(pitch * std::numbers::pi / 180.0);
-			active->camera.update(0);
+			active->set_orbit_angles(
+				static_cast<float>(yaw * std::numbers::pi / 180.0), static_cast<float>(pitch * std::numbers::pi / 180.0));
 			log("INFO", QString("camera yaw=%1 pitch=%2").arg(yaw).arg(pitch));
+		} else if (command == "view") {
+			auto* button = view_bar->findChild<QToolButton*>("view" + argument);
+			if (!button) {
+				log("FAIL", "needs Game, Front, Side or Top");
+			} else {
+				button->click();
+				log("INFO", view_state());
+			}
+		} else if (command == "overlay") {
+			auto* box = view_bar->findChild<QCheckBox*>("view" + argument.section('=', 0, 0));
+			if (!box) {
+				log("FAIL", "needs Grid=0|1, Arrow=0|1 or Figure=0|1");
+			} else {
+				box->setChecked(argument.section('=', 1) == "1");
+				log("INFO", view_state());
+			}
+		} else if (command == "background") {
+			auto* combo = view_bar->findChild<QComboBox*>("viewportBackground");
+			const int index = combo->findText(argument);
+			if (index < 0) {
+				log("FAIL", "needs Grey-green, Dark grey or Grey");
+			} else {
+				combo->setCurrentIndex(index);
+				log("INFO", view_state());
+			}
+		} else if (command == "orbit" || command == "pan") {
+			// A mouse distance in pixels, handed to the view's camera in-process.
+			const float dx = argument.section(',', 0, 0).toFloat();
+			const float dy = argument.section(',', 1).toFloat();
+			command == "orbit" ? active->orbit_by(dx, dy) : active->pan_by(dx, dy);
+			log("INFO", view_state());
+		} else if (command == "reset-camera") {
+			reset_camera_action->trigger();
+			log("INFO", view_state());
+		} else if (command == "mouse-check") {
+			if (!active->mdx) {
+				log("FAIL", "nothing is shown (wait first)");
+				continue;
+			}
+			const auto ui_shows = [&](const std::optional<PreviewViewKind> shown) {
+				const QString text = shown
+					? "Camera: " + QString::fromStdString(std::string(preview_view_name(*shown))) + " view"
+					: QString("Camera: orbit");
+				return view_bar->checked_view() == (shown ? static_cast<int>(*shown) : -1) && status_camera->text() == text;
+			};
+			qa_check_mouse_routing(*active, ui_shows, check);
+			active->set_view(static_cast<PreviewViewKind>(view_settings.view));
 		} else if (command == "billboard-check") {
 			if (!active->mesh) {
 				log("FAIL", "nothing is shown (wait first)");
@@ -1648,6 +2010,17 @@ void ModelEditor::qa_continue() {
 				check(std::abs(active->speed() - value.toDouble()) < 1e-9, QString("speed=%1").arg(active->speed()));
 			} else if (key == "wireframe") {
 				check(active->wireframe_enabled() == (value == "1"), QString("wireframe=%1").arg(active->wireframe_enabled()));
+			} else if (key == "view") {
+				// "Game", "Front", "Side", "Top" or "orbit": the button, the status text and the projection must all agree.
+				const bool orbit = value == "orbit";
+				const auto current = active->current_view();
+				const QString shown = current ? QString::fromStdString(std::string(preview_view_name(*current))) : QString("orbit");
+				const int checked = current ? static_cast<int>(*current) : -1;
+				check(
+					shown == value && view_bar->checked_view() == checked && active->camera.orthographic == !orbit
+						&& status_camera->text() == (orbit ? QString("Camera: orbit") : "Camera: " + value + " view"),
+					view_state()
+				);
 			} else if (key == "hidden") {
 				const int geoset = value.section('/', 0, 0).toInt();
 				const bool want_hidden = value.section('/', 1) == "1";

@@ -54,6 +54,7 @@ void ModelEditorGLWidget::release_gl() {
 	}
 	makeCurrent();
 	mesh.reset();
+	overlay.release();
 	glDeleteVertexArrays(1, &vao);
 	vao = 0;
 	doneCurrent();
@@ -79,6 +80,9 @@ void ModelEditorGLWidget::initializeGL() {
 
 	shader_sd = resource_manager.load<Shader>({ "data/shaders/editable_mesh_sd.vert", "data/shaders/editable_mesh_sd.frag" }).value();
 	shader_hd = resource_manager.load<Shader>({ "data/shaders/editable_mesh_hd.vert", "data/shaders/editable_mesh_hd.frag" }).value();
+	if (!compact_preview) {
+		overlay.create();
+	}
 	initialized = true;
 }
 
@@ -122,6 +126,10 @@ void ModelEditorGLWidget::resizeGL(const int w, const int h) {
 		return;
 	}
 	camera.aspect_ratio = double(w) / h;
+	camera.view_height = static_cast<float>(h);
+	if (auto_framed) {
+		frame_view(); // untouched since it was framed: fit the new shape
+	}
 	camera.update(delta);
 	delta = elapsed_timer.nsecsElapsed() / 1'000'000'000.0;
 }
@@ -176,8 +184,13 @@ void ModelEditorGLWidget::paintGL() {
 	glBindVertexArray(vao);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(true);
-	glClearColor(0.3f, 0.3f, 0.3f, 1.f);
+	const glm::vec3 background = compact_preview ? glm::vec3(0.3f) : preview_background_color(options.background);
+	glClearColor(background.r, background.g, background.b, 1.f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	if (!compact_preview) {
+		// Qt blends this widget into the window by its alpha: blended layers must not let the window colour through the background.
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+	}
 
 	glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
 
@@ -190,6 +203,20 @@ void ModelEditorGLWidget::paintGL() {
 	mesh->render_opaque(false, 0, skeleton, camera.projection_view, camera.direction);
 	shader_hd->use();
 	mesh->render_opaque(true, 0, skeleton, camera.projection_view, camera.direction);
+
+	if (!compact_preview) {
+		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+		overlay.draw({
+			.projection_view = camera.projection_view,
+			.pixel_scale = static_cast<float>(devicePixelRatioF()),
+			.view = fixed_view,
+			.camera_right = camera.X,
+			.bounds = bounds,
+			.options = options,
+		});
+		glBindVertexArray(vao);
+		glPolygonMode(GL_FRONT_AND_BACK, wireframe ? GL_LINE : GL_FILL);
+	}
 
 	// Transparent passes — depth write off; depth test/blend func driven per-layer inside render_transparent
 	glEnable(GL_BLEND);
@@ -207,6 +234,7 @@ void ModelEditorGLWidget::paintGL() {
 	mesh->render_particles(skeleton, camera.projection_view, camera.X, camera.Y, camera.direction);
 
 	glEnable(GL_BLEND);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
 	glBindVertexArray(0);
 
@@ -231,21 +259,125 @@ void ModelEditorGLWidget::keyReleaseEvent(QKeyEvent* event) {
 
 void ModelEditorGLWidget::mouseMoveEvent(QMouseEvent* event) {
 	my_input_handler.mouse_move_event(event);
-	camera.mouse_move_event(event, my_input_handler);
+	const glm::vec2 diff = my_input_handler.mouse - my_input_handler.previous_mouse;
+	drag_by(event->buttons(), event->modifiers(), diff.x, diff.y);
 }
 
 void ModelEditorGLWidget::mousePressEvent(QMouseEvent* event) {
 	makeCurrent();
 
-	camera.mouse_press_event(event);
+	press_button(event->button());
 }
 
 void ModelEditorGLWidget::mouseReleaseEvent(QMouseEvent* event) {
-	camera.mouse_release_event(event);
+	release_button(event->button());
 }
 
 void ModelEditorGLWidget::wheelEvent(QWheelEvent* event) {
-	camera.mouse_scroll_event(event);
+	wheel_by(event->angleDelta().y());
+}
+
+void ModelEditorGLWidget::drag_by(
+	const Qt::MouseButtons buttons,
+	const Qt::KeyboardModifiers modifiers,
+	const float dx,
+	const float dy
+) {
+	camera.view_height = static_cast<float>(height());
+	camera_moved(camera.drag({ dx, dy }, buttons, modifiers));
+}
+
+void ModelEditorGLWidget::press_button(const Qt::MouseButton button) {
+	camera.press(button);
+}
+
+void ModelEditorGLWidget::release_button(const Qt::MouseButton button) {
+	camera.release(button);
+}
+
+void ModelEditorGLWidget::wheel_by(const int angle_delta) {
+	camera.scroll(angle_delta);
+	auto_framed = false;
+}
+
+void ModelEditorGLWidget::camera_moved(const ModelEditorCamera::Change change) {
+	if (change == ModelEditorCamera::Change::none) {
+		return;
+	}
+	auto_framed = false;
+	if (change == ModelEditorCamera::Change::orbit && fixed_view) {
+		fixed_view.reset();
+		emit view_changed();
+	}
+}
+
+void ModelEditorGLWidget::orbit_by(const float dx, const float dy) {
+	camera.orbit({ dx, dy });
+	camera_moved(ModelEditorCamera::Change::orbit);
+}
+
+void ModelEditorGLWidget::pan_by(const float dx, const float dy) {
+	camera.view_height = static_cast<float>(height());
+	camera.pan({ dx, dy });
+	camera_moved(ModelEditorCamera::Change::pan);
+}
+
+void ModelEditorGLWidget::set_orbit_angles(const float horizontal, const float vertical) {
+	camera.horizontal_angle = horizontal;
+	camera.vertical_angle = vertical;
+	camera.orthographic = false;
+	camera.update(0);
+	camera_moved(ModelEditorCamera::Change::orbit);
+}
+
+void ModelEditorGLWidget::set_preview_options(const PreviewOptions& new_options) {
+	// Switching the arrow or figure does not move the camera; the next framing takes them into account.
+	options = new_options;
+	update();
+}
+
+void ModelEditorGLWidget::set_view(const PreviewViewKind view) {
+	if (compact_preview) {
+		return;
+	}
+	fixed_view = view;
+	bounds = current_bounds();
+	frame_view();
+	emit view_changed();
+	update();
+}
+
+PreviewBounds ModelEditorGLWidget::current_bounds() const {
+	if (!mdx) {
+		return default_preview_bounds;
+	}
+	const PreviewBounds model { mdx->extent.minimum, mdx->extent.maximum };
+	if (!valid_sequence(current_sequence)) {
+		return choose_bounds({ model });
+	}
+	const auto& extent = mdx->sequences[current_sequence].extent;
+	return choose_bounds({ { extent.minimum, extent.maximum }, model });
+}
+
+void ModelEditorGLWidget::frame_view() {
+	if (compact_preview || !fixed_view || !mdx) {
+		return;
+	}
+	const ViewAngles angles = preview_view_angles(*fixed_view);
+	camera.horizontal_angle = angles.horizontal;
+	camera.vertical_angle = angles.vertical;
+	camera.orthographic = true;
+	// Before the first resizeGL the camera does not know the view's shape yet.
+	if (width() > 0 && height() > 0) {
+		camera.aspect_ratio = static_cast<float>(width()) / height();
+		camera.view_height = static_cast<float>(height());
+	}
+	const PreviewFraming framing = frame_preview(
+		bounds, view_basis(angles.horizontal, angles.vertical), camera.aspect_ratio, options.arrow, options.figure);
+	camera.position = framing.target;
+	camera.distance = framing.distance;
+	camera.update(0);
+	auto_framed = true;
 }
 
 void ModelEditorGLWidget::set_model(std::shared_ptr<mdx::MDX> model, ModelTextureSource source) {
@@ -399,6 +531,10 @@ void ModelEditorGLWidget::set_wireframe(const bool enabled) {
 }
 
 void ModelEditorGLWidget::reset_camera() {
+	if (!compact_preview) {
+		set_view(fixed_view.value_or(PreviewViewKind::game));
+		return;
+	}
 	camera.reset();
 	recenter_camera();
 }
@@ -408,12 +544,23 @@ void ModelEditorGLWidget::recenter_camera() {
 		return;
 	}
 
+	if (!compact_preview) {
+		bounds = current_bounds();
+		if (fixed_view) {
+			frame_view();
+			return;
+		}
+	}
+
+	// Perspective framing: the compact previews, and an orbited Model Editor view that got a new GL context.
 	// Fit mesh extents AABB into screen. Some assets do not expose a usable sequence extent.
 	const bool has_sequence_extent = skeleton.sequence_index >= 0 && skeleton.sequence_index < static_cast<int>(mesh->mdx->sequences.size());
 	const auto& extent = has_sequence_extent ? mesh->mdx->sequences[skeleton.sequence_index].extent : mesh->mdx->extent;
 	const glm::vec3 size = extent.maximum - extent.minimum;
 	const float radius = length(size) * 0.5f * 1.1f;
-	const float dist = radius / std::sin(camera.fov_rad * 0.5f);
+	// 70 degrees, not the camera's real field of view (preview_fov_y, 50.7): the model is shown about a third larger than an exact
+	// fit. Kept so these previews look as they always did.
+	const float dist = radius / std::sin(glm::radians(70.f) * 0.5f);
 	camera.distance = dist;
 	camera.position.z = extent.minimum.z + size.z / 2.f;
 }

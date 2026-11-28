@@ -6,6 +6,7 @@ namespace fs = std::filesystem;
 #include <expected>
 
 #include "global_search.h"
+#include "model_view_bar.h"
 
 #include <QMainWindow>
 #include <QKeyEvent>
@@ -110,6 +111,13 @@ private:
 	/// Points the timeline, inspector, sequence list and status bar at `widget` (null for no model).
 	void set_active(ModelEditorGLWidget* widget);
 	void refresh_status();
+	/// The view bar's buttons and the status bar's camera item for the active view.
+	void refresh_view_ui();
+	/// Gives every open model view the grid, arrow, figure and background of `view_settings`.
+	void apply_view_overlays();
+	/// Reads and writes `view_settings`: the user's settings, in a --qa-offscreen run only the browser-settings file.
+	void load_view_settings();
+	void save_view_settings() const;
 	/// Selected sequence, range and playhead of the active widget into the combo box, the Sequences panel and the timeline.
 	void refresh_sequence_ui();
 	/// Toolbar icons in the active theme's colour (Flat themes), plain text buttons otherwise.
@@ -126,6 +134,9 @@ private:
 	ads::CDockAreaWidget* dock_area = nullptr;
 
 	AnimationTimeline* timeline = nullptr;
+	ModelViewBar* view_bar = nullptr;
+	ModelViewSettings view_settings;
+	std::vector<QPointer<ModelEditorGLWidget>> model_views; // every model tab's view, also floating ones
 	ModelInspector* inspector = nullptr;
 	ModelBrowserPanel* browser = nullptr;
 	QDockWidget* browser_dock = nullptr;

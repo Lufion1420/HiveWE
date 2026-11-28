@@ -127,6 +127,8 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"model_editor/model_folder.ixx"
 	"model_editor/timeline_math.ixx"
 	"model_editor/tile_animation.ixx"
+	"model_editor/preview_view.ixx"
+	"model_editor/preview_overlay.ixx"
 	"base/tileset_change.ixx"
 	"base/test_launch.ixx"
 	
@@ -245,6 +247,8 @@ target_sources(HiveWE_lib PRIVATE
 	"model_editor/model_editor_glwidget.cpp"
 	"model_editor/animation_timeline.cpp"
 	"model_editor/animation_timeline.h"
+	"model_editor/model_view_bar.cpp"
+	"model_editor/model_view_bar.h"
 	"model_editor/model_inspector.cpp"
 	"model_editor/model_inspector.h"
 	"model_editor/model_thumbnail_cache.cpp"

@@ -6,8 +6,11 @@ import <glm/glm.hpp>;
 import <glm/gtc/matrix_transform.hpp>;
 import <glm/gtc/quaternion.hpp>;
 import Camera;
+import PreviewView;
 
 struct ModelEditorCamera {
+	enum class Change { none, orbit, pan };
+
 	glm::vec3 position = { 0, 0, 0 };
 
 	float distance = 20.f;
@@ -18,14 +21,15 @@ struct ModelEditorCamera {
 	glm::vec3 up = { 0, 0, 1 };
 	glm::vec3 forward = { 0, 1, 0 };
 
-	float fov = 70.f;
 	float aspect_ratio = 16.f / 9.f;
 	float draw_distance_close = 0.1f;
 	float draw_distance_far = 20'000.f;
-	float fov_rad = (glm::pi<double>() / 180.f) * static_cast<double>(fov); // Need radians
-	float tan_height = 2.f * glm::tan(fov_rad * 0.5f);
+	/// The fixed preview views (Model Editor) are orthographic; orbiting by hand goes back to perspective.
+	bool orthographic = false;
+	/// Height of the view in logical pixels, for panning an orthographic view with the mouse.
+	float view_height = 600.f;
 
-	glm::mat4 projection = glm::perspective(fov, aspect_ratio, draw_distance_close, draw_distance_far);
+	glm::mat4 projection = preview_projection(false, 20.f, aspect_ratio, draw_distance_close, draw_distance_far);
 	glm::mat4 view = glm::lookAt(position - direction * distance, position, up);
 	glm::mat4 projection_view;
 
@@ -50,9 +54,16 @@ struct ModelEditorCamera {
 
 	void update(double delta);
 
-	void mouse_move_event(QMouseEvent* event, const InputHandler& my_input_handler);
-	void mouse_scroll_event(QWheelEvent* event);
-	void mouse_press_event(QMouseEvent* event);
-	void mouse_release_event(QMouseEvent* event);
+	/// Turns around the orbit centre by a mouse movement in pixels, in perspective.
+	void orbit(glm::vec2 diff);
+	/// Moves the orbit centre by a mouse movement in pixels. An orthographic view stays one and the picture follows the mouse.
+	void pan(glm::vec2 diff);
+
+	/// The mouse moved by `diff` pixels with these buttons held: orbits, pans or does nothing.
+	Change drag(glm::vec2 diff, Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
+	/// Zooms by a wheel angle delta (positive: closer).
+	void scroll(int angle_delta);
+	void press(Qt::MouseButton button);
+	void release(Qt::MouseButton button);
 	void reset();
 };
