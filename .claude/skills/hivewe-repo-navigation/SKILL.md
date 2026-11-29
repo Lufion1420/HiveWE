@@ -23,6 +23,7 @@ description: >-
 | `src/base/map/map.ixx` | Map load/save orchestration |
 | `src/base/hierarchy.ixx` | Asset lookup order |
 | `src/models/` + editor folder | Tables/tree views |
+| `src/vfx_sandbox/` | VFX Sandbox effect engine core: composition, playback, effect instance, effect renderer |
 | `tests/` | Existing parser/format coverage |
 | `src/main_window/theme.cpp`, `flat_chrome.cpp` | Flat themes: see "Flat themes" in `.claude/rules/hivewe-qt-ui.md` |
 

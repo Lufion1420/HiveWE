@@ -42,6 +42,7 @@ Qt Widgets + docking (`ads::CDockManager`). Respect `.ui` layout files.
 - User-facing values: prefer Warcraft coordinates/IDs over internal engine values.
 - A combo filled from an SLK must be checked for the row-key and first-row pitfalls in `hivewe-file-formats.md`.
 - Errors: Qt dialogs where surrounding code already does.
+- Inside a `QWidget` subclass member, a free helper named `render` is hidden by `QWidget::render`: name it differently or qualify it.
 - A `QMessageBox` cuts off text when an unbroken word is wider than its label. For outside text (paths, program output), check the `qt_msgbox_label` child: `minimumSizeHint().width()` within its width, `heightForWidth()` within its height.
 - A `QMessageBox` that is never shown does not size itself: after `resize`, call its layout's `invalidate()` and `setGeometry(box.rect())` (`size_hidden_box` in `model_editor_import.cpp`).
 - ADS parents only a dock area's current dock widget, and the Model Editor's model tabs share an empty objectName: list tabs with `dockArea(i)->openedDockWidgets()`, not `findChildren` or `dockWidgetsMap()` (reported 2026-11-28, not re-verified).

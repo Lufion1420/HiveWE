@@ -36,6 +36,8 @@ paths:
 
 - The Model Editor and the main-window sidebar Model Preview share `ModelEditorGLWidget`: a playback change there also changes the preview.
 - `SkeletalModelInstance::update(delta, advance_frame, wrapped)`: a caller that owns the clock must pass the loop-wrap flag itself (particle squirt emitters need it).
+- `SkeletalModelInstance::advance_keyframes` is path-dependent for tracks without interpolation: on a frame exactly on a later key, a jump and step-by-step play can give different values for as long as that frame is held. Compare states reached the same way.
+- The `ParticleEmitter2` renderer does not keep head/tail cell indices inside the texture atlas, so a black particle capture can be correct: check the filter mode (Modulate is invisible on black) and the intervals against rows x columns first.
 - `SkeletalModelInstance::sequence_index` stays 0 when a model has no sequences (only MDX load adds one, MDL does not), so `sequence_index >= 0` is no guard.
 - OpenGL vertex arrays are per context and keep deleted buffers alive. Every `EditableMesh` owner must destroy it with the context it was built in current: a wrong-context delete removes another context's array of the same name.
 - ADS float/dock gives a `QOpenGLWidget` a new context (Needs verification: `src/main.cpp` sets `AA_ShareOpenGLContexts`, and QA saw `initializeGL` apparently not rerun on 2026-11-28), so `ModelEditorGLWidget` releases on `aboutToBeDestroyed`. `ModelGridGLWidget` has no such handler. The `GLWidget` destructor does not make its context current.
@@ -50,7 +52,7 @@ paths:
 - `ModelThumbnailCache` caches each model's file key (its file stamp) until the browser's Reload (`forget()`): a file changed on disk keeps its key until then.
 - `glm::perspective` takes radians. The preview views' vertical field of view is `preview_fov_y` (50.7 degrees, `src/model_editor/preview_view.ixx`), while compact previews still frame with 70 degrees so they look unchanged: do not unify the two as a cleanup.
 - WarMash rule: a track with keys but none in the current sequence window gives the table default (texture 0, alpha 1), not the layer's static field. `src/resources/layer_animation.ixx` does this for KMTF; layer alpha (KMTA) goes through `SkeletalModelInstance::interpolate_keyframes`, which still returns the static alpha. The alpha 1 default: Needs verification.
-- HD rendering in offscreen hooks follows `HKCU\Software\HiveWE\HiveWE` value `hd`; restore it after the run. Hook script steps are separated by `;`.
+- Offscreen hooks (HD setting, script steps, which are separated by `;`): `.claude/tools/ui-capture/README.md` "Offscreen QA runs".
 - Model Editor Save MDX is a modal `QFileDialog`, not drivable offscreen: cover the save path with an in-process test.
 - Storm VFX (the user's converted Naruto Storm effects, read only, in the Desktop folder `Model -Conversions WIP\Storm_VFX`) use no particles or ribbons. The measured brief and acceptance set are linked in the notes of Asana ticket 1220963798672494.
 - To compare with the Storm VFX preview GIFs: orthographic, pitch 56, yaw 0, background 0.18, a 184-unit figure at screen-left (defaults of `vfx_gif.py`, renderer `vfx_preview.py`, in `C:\Users\mauri\Desktop\Model -Conversions WIP\scripts\tools\vfx\`, read only). Single effects can differ: see the GIF bullet in `.claude/tools/ui-capture/README.md`.
