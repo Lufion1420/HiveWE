@@ -327,14 +327,17 @@ export class EditableMesh: public Resource {
 	EditableMesh(const EditableMesh&) = delete;
 	EditableMesh& operator=(const EditableMesh&) = delete;
 
+	/// `instance_tint` multiplies every layer's colour and alpha. Below alpha 1 the None and Transparent layers blend
+	/// (layer_animation::instance_layer_rule). The skeleton's matrix is not applied: put it into `projection_view`.
 	void render_opaque(
 		const bool render_hd,
 		const int team_color_index,
 		const SkeletalModelInstance& skeleton,
 		const glm::mat4& projection_view,
-		const glm::vec3 light_direction
+		const glm::vec3 light_direction,
+		const glm::vec4 instance_tint = glm::vec4(1.f)
 	) const {
-		render_pass(true, render_hd, team_color_index, skeleton, projection_view, light_direction);
+		render_pass(true, render_hd, team_color_index, skeleton, projection_view, light_direction, instance_tint);
 	}
 
 	void render_transparent(
@@ -342,9 +345,10 @@ export class EditableMesh: public Resource {
 		const int team_color_index,
 		const SkeletalModelInstance& skeleton,
 		const glm::mat4& projection_view,
-		const glm::vec3 light_direction
+		const glm::vec3 light_direction,
+		const glm::vec4 instance_tint = glm::vec4(1.f)
 	) const {
-		render_pass(false, render_hd, team_color_index, skeleton, projection_view, light_direction);
+		render_pass(false, render_hd, team_color_index, skeleton, projection_view, light_direction, instance_tint);
 	}
 
 	void render_particles(
@@ -374,7 +378,8 @@ export class EditableMesh: public Resource {
 		const int team_color_index,
 		const SkeletalModelInstance& skeleton,
 		const glm::mat4& projection_view,
-		const glm::vec3 light_direction
+		const glm::vec3 light_direction,
+		const glm::vec4 instance_tint
 	) const {
 		// A skeleton of another model (or an empty one after a failed build) would leave bone matrices unset.
 		if (mdx->geosets.empty() || node_count == 0 || skeleton.world_matrices.size() != node_count) {
@@ -404,10 +409,12 @@ export class EditableMesh: public Resource {
 				continue;
 			}
 
-			const glm::vec4 layer_color = glm::vec4(state.geoset_color, state.layer_alpha * state.geoset_alpha);
+			const glm::vec4 layer_color =
+				glm::vec4(state.geoset_color * glm::vec3(instance_tint), state.layer_alpha * state.geoset_alpha * instance_tint.a);
+			const layer_animation::InstanceLayerRule rule = layer_animation::instance_layer_rule(layer.blend_mode, instance_tint.a);
 
 			// SD and HD alike: WarMash's HD shader (MdxShaders.fsHd) also discards only Transparent below 0.75, never None.
-			glUniform1f(1, layer_animation::alpha_test_threshold(layer.blend_mode));
+			glUniform1f(1, rule.alpha_test);
 			glUniform1i(2, !(layer.shading_flags & 0x1));
 			glUniform4fv(8, 1, &layer_color[0]);
 			glUniform1i(12, geoset_entry.skin_average);
@@ -424,7 +431,12 @@ export class EditableMesh: public Resource {
 			switch (layer.blend_mode) {
 				case 0:
 				case 1:
-					glBlendFunc(GL_ONE, GL_ZERO);
+					if (rule.force_blend) {
+						glEnable(GL_BLEND);
+						glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+					} else {
+						glBlendFunc(GL_ONE, GL_ZERO);
+					}
 					break;
 				case 2:
 					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

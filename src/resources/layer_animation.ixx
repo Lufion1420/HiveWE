@@ -246,6 +246,24 @@ export namespace layer_animation {
 		return blend_mode == 1 ? 0.75f : 0.01f;
 	}
 
+	/// How one layer draws for an instance with its own alpha.
+	struct InstanceLayerRule {
+		float alpha_test = 0.f;
+		/// Draw a None or Transparent layer alpha blended.
+		bool force_blend = false;
+
+		bool operator==(const InstanceLayerRule&) const = default;
+	};
+
+	/// WarMash's rule (BatchGroup, MdxShaders) for a see-through instance: None and Transparent layers are blended and lose their
+	/// cut-out, so a Transparent layer does not vanish below 0.75. Blended modes, and any instance_alpha from 1 up, are unchanged.
+	InstanceLayerRule instance_layer_rule(const std::uint32_t blend_mode, const float instance_alpha) {
+		if (instance_alpha < 1.f && is_opaque_filter(blend_mode)) {
+			return { 0.f, true };
+		}
+		return { alpha_test_threshold(blend_mode), false };
+	}
+
 	/// The one rule WarMash leaves open: its SetupGroups third sort key is the geoset extent centre Z, negated in its stand-alone
 	/// viewer (ShaderEnvironmentType MENU, MdxViewer's default) and not negated in the game (GAME, War3MapViewer). The Model Editor
 	/// follows the game: low centre Z first. Flip `menu_viewer_order` to get the stand-alone viewer's order. Pinned by a test.

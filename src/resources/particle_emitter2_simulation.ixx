@@ -30,32 +30,58 @@ export class ParticleEmitter2Simulation {
 		float visibility;
 		glm::mat4 world_matrix;
 		bool sequence_just_wrapped;
+		/// false: nothing spawns (no squirt burst either) and no emission is stored for later; live particles move on.
+		bool emitting = true;
 	};
 
-	void init(const mdx::MDX& mdx) {
+	/// Particle slots of one emitter: peak emission rate times life span, with 15 % to spare. 0 when that is not a positive finite
+	/// number; a number past size_t gives the largest size_t, so check each emitter against a limit before adding them up.
+	static std::size_t capacity(const mdx::ParticleEmitter2& emitter) {
+		float peak_rate = emitter.emission_rate;
+		// Emmission rate can be animated so need to take the max of all tracks.
+		for (const auto& t : emitter.KP2E.tracks) {
+			peak_rate = std::max(peak_rate, t.value);
+		}
+
+		const float capacity_f = std::ceil(1.15f * peak_rate * emitter.life_span);
+		if (!std::isfinite(capacity_f) || capacity_f <= 0.f) {
+			return 0;
+		}
+		// The largest size_t rounds up to 2^64 as a float, the first value the conversion cannot hold.
+		if (capacity_f >= static_cast<float>(std::numeric_limits<std::size_t>::max())) {
+			return std::numeric_limits<std::size_t>::max();
+		}
+		return static_cast<std::size_t>(capacity_f);
+	}
+
+	/// Empties the pools and restarts every emitter's random numbers. Equal seeds repeat the same particles; 0 is the plain state.
+	void init(const mdx::MDX& mdx, const std::uint32_t seed = 0) {
 		pools.clear();
 		pools.resize(mdx.emitters2.size());
 
+		// MurmurHash3's finaliser: one to one and 0 stays 0, so seed 0 changes nothing and other seeds all differ.
+		std::uint32_t seed_hash = seed;
+		seed_hash ^= seed_hash >> 16;
+		seed_hash *= 0x85EBCA6Bu;
+		seed_hash ^= seed_hash >> 13;
+		seed_hash *= 0xC2B2AE35u;
+		seed_hash ^= seed_hash >> 16;
+
 		for (size_t i = 0; i < mdx.emitters2.size(); ++i) {
-			const mdx::ParticleEmitter2& e = mdx.emitters2[i];
-
-			float peak_rate = e.emission_rate;
-			// Emmission rate can be animated so need to take the max of all tracks.
-			for (const auto& t : e.KP2E.tracks) {
-				peak_rate = std::max(peak_rate, t.value);
-			}
-
-			const float capacity_f = std::ceil(1.15f * peak_rate * e.life_span);
-			const size_t capacity = capacity_f > 0.f ? static_cast<size_t>(capacity_f) : 0u;
+			const size_t slots = capacity(mdx.emitters2[i]);
 
 			EmitterPool& pool = pools[i];
-			pool.positions.assign(capacity, glm::vec3(0.f));
-			pool.velocities.assign(capacity, glm::vec3(0.f));
-			pool.ages.assign(capacity, 0.f);
-			pool.key_frames.assign(capacity, 0u);
+			pool.positions.assign(slots, glm::vec3(0.f));
+			pool.velocities.assign(slots, glm::vec3(0.f));
+			pool.ages.assign(slots, 0.f);
+			pool.key_frames.assign(slots, 0u);
 			pool.alive_count = 0;
 			pool.emission_accumulator = 0.f;
-			pool.rng_state = static_cast<uint32_t>(i) * 0x9E3779B9u + 1u;
+			pool.rng_state = (static_cast<uint32_t>(i) * 0x9E3779B9u + 1u) ^ seed_hash;
+			// The generator never leaves 0. Not 1 instead: that is the first pool's state without a seed.
+			if (pool.rng_state == 0) {
+				pool.rng_state = 0x9E3779B9u;
+			}
 		}
 	}
 
@@ -132,17 +158,21 @@ export class ParticleEmitter2Simulation {
 			pool.key_frames[slot] = 0u;
 		};
 
-		if (emitter.squirt != 0 && params.sequence_just_wrapped && params.visibility > 0.f) {
-			int burst = static_cast<int>(params.emission_rate);
-			while (burst-- > 0 && pool.alive_count < capacity) {
-				spawn(0.f);
+		if (params.emitting) {
+			if (emitter.squirt != 0 && params.sequence_just_wrapped && params.visibility > 0.f) {
+				int burst = static_cast<int>(params.emission_rate);
+				while (burst-- > 0 && pool.alive_count < capacity) {
+					spawn(0.f);
+				}
 			}
-		}
 
-		pool.emission_accumulator += dt * params.emission_rate * params.visibility;
-		while (pool.emission_accumulator >= 1.f && pool.alive_count < capacity) {
-			spawn(dt);
-			pool.emission_accumulator -= 1.f;
+			pool.emission_accumulator += dt * params.emission_rate * params.visibility;
+			while (pool.emission_accumulator >= 1.f && pool.alive_count < capacity) {
+				spawn(dt);
+				pool.emission_accumulator -= 1.f;
+			}
+		} else {
+			pool.emission_accumulator = 0.f;
 		}
 
 		const float az = -params.gravity;

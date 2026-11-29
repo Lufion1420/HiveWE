@@ -1113,6 +1113,18 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //          | texture=<g>[.<l>]/<texture id>  (the layer's current texture after the flipbook)
 //          | uv=<g>[.<l>]/<tu>,<tv>[,<rz>,<rw>,<su>,<sv>]  (the layer's current UV transform, each within 0.001)
 // "mark" remembers the playhead and the clock; advanced, same and rate compare against it.
+// VFX effect steps (need an open model; model_editor_vfx_qa.cpp). A VFX Sandbox effect is drawn into a framebuffer of its own (black
+// background, no grid) in the shown view's context; the view's skeleton is not touched.
+//   fx-view:<png>,t=<s>[,x=,y=,z=,scale=,facing=,pitch=,roll=,opacity=,r=,g=,b=,speed=,delay=,remove=<s>,anim=<name>]
+//            (an effect of the shown model at composition time t with the view's camera; logs phase, sequence, mesh and particle
+//            pixel counts, live particles, step counts, picture hash and GL error)
+//   fx-check:<s>  (PASS/FAIL/SKIP checks at that time: a any seek path gives the same effect, b the default tint changes nothing,
+//            c opacity 0, d opacity 0.5, e red tint, f offset, scale and facing, g opaque layers blend, h seek to 600 s, i no GL error)
+//   fx-repeat:<rounds>[,<model>]  (10 to 10000 rounds of loading the shown model, or <model> (a game path, a file or a pack entry),
+//            and building, drawing and ending effects and meshes in every way; PASS/FAIL on GL object counts, cached resources and
+//            private memory. Textures are only released between rounds when no open tab uses them, so give a model that is not open)
+//   fx-folder:<absolute folder>[,t=<s>]  (every .mdx, .mdl and .wmpack below it is loaded as an effect and run through the fx-check
+//            checks; refusals are listed; progress goes to <result file>.progress as it runs)
 // Model Browser steps (they work without an open model):
 //   size:<W>x<H> (the Model Editor window)  browser-folder:<absolute folder>  browser-wait:<ms> (until the folder walk and thumbnails are
 //   done; FAIL after <ms>)  browser-tree:<folder below the chosen one, empty for the root>  browser-select:<file name>
@@ -2172,6 +2184,8 @@ void ModelEditor::qa_continue() {
 		} else if (command == "reset-camera") {
 			reset_camera_action->trigger();
 			log("INFO", view_state());
+		} else if (command.startsWith("fx-")) {
+			qa_vfx_step(command, argument, log, png_path);
 		} else if (command == "mouse-check") {
 			if (!active->mdx) {
 				log("FAIL", "nothing is shown (wait first)");

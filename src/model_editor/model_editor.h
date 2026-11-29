@@ -193,6 +193,13 @@ private:
 	int qa_import_step(const QString& command, const QString& argument, const std::function<void(const QString&, const QString&)>& log);
 	/// Saves the import box, else the import dialog, else the window, with the menu or tool tip over it. Returns the size, empty on failure.
 	QString qa_import_shot(const QString& png);
+	/// The --qa-model-editor-script steps that start with "fx-" (VFX effects drawn offscreen, model_editor_vfx_qa.cpp).
+	void qa_vfx_step(
+		const QString& command,
+		const QString& argument,
+		const std::function<void(const QString&, const QString&)>& log,
+		const std::function<QString(const QString&)>& png_path
+	);
 
 	ads::CDockManager* dock_manager;
 	ads::CDockAreaWidget* dock_area = nullptr;

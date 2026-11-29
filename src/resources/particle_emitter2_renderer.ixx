@@ -119,13 +119,13 @@ export class ParticleEmitter2Renderer {
 				continue;
 			}
 
-			// Match the simulation path: append the pivot translation since
-			// world_matrices[node.id] is in skinning convention and omits it at rest.
-			const glm::mat4 emitter_world_matrix =
-				skeleton.world_matrices[e.node.id] * glm::translate(glm::mat4(1.f), mdx.pivots[e.node.id]);
+			// The same matrix the simulation spawns with.
+			const glm::mat4 emitter_world_matrix = skeleton.emitter_world_matrix(i);
 
 			scratch.clear();
-			build_emitter_vertices(e, pool, emitter_world_matrix, camera_right, camera_up, camera_forward);
+			build_emitter_vertices(
+				e, pool, emitter_world_matrix, camera_right, camera_up, camera_forward, skeleton.particle_scale, skeleton.particle_tint
+			);
 			if (scratch.empty()) {
 				continue;
 			}
@@ -176,7 +176,9 @@ export class ParticleEmitter2Renderer {
 		const glm::mat4& emitter_world_matrix,
 		const glm::vec3& camera_right,
 		const glm::vec3& camera_up,
-		const glm::vec3& camera_forward
+		const glm::vec3& camera_forward,
+		const float particle_scale,
+		const glm::vec4& particle_tint
 	) {
 		const float life_span = e.life_span;
 		const float middle_time = e.time_middle * life_span;
@@ -276,8 +278,8 @@ export class ParticleEmitter2Renderer {
 
 			const glm::vec3 rgb = col_a + (col_b - col_a) * t;
 			const float a = alpha_a + (alpha_b - alpha_a) * t;
-			const float scale = scale_a + (scale_b - scale_a) * t;
-			const glm::vec4 vcol(rgb, a);
+			const float scale = (scale_a + (scale_b - scale_a) * t) * particle_scale;
+			const glm::vec4 vcol = glm::vec4(rgb, a) * particle_tint;
 
 			glm::vec3 right = camera_right;
 			glm::vec3 up    = camera_up;

@@ -212,6 +212,16 @@ export class SkeletalModelInstance {
 	ParticleEmitter2Simulation particles;
 	bool sequence_just_started = true;
 
+	/// true: the instance matrix (update_location) moves the emitters too. false: they stay at the model's own place.
+	bool emitters_follow_matrix = false;
+	/// false: the emitters spawn nothing and store nothing for later; live particles move on.
+	bool particle_emission = true;
+	/// Multiplies emitter gravity and the drawn particle size. Model-space emitters that follow the matrix get the matrix scale on
+	/// top, so their gravity grows with the square, as in WarMash.
+	float particle_scale = 1.f;
+	/// Multiplies the drawn particle colour and alpha.
+	glm::vec4 particle_tint = glm::vec4(1.f);
+
 	std::vector<std::string> required_animation_names;
 
 	/// The time global-sequence tracks run on. Unset (normal use): the wall clock. Set for a repeatable pose.
@@ -352,25 +362,49 @@ export class SkeletalModelInstance {
 			}
 		}
 
-		for (const auto& i : model->emitters2) {
-			advance_keyframes(i.KP2S);
-			advance_keyframes(i.KP2R);
-			advance_keyframes(i.KP2L);
-			advance_keyframes(i.KP2G);
-			advance_keyframes(i.KP2E);
-			advance_keyframes(i.KP2N);
-			advance_keyframes(i.KP2W);
-			advance_keyframes(i.KP2V);
-		}
+		advance_emitter_keyframes();
 
 		update_nodes();
 		update_particle_emitters2(delta, sequence_wrapped);
 	}
 
-	void update_particle_emitters2(const double delta, const bool sequence_wrapped) {
+	/// The particle part of update(delta, false, wrapped): advances the emitter tracks and the particles but poses no node, and every
+	/// emitter sits at the identity. Particle counts, ages and random numbers come out as with update(); positions do not, so use it
+	/// only for a stretch whose particles are all gone before they are drawn.
+	void update_emitters_only(const double delta, const bool wrapped) {
+		if (model->sequences.empty() || sequence_index == -1) {
+			return;
+		}
+
+		const bool sequence_wrapped = sequence_just_started || wrapped;
+		sequence_just_started = false;
+
+		advance_emitter_keyframes();
+		update_particle_emitters2(delta, sequence_wrapped, false);
+	}
+
+	/// Where emitter `emitter` is in the current pose, for the simulation and the renderer; the identity without a node.
+	glm::mat4 emitter_world_matrix(const std::size_t emitter) const {
+		if (!emitter_has_node(emitter)) {
+			return glm::mat4(1.f);
+		}
+		const int id = model->emitters2[emitter].node.id;
+		// world_matrices[id] is built in skinning convention (no pivot offset when the node is at rest), so append the pivot
+		// translation to recover the emitter's actual position.
+		const glm::mat4 posed = world_matrices[id] * glm::translate(glm::mat4(1.f), model->pivots[id]);
+		return emitters_follow_matrix ? matrix * posed : posed;
+	}
+
+	/// Empties the particles and restarts their random numbers (ParticleEmitter2Simulation::init).
+	void reset_particles(const std::uint32_t seed = 0) {
+		particles.init(*model, seed);
+	}
+
+	/// With `posed` false every emitter is simulated at the identity.
+	void update_particle_emitters2(const double delta, const bool sequence_wrapped, const bool posed = true) {
 		for (size_t i = 0; i < model->emitters2.size(); ++i) {
 			const mdx::ParticleEmitter2& e = model->emitters2[i];
-			if (e.node.id < 0 || static_cast<size_t>(e.node.id) >= world_matrices.size() || static_cast<size_t>(e.node.id) >= model->pivots.size()) {
+			if (!emitter_has_node(i)) {
 				continue;
 			}
 
@@ -379,15 +413,13 @@ export class SkeletalModelInstance {
 			p.speed = interpolate_keyframes(e.KP2S, e.speed);
 			p.variation = interpolate_keyframes(e.KP2R, e.variation);
 			p.latitude = glm::radians(interpolate_keyframes(e.KP2L, e.latitude));
-			p.gravity = interpolate_keyframes(e.KP2G, e.gravity);
+			p.gravity = interpolate_keyframes(e.KP2G, e.gravity) * particle_scale;
 			p.width = interpolate_keyframes(e.KP2W, e.width);
 			p.length = interpolate_keyframes(e.KP2N, e.length);
 			p.visibility = interpolate_keyframes(e.KP2V, 1.0f);
-			// world_matrices[node.id] is built in skinning convention (no pivot offset
-			// when the node is at rest), so append the pivot translation to recover
-			// the emitter's actual world position.
-			p.world_matrix = world_matrices[e.node.id] * glm::translate(glm::mat4(1.f), model->pivots[e.node.id]);
+			p.world_matrix = posed ? emitter_world_matrix(i) : glm::mat4(1.f);
 			p.sequence_just_wrapped = sequence_wrapped;
+			p.emitting = particle_emission;
 
 			particles.update_emitter(i, delta, e, p);
 		}
@@ -740,6 +772,30 @@ export class SkeletalModelInstance {
 		set_sequence(chosen);
 	}
 
+  private:
+	/// Whether emitter `emitter` names a node this skeleton has a matrix and a pivot for. Other emitters are never simulated.
+	bool emitter_has_node(const std::size_t emitter) const {
+		if (emitter >= model->emitters2.size()) {
+			return false;
+		}
+		const int id = model->emitters2[emitter].node.id;
+		return id >= 0 && static_cast<std::size_t>(id) < world_matrices.size() && static_cast<std::size_t>(id) < model->pivots.size();
+	}
+
+	void advance_emitter_keyframes() {
+		for (const auto& i : model->emitters2) {
+			advance_keyframes(i.KP2S);
+			advance_keyframes(i.KP2R);
+			advance_keyframes(i.KP2L);
+			advance_keyframes(i.KP2G);
+			advance_keyframes(i.KP2E);
+			advance_keyframes(i.KP2N);
+			advance_keyframes(i.KP2W);
+			advance_keyframes(i.KP2V);
+		}
+	}
+
+  public:
 	template<typename T>
 	void calculate_sequence_extents(const mdx::TrackHeader<T>& header) {
 		if (header.id == -1) {
