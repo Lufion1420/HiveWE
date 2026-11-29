@@ -47,6 +47,7 @@ paths:
 - The `ParticleEmitter2` pool size comes from file values (peak emission rate times life span); `MDX::render_problem` caps it for untrusted models.
 - `EditableMesh::geosets` skips `lod != 0` geosets, so its indices differ from `mdx->geosets`. Key per-geoset UI state on `MeshEntry::source_index`.
 - The Model Editor viewport uses the default orbit camera, not the model's CAMS.
+- `ModelThumbnailCache` caches each model's file key (its file stamp) until the browser's Reload (`forget()`): a file changed on disk keeps its key until then.
 - `glm::perspective` takes radians. The preview views' vertical field of view is `preview_fov_y` (50.7 degrees, `src/model_editor/preview_view.ixx`), while compact previews still frame with 70 degrees so they look unchanged: do not unify the two as a cleanup.
 - WarMash rule: a track with keys but none in the current sequence window gives the table default (texture 0, alpha 1), not the layer's static field. `src/resources/layer_animation.ixx` does this for KMTF; layer alpha (KMTA) goes through `SkeletalModelInstance::interpolate_keyframes`, which still returns the static alpha. The alpha 1 default: Needs verification.
 - HD rendering in offscreen hooks follows `HKCU\Software\HiveWE\HiveWE` value `hd`; restore it after the run. Hook script steps are separated by `;`.

@@ -50,8 +50,6 @@ Status: version 1 and version 2 (child models, Asana 1220986694091496) implement
 - QA `import-action` takes row numbers: the order is documented on `ImportPlan::rows`.
 
 ## Seams for later work
-- `.wmpack` (`wmpack_reader.md`): another `ImportFileSource` (the model bytes from its MODL entry; `find` is asked for textures by
-  TEXS name and for child models by their `.mdx` destination).
 - Merge MDXs (1220968384151977): the planner takes `Origin::memory` with `to_mdx` bytes and a source that finds nothing, or none.
   Child models the source does not find resolve to the map's or the game's file, or Missing. The dialog only starts from a path
   (`read_model`) and replans the folder only for folder origin, so it needs a bytes entry point.

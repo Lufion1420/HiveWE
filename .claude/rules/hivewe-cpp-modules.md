@@ -36,6 +36,8 @@ Intentional globals: `map`, `camera`, `hierarchy`, `resource_manager`, `gl_threa
 ## Paths and Windows pitfalls
 
 - On MSVC, `fs::path::string()`/`generic_string()` throw for characters outside the system code page (CJK/Cyrillic folders). In `src` use `wstring()`/`generic_wstring()`/`u8string()` and `QString::fromStdWString`. `toStdString()` into an `fs::path` garbles the same way: use `toStdWString()`. A fix must cover the whole chain (every caller and dialog on the path, and file names inside the map folder, for example the `Imports::save` listing). A Unicode-path test only goes RED on a non-UTF-8 code page.
+- On MSVC, `u8string()` also throws, for a name with a lone UTF-16 surrogate: build identities (cache keys) from `native()` units, and guard the conversion for log text.
+- `fs::absolute` (Win32 normalisation, checked 2026-11-29) strips trailing dots and spaces from the last segment and a single trailing dot from earlier ones: never apply it to the entry part of a pack path.
 - An exception escaping a Qt slot ends the program. When fixing one such throw, grep the whole call chain (Qt picker, labels, `utilities.ixx` error text), not only the named function.
 - `path.extension() == ".blp"` is case-sensitive: fold case first.
 - `path::replace_extension` cuts a dotted name (`Fire.v2`) at its own dot: to append an extension to a stem, build the whole file name (as `variation_model_path` does).
