@@ -630,6 +630,8 @@ TEST_CASE("import execute: only a name surrogate reparse point counts as a link"
 	constexpr DWORD surrogate_tag = 0x20000F17;
 	static_assert(!IsReparseTagNameSurrogate(plain_tag) && !IsReparseTagNameSurrogate(plain_folder_tag));
 	static_assert(IsReparseTagNameSurrogate(surrogate_tag));
+	// What Windows answers when it will not touch a file or folder because of such a tag (seen on Server 2022).
+	const std::string unserved_tag_error = std::format("Windows error {}", ERROR_CANT_ACCESS_FILE);
 
 	SUBCASE("a file in the model folder") {
 		write_file(setup.effect / "plain.blp", blp("plain"));
@@ -657,31 +659,51 @@ TEST_CASE("import execute: only a name surrogate reparse point counts as a link"
 			}
 			check_refused(setup, setup.plan({ "x.blp" }, { { "x.blp", RowAction::replace } }), "link");
 		}
-		const OwnReparsePoint plain(setup.map / "x.blp", plain_tag);
-		REQUIRE(plain.made);
+		const auto before = snapshot(setup.root);
+		std::optional<OwnReparsePoint> plain(std::in_place, setup.map / "x.blp", plain_tag);
+		REQUIRE(plain->made);
 		const auto result = model_import::execute_import(setup.plan({ "x.blp" }, { { "x.blp", RowAction::replace } }), setup.map);
-		REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().message));
-		CHECK(read_bytes(setup.map / "x.blp") == blp("mine"));
+		// Not refused as a link, so the rename is tried. Whether Windows renames a file whose tag no driver serves differs between
+		// versions.
+		if (result) {
+			CHECK(read_bytes(setup.map / "x.blp") == blp("mine"));
+		} else {
+			CHECK(result.error().message == "x.blp cannot be replaced: " + unserved_tag_error);
+			CHECK(result.error().removed_files == 1);
+			CHECK(result.error().not_undone.empty());
+			// The old file can only be read without the reparse point.
+			plain.reset();
+			CHECK(snapshot(setup.root) == before);
+		}
 	}
 
 	SUBCASE("a folder in the model folder and in the map") {
 		fs::create_directories(setup.effect / "cloud");
 		fs::create_directories(setup.map / "cloud");
+		const auto before = snapshot(setup.map);
 		const OwnReparsePoint source(setup.effect / "cloud", plain_folder_tag);
-		const OwnReparsePoint destination(setup.map / "cloud", plain_folder_tag);
+		std::optional<OwnReparsePoint> destination(std::in_place, setup.map / "cloud", plain_folder_tag);
 		std::ofstream source_file(setup.effect / "cloud" / "x.blp", std::ios::binary);
 		source_file << "BLP1mine";
 		source_file.close();
-		if (!source.made || !destination.made || !source_file.good()) {
+		if (!source.made || !destination->made || !source_file.good()) {
 			MESSAGE("skipped: no folder with a reparse point of our own and a file in it could be made");
 			return;
 		}
 		const ImportPlan plan = setup.plan({ "cloud\\x.blp" });
 		CHECK(row_of(plan, "cloud\\x.blp").state == RowState::will_copy);
 		const auto result = model_import::execute_import(plan, setup.map);
-		REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().message));
-		CHECK(read_bytes(setup.map / "cloud" / "x.blp") == blp("mine"));
-		fs::remove(setup.map / "cloud" / "x.blp");
+		// As above: Windows may refuse to work in such a folder, but it is not refused as a link.
+		if (result) {
+			CHECK(read_bytes(setup.map / "cloud" / "x.blp") == blp("mine"));
+			fs::remove(setup.map / "cloud" / "x.blp");
+		} else {
+			CAPTURE(result.error().message);
+			CHECK(result.error().message.contains(unserved_tag_error));
+			CHECK(result.error().not_undone.empty());
+			destination.reset();
+			CHECK(snapshot(setup.map) == before);
+		}
 		fs::remove(setup.effect / "cloud" / "x.blp");
 	}
 }
