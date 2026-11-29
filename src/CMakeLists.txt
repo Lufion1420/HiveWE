@@ -55,6 +55,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 
 	"file_formats/mpq.ixx"
 	"file_formats/slk.ixx"
+	"file_formats/wmpack.ixx"
 
 	"resources/cliff_mesh.ixx"
 	"resources/gpu_texture.ixx"

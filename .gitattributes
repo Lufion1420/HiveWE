@@ -22,6 +22,10 @@
 *.exe binary
 *.ico binary
 *.pen binary
+*.wmpack binary
+
+# Vendored .wmpack expectations: tab separated with LF, kept byte for byte.
+tests/fixtures/wmpack/expected.txt -text
 
 # Agent definition files must stay LF (a CRLF rewrite makes an agent unavailable for the session).
 .claude/agents/*.md text eol=lf

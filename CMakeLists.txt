@@ -32,6 +32,7 @@ find_package(mimalloc CONFIG REQUIRED)
 find_package(unofficial-qscintilla CONFIG REQUIRED)
 find_package(tracy CONFIG REQUIRED)
 find_package(lua53 CONFIG REQUIRED) # overlay-ports/lua53: syntax check of generated war3map.lua
+find_package(ZLIB REQUIRED) # .wmpack effect pack reader
 
 qt_standard_project_setup()
 
@@ -89,6 +90,7 @@ target_link_libraries(HiveWE_lib PUBLIC
 	nlohmann_json::nlohmann_json
 	unofficial::qscintilla::qscintilla
 	lua53::lua53
+	ZLIB::ZLIB
 	${BULLET_LIBRARIES}
 )
 

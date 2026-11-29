@@ -56,6 +56,7 @@ add_executable(HiveWE_tests
 	test_launch_test.cpp
 	vscode_project_test.cpp
 	preview_view_test.cpp
+	wmpack_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE
@@ -68,6 +69,7 @@ target_compile_definitions(HiveWE_tests PRIVATE
 	THEMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/themes"
 	TEST_MAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/test map"
 	OVERRIDES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/overrides"
+	WMPACK_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/wmpack"
 )
 
 # MSVC's LTCG code generator hits an internal compiler error (C1001 in blp.ixx / LNK1000

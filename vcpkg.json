@@ -53,6 +53,7 @@
     "unordered-dense",
     "qscintilla",
     "tracy",
-    "doctest"
+    "doctest",
+    "zlib"
   ]
 }
