@@ -10,6 +10,7 @@ import std;
 import Hierarchy;
 import Imports;
 import MDX;
+import MdxModelPaths;
 import MdxTexturePaths;
 import ModelImport;
 import types;
@@ -53,6 +54,25 @@ namespace {
 			out.insert(out.end(), name.begin(), name.end());
 			out.insert(out.end(), 260 - name.size(), std::uint8_t { 0 });
 			push_u32(out, 3);
+		}
+		return out;
+	}
+
+	/// model_naming with an attachment for each of `models`.
+	Bytes model_calling(const std::vector<std::string>& models, const std::vector<std::string>& textures = {}) {
+		Bytes out = model_naming(textures);
+		for (std::size_t i = 0; i < models.size(); i++) {
+			const Bytes tag = bytes_of("ATCH");
+			out.insert(out.end(), tag.begin(), tag.end());
+			push_u32(out, 4 + 96 + 256 + 8);
+			push_u32(out, 4 + 96 + 256 + 8);
+			push_u32(out, 96);
+			out.insert(out.end(), 80, std::uint8_t { 0 });
+			push_u32(out, static_cast<std::uint32_t>(i));
+			push_u32(out, 0xFFFFFFFF);
+			push_u32(out, 0x800);
+			out.insert(out.end(), models[i].begin(), models[i].end());
+			out.insert(out.end(), 256 - models[i].size() + 8, std::uint8_t { 0 });
 		}
 		return out;
 	}
@@ -113,10 +133,14 @@ namespace {
 
 		/// The production planner on these folders, with no game data open.
 		ImportPlan plan(const std::vector<std::string>& names, std::map<std::string, RowAction> actions = {}) const {
+			return plan_model(model_naming(names), std::move(actions));
+		}
+
+		ImportPlan plan_model(Bytes model, std::map<std::string, RowAction> actions = {}) const {
 			const Hierarchy game;
 			ImportRequest request;
 			request.model_name = "effect.mdx";
-			request.model_bytes = model_naming(names);
+			request.model_bytes = std::move(model);
 			request.actions = std::move(actions);
 			request.source = model_import::folder_file_source(effect);
 			auto result = model_import::plan_import(request, model_import::hierarchy_lookup(map, game));
@@ -571,6 +595,104 @@ TEST_CASE("import execute: a plan that leaves the allowlist is refused") {
 	ImportPlan no_source = good;
 	no_source.rows[1].source.reset();
 	check_refused(setup, no_source, "not a file");
+
+	// A child model may only go where a model may.
+	ImportPlan child = good;
+	child.rows[1].kind = model_import::RowKind::child_model;
+	check_refused(setup, child, "may not be written");
+}
+
+TEST_CASE("import execute: child models and their textures arrive patched, all of them or none") {
+	const Setup setup("children");
+	const Bytes first = model_calling({ "sub\\grand.mdl" }, { "first.blp" });
+	const Bytes second = model_calling({});
+	const Bytes grand = model_calling({}, { "grand.blp" });
+	const Bytes root = model_calling({ "first.mdl", "second.mdl" });
+	write_file(setup.effect / "first.mdx", first);
+	write_file(setup.effect / "second.mdx", second);
+	write_file(setup.effect / "sub\\grand.mdx", grand);
+	write_file(setup.effect / "first.blp", blp("first"));
+	write_file(setup.effect / "grand.blp", blp("grand"));
+	// Other files at the grandchild's and a texture's paths, so two models are patched.
+	write_file(setup.map / "sub\\grand.mdx", bytes_of("the map's model"));
+	write_file(setup.map / "grand.blp", blp("theirs"));
+	const ImportPlan plan = setup.plan_model(root);
+	REQUIRE(plan.files_to_copy == 6);
+	const auto before = snapshot(setup.root);
+
+	// Six renames, one per file.
+	for (int nth = 1; nth <= 6; nth++) {
+		CAPTURE(nth);
+		const auto result = model_import::execute_import(plan, setup.map, failing_move(nth));
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error().removed_files == static_cast<std::size_t>(nth - 1));
+		CHECK(result.error().not_undone.empty());
+		CHECK(snapshot(setup.root) == before);
+	}
+
+	// A nested_model row is never written, whatever it says.
+	ImportPlan forged = plan;
+	const auto child = std::ranges::find(forged.rows, "second.mdx", &ImportRow::key);
+	REQUIRE(child != forged.rows.end());
+	child->kind = model_import::RowKind::nested_model;
+	check_refused(setup, forged, "not a file");
+
+	const auto result = model_import::execute_import(plan, setup.map);
+	REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().message));
+	CHECK(
+		result->written
+		== std::vector<std::string> { "war3mapImported\\effect.mdx", "first.mdx", "first.blp", "sub\\grand_2.mdx", "grand_2.blp",
+									  "second.mdx" }
+	);
+	CHECK(read_bytes(setup.map / "war3mapImported\\effect.mdx") == root);
+	CHECK(read_bytes(setup.map / "second.mdx") == second);
+	CHECK(read_bytes(setup.map / "first.blp") == blp("first"));
+	CHECK(read_bytes(setup.map / "grand_2.blp") == blp("grand"));
+	CHECK(read_bytes(setup.map / "sub\\grand.mdx") == bytes_of("the map's model"));
+	CHECK(read_bytes(setup.map / "grand.blp") == blp("theirs"));
+
+	// Only the renamed names differ from the sources.
+	const Bytes first_written = read_bytes(setup.map / "first.mdx");
+	REQUIRE(first_written.size() == first.size());
+	const auto references = mdx::scan_model_references(first);
+	REQUIRE(references.has_value());
+	const std::size_t name_at = references->front().name_offset;
+	for (std::size_t i = 0; i < first.size(); i++) {
+		if (i < name_at || i >= name_at + 256) {
+			REQUIRE(first_written[i] == first[i]);
+		}
+	}
+	CHECK(mdx::scan_model_references(first_written).value().front().name_bytes == "sub\\grand_2.mdl");
+	CHECK(mdx::scan_textures(read_bytes(setup.map / "sub\\grand_2.mdx")).value().front().name_bytes == "grand_2.blp");
+}
+
+TEST_CASE("import execute: a child model that changed after the plan stops the import") {
+	const Setup setup("child_changed");
+	Bytes child = model_calling({ "grand.mdl" });
+	write_file(setup.effect / "child.mdx", child);
+	write_file(setup.effect / "grand.mdx", model_calling({}));
+	// One plan whose child is written as read, one whose child is patched.
+	const ImportPlan plain = setup.plan_model(model_calling({ "child.mdl" }));
+	write_file(setup.map / "grand.mdx", bytes_of("the map's model"));
+	const ImportPlan patched = setup.plan_model(model_calling({ "child.mdl" }));
+	const auto before = snapshot(setup.map);
+
+	child.back() ^= 1;
+	write_file(setup.effect / "child.mdx", child);
+	for (const ImportPlan* plan : { &plain, &patched }) {
+		const auto result = model_import::execute_import(*plan, setup.map);
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error().message.contains("changed"));
+		CHECK(snapshot(setup.map) == before);
+	}
+
+	// Cut so short that the name to patch is outside it.
+	child.resize(20);
+	write_file(setup.effect / "child.mdx", child);
+	const auto result = model_import::execute_import(patched, setup.map);
+	REQUIRE_FALSE(result.has_value());
+	CHECK(result.error().message.contains("cannot be read"));
+	CHECK(snapshot(setup.map) == before);
 }
 
 TEST_CASE("import execute: a path that would reach MAX_PATH is refused") {

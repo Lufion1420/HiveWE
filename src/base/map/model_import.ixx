@@ -11,6 +11,7 @@ import BinaryReader;
 import Hierarchy;
 import MapImportPaths;
 import MDX;
+import MdxModelPaths;
 import MdxTexturePaths;
 import ModelTextureSource;
 import Utilities;
@@ -20,7 +21,8 @@ namespace fs = std::filesystem;
 
 // Import to Map (Asana 1220970799990460). plan_import decides which files a model needs, where each goes in the map folder and what
 // happens to it, without writing. execute_import writes a plan into the map folder, all of it or nothing. The model and everything it
-// names are untrusted.
+// names are untrusted. The files include the models that particle emitters and attachments name, and theirs in turn
+// (Asana 1220986694091496).
 
 export namespace model_import {
 	using Bytes = std::vector<std::uint8_t>;
@@ -36,6 +38,9 @@ export namespace model_import {
 	enum class RowKind {
 		model,
 		texture,
+		/// A model that a particle emitter or an attachment names, in the imported model or in another such model.
+		child_model,
+		/// A reference that is only listed: nothing is copied or changed for it.
 		nested_model
 	};
 
@@ -48,7 +53,7 @@ export namespace model_import {
 		other_file,
 		/// The model's folder has exactly the game's file (for the model row: the model is exactly the game's), so the game's is used.
 		same_as_game,
-		/// The model's folder has other bytes than the game at `path` (for the model row: also than the game's .mdl there): copied to
+		/// The model's folder has other bytes than the game at `path` (for a model: also than the game's .mdl there): copied to
 		/// `target`, a name the game does not have.
 		differs_from_game,
 		/// Not in the model's folder, the game has it.
@@ -61,7 +66,7 @@ export namespace model_import {
 		not_an_image,
 		too_large,
 		unreadable,
-		/// A model that this model names. Not imported.
+		/// Set exactly on nested_model rows: the reference is not imported, `note` says why.
 		nested_model
 	};
 
@@ -101,10 +106,15 @@ export namespace model_import {
 	};
 
 	struct ImportLimits {
+		/// Of the model and of each child model.
 		std::uint64_t model = 256ull << 20;
 		std::uint64_t texture = 128ull << 20;
 		/// Of everything that gets copied.
 		std::uint64_t total = 1ull << 30;
+		/// Levels of child models below the imported one.
+		std::size_t child_depth = 4;
+		/// Child model rows in one plan.
+		std::size_t child_models = 64;
 	};
 
 	struct ImportRequest {
@@ -122,16 +132,36 @@ export namespace model_import {
 		ImportLimits limits;
 	};
 
+	/// What in a model names a file.
+	enum class NamedBy {
+		texture,
+		emitter,
+		attachment,
+		popcorn
+	};
+
+	/// A place in a model's bytes that names the file of a row.
+	struct EntryRef {
+		/// The row of the naming model in ImportPlan::rows.
+		std::size_t model_row = 0;
+		/// The index in that model's mdx::scan_textures order for a texture, else in its mdx::scan_model_references order.
+		std::size_t entry = 0;
+		NamedBy by = NamedBy::texture;
+
+		bool operator==(const EntryRef&) const = default;
+	};
+
 	struct ImportRow {
 		RowKind kind = RowKind::texture;
 		RowState state = RowState::missing;
-		/// As the model stores it (any bytes). For the model itself: its file name.
+		/// As the first model found naming the file stores it (any bytes). For the imported model itself: its file name.
 		std::string name;
 		/// The destination the name stands for, backslash separated. Safe to write only when `copy` is set.
 		std::string path;
 		/// `path` in lowercase.
 		std::string key;
-		/// Where the model, or for the model row the object, finds this file after the import. Empty: the import does nothing for it.
+		/// Where the naming models, or for the model row the object, find this file after the import. Empty: the import does nothing
+		/// for it.
 		std::string target;
 		/// The free name found for a rename, empty without one.
 		std::string rename_path;
@@ -140,14 +170,16 @@ export namespace model_import {
 		/// `source` is to be written to `target`.
 		bool copy = false;
 		std::string note;
-		/// The TEXS entries (mdx::scan_textures order) that name this file.
-		std::vector<std::size_t> texture_entries;
-		/// The bytes of this file. For the model row: with the renamed textures patched in.
+		/// Where models name this file. None for the model row. On a nested_model row: where the reference that is only listed is.
+		std::vector<EntryRef> uses;
+		/// The bytes of this file. For a model: with the renamed files it names patched in.
 		std::optional<ImportFile> source;
 	};
 
 	struct ImportPlan {
-		/// The model first, then its textures, then nested models. Empty for a map or game model.
+		/// The model first, then its textures, then each child model in the order it was found (depth first, a model's references in
+		/// file order) followed by the textures it is the first to name, then the references that are only listed, in the order they
+		/// were found. A file named from several places has one row. Empty for a map or game model.
 		std::vector<ImportRow> rows;
 		/// The .mdx path a new object points at.
 		std::string object_model_path;
@@ -185,6 +217,7 @@ namespace {
 	using map_import::FileRole;
 	using map_import::MapPath;
 	using model_import::Bytes;
+	using model_import::EntryRef;
 	using model_import::ImportError;
 	using model_import::ImportFile;
 	using model_import::ImportFileOps;
@@ -193,6 +226,7 @@ namespace {
 	using model_import::ImportResult;
 	using model_import::ImportRow;
 	using model_import::MapLookup;
+	using model_import::NamedBy;
 	using model_import::Origin;
 	using model_import::RowAction;
 	using model_import::RowKind;
@@ -398,6 +432,27 @@ namespace {
 		reserved.insert(renamed->path.key);
 	}
 
+	/// Where a model file goes: the map's file comes before the game's. A file the game has with other bytes, and no free new name,
+	/// leaves the row without a target.
+	void resolve_model(
+		ImportRow& row,
+		const MapPath& path,
+		const Bytes& bytes,
+		const ImportRequest& request,
+		const MapLookup& lookup,
+		std::set<std::string>& reserved
+	) {
+		if (const auto existing = lookup.map_file(path.key)) {
+			resolve_against_map(row, *existing, path, FileRole::model, bytes, request, lookup, reserved);
+		} else if (const GameMatch game = compare_with_game(lookup, path.key, FileRole::model, bytes); game == GameMatch::different) {
+			resolve_against_game(row, path, FileRole::model, bytes, lookup, reserved);
+		} else {
+			row.state = game == GameMatch::same ? RowState::same_as_game : RowState::will_copy;
+			row.target = path.display;
+			row.copy = game == GameMatch::absent;
+		}
+	}
+
 	void plan_texture(ImportRow& row, const ImportRequest& request, const MapLookup& lookup, std::set<std::string>& reserved) {
 		const auto path = map_import::validate_map_path(row.path, FileRole::texture);
 		if (!path) {
@@ -522,7 +577,7 @@ namespace {
 		return stem + extension;
 	}
 
-	/// A texture name as a destination: backslashes, without one leading ".\" (the preview accepts it too).
+	/// A stored file name as a destination: backslashes, without one leading ".\" (the preview accepts it too).
 	std::string destination_of(std::string name) {
 		std::ranges::replace(name, '/', '\\');
 		if (name.starts_with(".\\")) {
@@ -530,13 +585,470 @@ namespace {
 		}
 		return name;
 	}
+}
+
+export namespace model_import {
+	/// The file a model path of a particle emitter or an attachment stands for: relative to the map folder (not to the naming model's
+	/// folder), backslash separated, ending in .mdx because a stored .mdl is read as .mdx. Empty: it names no model. The result has
+	/// not passed the allowlist. How the game resolves these paths is unverified (the rules follow WarMash), so they are all here.
+	std::optional<std::string> child_model_destination(const std::string_view stored) {
+		const std::string path = destination_of(std::string(stored));
+		const std::size_t name_start = path.rfind('\\') + 1; // 0 without a separator
+		const std::size_t dot = path.rfind('.');
+		if (dot == std::string::npos || dot <= name_start) {
+			return std::nullopt;
+		}
+		const std::string extension = to_lowercase_copy(path.substr(dot));
+		if (extension != ".mdl" && extension != ".mdx") {
+			return std::nullopt;
+		}
+		return path.substr(0, dot) + ".mdx";
+	}
+}
+
+namespace {
+	/// The node flags of a particle emitter that say what its path names.
+	constexpr std::uint32_t emitter_uses_mdl = 0x8000;
+	constexpr std::uint32_t emitter_uses_tga = 0x10000;
+
+	/// Whether the model reader accepts these bytes.
+	std::expected<void, std::string> check_with_model_reader(const Bytes& bytes) {
+		try {
+			BinaryReader reader(decltype(BinaryReader::buffer)(bytes.begin(), bytes.end()));
+			const mdx::MDX model(reader);
+		} catch (const std::exception& e) {
+			return std::unexpected(std::string(e.what()));
+		}
+		return {};
+	}
+
+	/// The names to change in one model's bytes.
+	struct ModelPatches {
+		std::vector<std::pair<mdx::RawTexture, std::string>> textures;
+		std::vector<std::pair<mdx::RawModelReference, std::string>> models;
+
+		bool empty() const {
+			return textures.empty() && models.empty();
+		}
+	};
+
+	std::expected<void, std::string> apply_patches(Bytes& bytes, const ModelPatches& patches) {
+		for (const auto& [entry, name] : patches.textures) {
+			if (const auto patched = mdx::patch_texture_name(bytes, entry, name); !patched) {
+				return patched;
+			}
+		}
+		for (const auto& [reference, name] : patches.models) {
+			if (const auto patched = mdx::patch_model_reference(bytes, reference, name); !patched) {
+				return patched;
+			}
+		}
+		return {};
+	}
+
+	/// A model whose names are followed: the imported one, or a child model that was read.
+	struct ModelNode {
+		std::vector<mdx::RawTexture> textures;
+		std::vector<mdx::RawModelReference> references;
+		/// An index in `textures` and the row of the file it names.
+		std::vector<std::pair<std::size_t, std::size_t>> texture_links;
+		/// The same for `references`. A reference back to a model that leads here has none, so it stays as stored.
+		std::vector<std::pair<std::size_t, std::size_t>> model_links;
+		/// Of a child model: its file as found, with the hash of the bytes the names were read from, and its destination.
+		ImportFile file;
+		MapPath path;
+	};
+
+	/// The plan of a folder or memory model, in two passes. The first walks every model the import reaches, which reserves every name
+	/// they use. The second decides each file, a model only after every file it names, because its bytes depend on theirs.
+	class Planner {
+		const ImportRequest& request;
+		const MapLookup& lookup;
+		/// The model, textures and child models, in the order of ImportPlan::rows.
+		std::vector<ImportRow> files;
+		/// The references that are only listed.
+		std::vector<ImportRow> listed;
+		/// By row in `files`. A map, so a node stays where it is while others are added.
+		std::map<std::size_t, ModelNode> models;
+		/// Every name the plan uses: a renamed file must not take one, or it would answer another reference.
+		std::set<std::string> reserved;
+		/// Rows in `files` by key.
+		std::map<std::string, std::size_t> texture_rows;
+		std::map<std::string, std::size_t> model_rows;
+		/// Rows in `listed` by what makes two references one row.
+		std::map<std::string, std::size_t> listed_rows;
+		/// The models being walked: the one in hand and those that led to it.
+		std::set<std::size_t> open;
+		/// Rows of the walked models, each after every model it names (references back aside).
+		std::vector<std::size_t> finished;
+		std::size_t child_count = 0;
+
+		/// Adds a reference to the row that `same` stands for. An empty `same` always makes a new row.
+		void list(
+			const std::string& same,
+			const std::string& name,
+			const std::string& path,
+			std::string note,
+			const std::optional<EntryRef> use
+		) {
+			if (!same.empty()) {
+				const auto [found, added] = listed_rows.try_emplace(same, listed.size());
+				if (!added) {
+					if (use) {
+						listed[found->second].uses.push_back(*use);
+					}
+					return;
+				}
+			}
+			ImportRow row {
+				.kind = RowKind::nested_model,
+				.state = RowState::nested_model,
+				.name = name,
+				.path = path,
+				.key = to_lowercase_copy(path),
+				.note = std::move(note),
+			};
+			if (use) {
+				row.uses.push_back(*use);
+			}
+			listed.push_back(std::move(row));
+		}
+
+		/// Adds the rows for everything the model in row `index` names, `depth` levels below the imported one.
+		void walk(const std::size_t index, const std::size_t depth) {
+			ModelNode& node = models.at(index);
+			for (std::size_t i = 0; i < node.textures.size(); i++) {
+				const mdx::RawTexture& entry = node.textures[i];
+				if (entry.replaceable_id != 0 || entry.name_bytes.empty()) {
+					continue;
+				}
+				const std::string path = destination_of(entry.name_bytes);
+				const std::string key = to_lowercase_copy(path);
+				const auto [found, added] = texture_rows.try_emplace(key, files.size());
+				if (added) {
+					files.push_back(ImportRow { .name = entry.name_bytes, .path = path, .key = key });
+					reserved.insert(key);
+				}
+				files[found->second].uses.push_back(EntryRef { .model_row = index, .entry = i, .by = NamedBy::texture });
+				node.texture_links.emplace_back(i, found->second);
+			}
+
+			open.insert(index);
+			for (std::size_t i = 0; i < node.references.size(); i++) {
+				follow(index, node, i, depth);
+			}
+			open.erase(index);
+			finished.push_back(index);
+		}
+
+		/// One emitter, attachment or popcorn path of the model in row `index`.
+		void follow(const std::size_t index, ModelNode& node, const std::size_t entry, const std::size_t depth) {
+			const mdx::RawModelReference& reference = node.references[entry];
+			const std::string& stored = reference.name_bytes;
+			if (stored.empty()) {
+				return;
+			}
+			const std::string plain = destination_of(stored);
+			if (reference.kind == mdx::RawModelReference::Kind::popcorn) {
+				reserved.insert(to_lowercase_copy(plain));
+				list(
+					{},
+					stored,
+					reference.name_ok ? stored : "(unreadable)",
+					"The effect file of a popcorn emitter is not imported.",
+					EntryRef { .model_row = index, .entry = entry, .by = NamedBy::popcorn }
+				);
+				return;
+			}
+			const bool emitter = reference.kind == mdx::RawModelReference::Kind::emitter;
+			const EntryRef use { .model_row = index, .entry = entry, .by = emitter ? NamedBy::emitter : NamedBy::attachment };
+			if (emitter && (reference.node_flags & emitter_uses_tga) != 0 && (reference.node_flags & emitter_uses_mdl) == 0) {
+				reserved.insert(to_lowercase_copy(plain));
+				list("image:" + to_lowercase_copy(plain), stored, stored, "The emitter shows an image, not a model.", use);
+				return;
+			}
+
+			const std::string path = model_import::child_model_destination(stored).value_or(plain);
+			const std::string key = to_lowercase_copy(path);
+			reserved.insert(key);
+			if (const auto known = model_rows.find(key); known != model_rows.end()) {
+				const std::size_t row = known->second;
+				if (!open.contains(row)) {
+					files[row].uses.push_back(use);
+					node.model_links.emplace_back(entry, row);
+					return;
+				}
+				const std::string& named = files[row].path;
+				list(
+					std::format("back:{}:{}", index, key),
+					stored,
+					stored,
+					std::format("Refers back to {}, which names it: the reference is kept as stored.", named.substr(named.rfind('\\') + 1)),
+					use
+				);
+				return;
+			}
+			if (depth >= request.limits.child_depth) {
+				const std::string note =
+					std::format("Too deep: models are followed {} levels below the imported one.", request.limits.child_depth);
+				list("deep:" + key, stored, stored, note, use);
+				return;
+			}
+			if (child_count >= request.limits.child_models) {
+				const std::string note = std::format("More than {} models: this one is not imported.", request.limits.child_models);
+				list("many:" + key, stored, stored, note, use);
+				return;
+			}
+
+			child_count++;
+			const std::size_t row = files.size();
+			files.push_back(ImportRow { .kind = RowKind::child_model, .name = stored, .path = path, .key = key, .uses = { use } });
+			model_rows.emplace(key, row);
+			node.model_links.emplace_back(entry, row);
+			if (auto child = open_child(files[row], reference.name_ok)) {
+				models.emplace(row, std::move(*child));
+				walk(row, depth + 1);
+			}
+		}
+
+		/// Finds and reads the file of a new child model row. Empty: there is nothing to walk, and the row says why or what is used.
+		std::optional<ModelNode> open_child(ImportRow& row, const bool name_ends) {
+			const auto refuse = [&](const RowState state, std::string note) -> std::optional<ModelNode> {
+				row.state = state;
+				row.note = std::move(note);
+				return std::nullopt;
+			};
+			if (!name_ends) {
+				return refuse(RowState::bad_path, "The stored path has no end.");
+			}
+			// Nothing is looked up for a path the allowlist refuses.
+			const auto path = map_import::validate_map_path(row.path, FileRole::model);
+			if (!path) {
+				if (path.error().kind == map_import::PathRefusal::Kind::bad_path) {
+					return refuse(RowState::bad_path, path.error().reason);
+				}
+				return refuse(RowState::not_supported, "The path names no .mdl or .mdx file.");
+			}
+
+			std::expected<std::optional<ImportFile>, std::string> found = std::optional<ImportFile>();
+			if (request.source.find) {
+				found = request.source.find(*path);
+			}
+			if (!found) {
+				return refuse(RowState::bad_path, found.error());
+			}
+			if (!found->has_value()) {
+				if (lookup.map_file(path->key)) {
+					row.state = RowState::in_map;
+					row.target = path->display;
+				} else if (game_has(lookup, path->key, FileRole::model)) {
+					row.state = RowState::game_file;
+					row.target = path->display;
+				} else {
+					row.state = RowState::missing;
+					row.note = "Not found beside the model, in the map or in the game.";
+					if (request.source.find) {
+						const MapPath text_path {
+							.display = path->display.substr(0, path->display.size() - 4) + ".mdl",
+							.key = path->key.substr(0, path->key.size() - 4) + ".mdl",
+						};
+						if (const auto text = request.source.find(text_path); text && text->has_value()) {
+							row.note = "Only .mdx is imported: the model's folder has the .mdl file.";
+						}
+					}
+				}
+				return std::nullopt;
+			}
+
+			const ImportFile& file = **found;
+			const auto too_large = [&] {
+				return refuse(RowState::too_large, std::format("Larger than {} bytes.", request.limits.model));
+			};
+			if (file.size > request.limits.model) {
+				return too_large();
+			}
+			const auto bytes = file.read();
+			if (!bytes) {
+				return refuse(RowState::unreadable, bytes.error());
+			}
+			// The file may have grown since its size was taken.
+			if (bytes->size() > request.limits.model) {
+				return too_large();
+			}
+			const auto damaged = [&](const std::string& reason) {
+				return refuse(RowState::unreadable, "The model cannot be read: " + reason);
+			};
+			auto textures = mdx::scan_textures(*bytes);
+			if (!textures) {
+				return damaged(textures.error());
+			}
+			auto references = mdx::scan_model_references(*bytes);
+			if (!references) {
+				return damaged(references.error());
+			}
+			if (const auto checked = check_with_model_reader(*bytes); !checked) {
+				return damaged(checked.error());
+			}
+			return ModelNode {
+				.textures = std::move(*textures),
+				.references = std::move(*references),
+				.file = ImportFile { .size = bytes->size(), .read = file.read, .hash = model_import::content_hash(*bytes) },
+				.path = *path,
+			};
+		}
+
+		/// Whether a model has to be changed to find the file of a row, which it names as `stored`.
+		static bool needs_patch(const ImportRow& file, const std::string_view stored) {
+			if (file.target.empty()) {
+				return false;
+			}
+			// The preview drops a leading ".\", the game is not known to: a file from the model's folder is named by its destination.
+			const bool dotted = file.source && (stored.starts_with(".\\") || stored.starts_with("./"));
+			return file.target != file.path || dotted;
+		}
+
+		/// What to change in a model. Every file it names has been decided.
+		ModelPatches patches_for(const ModelNode& node) const {
+			ModelPatches patches;
+			for (const auto& [entry, row] : node.texture_links) {
+				if (needs_patch(files[row], node.textures[entry].name_bytes)) {
+					patches.textures.emplace_back(node.textures[entry], files[row].target);
+				}
+			}
+			for (const auto& [entry, row] : node.model_links) {
+				const std::string& stored = node.references[entry].name_bytes;
+				if (needs_patch(files[row], stored)) {
+					// The stored extension stays: a .mdl reference remains one.
+					const std::string& target = files[row].target;
+					patches.models.emplace_back(
+						node.references[entry], target.substr(0, target.size() - 4) + stored.substr(stored.size() - 4)
+					);
+				}
+			}
+			return patches;
+		}
+
+		/// Patches a child model, then decides where it goes.
+		std::expected<void, std::string> decide_child(const std::size_t index) {
+			ImportRow& row = files[index];
+			const ModelNode& node = models.at(index);
+			auto bytes = node.file.read();
+			if (!bytes || model_import::content_hash(*bytes) != node.file.hash) {
+				row.state = RowState::unreadable;
+				row.note = "The file changed while the import was planned.";
+				return {};
+			}
+			const auto patches = std::make_shared<const ModelPatches>(patches_for(node));
+			if (const auto patched = apply_patches(*bytes, *patches); !patched) {
+				return patched;
+			}
+			// Read and patched again when written, so the plan holds no child model in memory.
+			row.source = ImportFile {
+				.size = bytes->size(),
+				.read = [read = node.file.read, patches]() -> std::expected<Bytes, std::string> {
+					auto again = read();
+					if (again) {
+						if (const auto patched = apply_patches(*again, *patches); !patched) {
+							return std::unexpected(patched.error());
+						}
+					}
+					return again;
+				},
+				.hash = model_import::content_hash(*bytes),
+			};
+			resolve_model(row, node.path, *bytes, request, lookup, reserved);
+			if (row.target.empty()) {
+				row.note = "No new name fits the path limits, so the game's file is used.";
+			}
+			return {};
+		}
+
+	  public:
+		Planner(const ImportRequest& request, const MapLookup& lookup) : request(request), lookup(lookup) {}
+
+		/// `textures` and `references` are the imported model's. Called once.
+		std::expected<ImportPlan, std::string> run(
+			const MapPath& model_path,
+			std::vector<mdx::RawTexture> textures,
+			std::expected<std::vector<mdx::RawModelReference>, std::string> references
+		) {
+			files.push_back(ImportRow {
+				.kind = RowKind::model,
+				.name = request.model_name,
+				.path = model_path.display,
+				.key = model_path.key,
+			});
+			reserved.insert(model_path.key);
+			model_rows.emplace(model_path.key, 0);
+			ModelNode& root = models[0];
+			root.textures = std::move(textures);
+			if (references) {
+				root.references = std::move(*references);
+			} else {
+				// The model reader accepted the model, so it is still imported: only the models it names are not known.
+				list(
+					{},
+					{},
+					"(unreadable)",
+					"The model's emitter and attachment paths cannot be read, so the models they name are not imported.",
+					std::nullopt
+				);
+			}
+			walk(0, 0);
+
+			for (ImportRow& row : files) {
+				if (row.kind == RowKind::texture) {
+					plan_texture(row, request, lookup, reserved);
+				}
+			}
+			for (const std::size_t index : finished) {
+				if (index != 0) {
+					if (const auto decided = decide_child(index); !decided) {
+						return std::unexpected(decided.error());
+					}
+				}
+			}
+
+			const auto model_bytes = std::make_shared<Bytes>(request.model_bytes);
+			if (const auto patched = apply_patches(*model_bytes, patches_for(root)); !patched) {
+				return std::unexpected(patched.error());
+			}
+			ImportRow& model = files.front();
+			model.source = ImportFile {
+				.size = model_bytes->size(),
+				.read = [model_bytes]() -> std::expected<Bytes, std::string> {
+					return *model_bytes;
+				},
+				.hash = model_import::content_hash(*model_bytes),
+			};
+			resolve_model(model, model_path, *model_bytes, request, lookup, reserved);
+			if (model.target.empty()) {
+				return std::unexpected("the game has another model at " + model_path.display + " and no new name fits the path limits");
+			}
+
+			ImportPlan plan;
+			plan.object_model_path = model.target;
+			plan.rows = std::move(files);
+			std::ranges::move(listed, std::back_inserter(plan.rows));
+			for (const ImportRow& row : plan.rows) {
+				if (row.copy) {
+					plan.files_to_copy++;
+					plan.bytes_to_copy += row.source->size;
+				}
+			}
+			if (plan.bytes_to_copy > request.limits.total) {
+				return std::unexpected(std::format("the files to copy are larger than {} bytes together", request.limits.total));
+			}
+			return plan;
+		}
+	};
 
 	std::expected<ImportPlan, std::string> build_plan(const ImportRequest& request, const MapLookup& lookup) {
-		ImportPlan plan;
 		if (request.origin == Origin::map || request.origin == Origin::game) {
 			if (request.existing_path.empty()) {
 				return std::unexpected("the model has no path in the map or the game");
 			}
+			ImportPlan plan;
 			plan.object_model_path = request.existing_path;
 			std::ranges::replace(plan.object_model_path, '/', '\\');
 			return plan;
@@ -548,23 +1060,13 @@ namespace {
 		if (request.model_bytes.size() > request.limits.model) {
 			return std::unexpected(std::format("the model is larger than {} bytes", request.limits.model));
 		}
-		// Texture names come from the bytes themselves: they are what gets patched, and the model reader can see others in a damaged file.
-		const auto entries = mdx::scan_textures(request.model_bytes);
-		if (!entries) {
-			return std::unexpected("the model cannot be read: " + entries.error());
+		// Names come from the bytes themselves: they are what gets patched, and the model reader can see others in a damaged file.
+		auto textures = mdx::scan_textures(request.model_bytes);
+		if (!textures) {
+			return std::unexpected("the model cannot be read: " + textures.error());
 		}
-		std::vector<std::string> nested;
-		try {
-			BinaryReader reader(decltype(BinaryReader::buffer)(request.model_bytes.begin(), request.model_bytes.end()));
-			const mdx::MDX model(reader);
-			for (const auto& emitter : model.emitters1) {
-				nested.push_back(emitter.path);
-			}
-			for (const auto& attachment : model.attachments) {
-				nested.push_back(attachment.path);
-			}
-		} catch (const std::exception& e) {
-			return std::unexpected(std::format("the model cannot be read: {}", e.what()));
+		if (const auto checked = check_with_model_reader(request.model_bytes); !checked) {
+			return std::unexpected("the model cannot be read: " + checked.error());
 		}
 
 		const std::string file_name = importable_model_name(request.model_name);
@@ -575,99 +1077,7 @@ namespace {
 		if (!model_path) {
 			return std::unexpected("the model cannot go into this folder: " + model_path.error().reason);
 		}
-
-		// Every name the plan uses: a renamed file must not take one, or it would answer another reference.
-		std::set<std::string> reserved = { model_path->key };
-		std::vector<ImportRow> textures;
-		std::map<std::string, std::size_t> row_of_key;
-		for (std::size_t i = 0; i < entries->size(); i++) {
-			const mdx::RawTexture& entry = (*entries)[i];
-			if (entry.replaceable_id != 0 || entry.name_bytes.empty()) {
-				continue;
-			}
-			const std::string path = destination_of(entry.name_bytes);
-			const std::string key = to_lowercase_copy(path);
-			const auto [found, added] = row_of_key.try_emplace(key, textures.size());
-			if (added) {
-				textures.push_back(ImportRow { .name = entry.name_bytes, .path = path, .key = key });
-				reserved.insert(key);
-			}
-			textures[found->second].texture_entries.push_back(i);
-		}
-
-		const auto model_bytes = std::make_shared<Bytes>(request.model_bytes);
-		for (ImportRow& row : textures) {
-			plan_texture(row, request, lookup, reserved);
-			if (row.target.empty()) {
-				continue;
-			}
-			for (const std::size_t index : row.texture_entries) {
-				// The preview drops a leading ".\", the game is not known to: a file from the model's folder is named by its destination.
-				const std::string& stored = (*entries)[index].name_bytes;
-				const bool dotted = row.source && (stored.starts_with(".\\") || stored.starts_with("./"));
-				if (row.target == row.path && !dotted) {
-					continue;
-				}
-				if (const auto patched = mdx::patch_texture_name(*model_bytes, (*entries)[index], row.target); !patched) {
-					return std::unexpected(patched.error());
-				}
-			}
-		}
-
-		ImportRow model {
-			.kind = RowKind::model,
-			.name = request.model_name,
-			.path = model_path->display,
-			.key = model_path->key,
-		};
-		model.source = ImportFile {
-			.size = model_bytes->size(),
-			.read = [model_bytes]() -> std::expected<Bytes, std::string> {
-				return *model_bytes;
-			},
-			.hash = model_import::content_hash(*model_bytes),
-		};
-		if (const auto existing = lookup.map_file(model_path->key)) {
-			resolve_against_map(model, *existing, *model_path, FileRole::model, *model_bytes, request, lookup, reserved);
-		} else if (const GameMatch game = compare_with_game(lookup, model_path->key, FileRole::model, *model_bytes);
-				   game == GameMatch::different) {
-			resolve_against_game(model, *model_path, FileRole::model, *model_bytes, lookup, reserved);
-			if (model.target.empty()) {
-				return std::unexpected("the game has another model at " + model_path->display + " and no new name fits the path limits");
-			}
-		} else {
-			model.state = game == GameMatch::same ? RowState::same_as_game : RowState::will_copy;
-			model.target = model_path->display;
-			model.copy = game == GameMatch::absent;
-		}
-
-		plan.object_model_path = model.target;
-		plan.rows.push_back(std::move(model));
-		std::ranges::move(textures, std::back_inserter(plan.rows));
-		std::set<std::string> listed;
-		for (const std::string& name : nested) {
-			if (!name.empty() && listed.insert(to_lowercase_copy(name)).second) {
-				plan.rows.push_back(ImportRow {
-					.kind = RowKind::nested_model,
-					.state = RowState::nested_model,
-					.name = name,
-					.path = name,
-					.key = to_lowercase_copy(name),
-					.note = "Models named by a model are not imported.",
-				});
-			}
-		}
-
-		for (const ImportRow& row : plan.rows) {
-			if (row.copy) {
-				plan.files_to_copy++;
-				plan.bytes_to_copy += row.source->size;
-			}
-		}
-		if (plan.bytes_to_copy > request.limits.total) {
-			return std::unexpected(std::format("the files to copy are larger than {} bytes together", request.limits.total));
-		}
-		return plan;
+		return Planner(request, lookup).run(*model_path, std::move(*textures), mdx::scan_model_references(request.model_bytes));
 	}
 
 	/// Where the previous content of a replaced file waits until the import has succeeded. It ends in the map temp suffix, so no
@@ -751,7 +1161,7 @@ namespace {
 				if (row.kind == RowKind::nested_model || !row.source || !row.source->read) {
 					return std::unexpected("the plan copies something that is not a file: " + row.target);
 				}
-				const FileRole role = row.kind == RowKind::model ? FileRole::model : FileRole::texture;
+				const FileRole role = row.kind == RowKind::texture ? FileRole::texture : FileRole::model;
 				const auto path = map_import::validate_map_path(row.target, role);
 				if (!path) {
 					return std::unexpected(std::format("{} may not be written: {}", row.target, path.error().reason));
@@ -1023,7 +1433,8 @@ export namespace model_import {
 		}
 		const auto same_row = [](const ImportRow& x, const ImportRow& y) {
 			return x.kind == y.kind && x.state == y.state && x.name == y.name && x.path == y.path && x.key == y.key && x.target == y.target
-				&& x.rename_path == y.rename_path && x.action == y.action && x.copy == y.copy && x.source.has_value() == y.source.has_value()
+				&& x.rename_path == y.rename_path && x.action == y.action && x.copy == y.copy && x.uses == y.uses
+				&& x.source.has_value() == y.source.has_value()
 				&& (!x.source || (x.source->size == y.source->size && x.source->hash == y.source->hash));
 		};
 		return a->object_model_path == b->object_model_path && a->files_to_copy == b->files_to_copy && a->bytes_to_copy == b->bytes_to_copy

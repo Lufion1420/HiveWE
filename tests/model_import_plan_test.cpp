@@ -8,6 +8,7 @@ import Hierarchy;
 import JSON;
 import MapImportPaths;
 import MDX;
+import MdxModelPaths;
 import MdxTexturePaths;
 import ModelImport;
 
@@ -18,10 +19,12 @@ namespace fs = std::filesystem;
 
 namespace {
 	using model_import::Bytes;
+	using model_import::EntryRef;
 	using model_import::ImportFile;
 	using model_import::ImportPlan;
 	using model_import::ImportRequest;
 	using model_import::ImportRow;
+	using model_import::NamedBy;
 	using model_import::Origin;
 	using model_import::RowAction;
 	using model_import::RowKind;
@@ -241,7 +244,7 @@ TEST_CASE("import plan: an effect folder goes into an empty map and nothing is w
 		CHECK(row.copy);
 		CHECK(row.target == names[i]);
 		CHECK_FALSE(row.action.has_value());
-		CHECK(row.texture_entries == std::vector<std::size_t> { i });
+		CHECK(row.uses == std::vector<EntryRef> { { .model_row = 0, .entry = i } });
 		CHECK(row.source->read().value() == blp(std::to_string(i)));
 		total += row.source->size;
 	}
@@ -493,7 +496,7 @@ TEST_CASE("import plan: a renamed copy is free in the map and the game and every
 	CHECK(row.state == RowState::differs_from_game);
 	CHECK(row.path == "Textures\\Glow.blp");
 	CHECK(row.target == "Textures\\Glow_6.blp");
-	CHECK(row.texture_entries == std::vector<std::size_t> { 0, 1, 4 });
+	CHECK(row.uses == std::vector<EntryRef> { { 0, 0 }, { 0, 1 }, { 0, 4 } });
 	CHECK(row.source->read().value() == blp("mine"));
 
 	const Bytes written = written_model(plan);
@@ -506,8 +509,8 @@ TEST_CASE("import plan: a renamed copy is free in the map and the game and every
 	REQUIRE(written.size() == original.size());
 	const auto entries = mdx::scan_textures(original);
 	for (std::size_t i = 0; i < written.size(); i++) {
-		const bool patched = std::ranges::any_of(row.texture_entries, [&](const std::size_t index) {
-			return i >= (*entries)[index].offset + 4 && i < (*entries)[index].offset + 4 + 260;
+		const bool patched = std::ranges::any_of(row.uses, [&](const EntryRef& use) {
+			return i >= (*entries)[use.entry].offset + 4 && i < (*entries)[use.entry].offset + 4 + 260;
 		});
 		if (!patched) {
 			REQUIRE(written[i] == original[i]);
@@ -779,10 +782,10 @@ TEST_CASE("import plan: replaceable and unnamed entries are left out and one nam
 	);
 	REQUIRE(plan.rows.size() == 2);
 	CHECK(plan.rows[1].path == "A\\b.blp");
-	CHECK(plan.rows[1].texture_entries == std::vector<std::size_t> { 3, 4 });
+	CHECK(plan.rows[1].uses == std::vector<EntryRef> { { 0, 3 }, { 0, 4 } });
 }
 
-TEST_CASE("import plan: models named by the model are listed and not imported") {
+TEST_CASE("import plan: models named by emitters and attachments are imported") {
 	mdx::MDX source;
 	source.textures.push_back(mdx::Texture { .replaceable_id = 0, .file_name = "x.blp", .flags = 0 });
 	const std::vector<std::string> emitters = { "Units\\Spark.mdl", "", "Units\\Spark.mdl" };
@@ -801,17 +804,24 @@ TEST_CASE("import plan: models named by the model are listed and not imported") 
 	const auto written = source.to_mdx(800);
 
 	World world;
-	const ImportPlan plan = world.plan(world.request(Bytes(written.buffer.begin(), written.buffer.end())));
+	world.folder = { { "units\\spark.mdx", model_naming({}) } };
+	const ImportRequest request = world.request(Bytes(written.buffer.begin(), written.buffer.end()));
+	const ImportPlan plan = world.plan(request);
 	REQUIRE(plan.rows.size() == 4);
-	CHECK(plan.rows[2].kind == RowKind::nested_model);
-	CHECK(plan.rows[2].state == RowState::nested_model);
-	CHECK(plan.rows[2].name == "Units\\Spark.mdl");
-	CHECK(plan.rows[3].name == "..\\Birth.mdl");
-	for (const std::size_t i : { 2, 3 }) {
-		CHECK_FALSE(plan.rows[i].copy);
-		CHECK(plan.rows[i].target.empty());
-	}
-	CHECK_FALSE(world.asked.contains("units\\spark.mdl"));
+	// The writer puts the attachments before the emitters.
+	CHECK(plan.rows[2].kind == RowKind::child_model);
+	CHECK(plan.rows[2].state == RowState::bad_path);
+	CHECK(plan.rows[2].name == "..\\Birth.mdl");
+	CHECK_FALSE(plan.rows[2].copy);
+	CHECK(plan.rows[2].target.empty());
+	CHECK(plan.rows[2].uses == std::vector<EntryRef> { { 0, 0, NamedBy::attachment } });
+	CHECK(plan.rows[3].kind == RowKind::child_model);
+	CHECK(plan.rows[3].state == RowState::will_copy);
+	CHECK(plan.rows[3].name == "Units\\Spark.mdl");
+	CHECK(plan.rows[3].target == "Units\\Spark.mdx");
+	CHECK(plan.rows[3].uses == std::vector<EntryRef> { { 0, 1, NamedBy::emitter }, { 0, 3, NamedBy::emitter } });
+	CHECK(plan.files_to_copy == 2);
+	CHECK(written_model(plan) == request.model_bytes);
 }
 
 TEST_CASE("import plan: size limits") {
@@ -1292,4 +1302,785 @@ TEST_CASE("import plan: planning time with an installed game (HIVEWE_BODY_CHECK_
 			MESSAGE(what << ", run " << run << ": " << elapsed.count() << " ms, " << plan->files_to_copy << " files to copy");
 		}
 	}
+}
+
+// Asana 1220986694091496: the models that particle emitters and attachments name are imported with the model.
+
+namespace {
+	/// One emitter, attachment or popcorn path of a model.
+	struct Named {
+		NamedBy by;
+		std::string path;
+		std::uint32_t flags;
+	};
+
+	Named emits(std::string path, const std::uint32_t flags = 0x9000) {
+		return { NamedBy::emitter, std::move(path), flags };
+	}
+
+	Named attaches(std::string path, const std::uint32_t flags = 0x800) {
+		return { NamedBy::attachment, std::move(path), flags };
+	}
+
+	Named pops(std::string path) {
+		return { NamedBy::popcorn, std::move(path), 0x1000 };
+	}
+
+	/// A model with one chunk for each reference, so they are in the file in the order given.
+	Bytes model_calling(const std::vector<Named>& references, const std::vector<std::string>& textures = {}) {
+		Bytes out = model_naming(textures);
+		std::uint32_t id = 0;
+		for (const Named& reference : references) {
+			const bool attachment = reference.by == NamedBy::attachment;
+			const bool emitter = reference.by == NamedBy::emitter;
+			const std::size_t before = emitter ? 16 : attachment ? 0 : 32;
+			const std::size_t field = attachment ? 256 : 260;
+			const std::size_t after = reference.by == NamedBy::popcorn ? 260 : 8;
+			REQUIRE(reference.path.size() <= field);
+
+			Bytes entry;
+			push_u32(entry, static_cast<std::uint32_t>(4 + 96 + before + field + after));
+			push_u32(entry, 96);
+			entry.resize(entry.size() + 80, 0); // the node's name
+			push_u32(entry, id++);
+			push_u32(entry, 0xFFFFFFFF); // no parent
+			push_u32(entry, reference.flags);
+			entry.resize(entry.size() + before, 0);
+			entry.insert(entry.end(), reference.path.begin(), reference.path.end());
+			entry.resize(entry.size() + field - reference.path.size() + after, 0);
+			push_chunk(out, attachment ? "ATCH" : emitter ? "PREM" : "CORN", entry);
+		}
+		return out;
+	}
+
+	std::vector<std::string> paths_in(const Bytes& model) {
+		const auto references = mdx::scan_model_references(model);
+		REQUIRE(references.has_value());
+		std::vector<std::string> paths;
+		for (const mdx::RawModelReference& reference : *references) {
+			paths.push_back(reference.name_bytes);
+		}
+		return paths;
+	}
+
+	Bytes written(const ImportRow& row) {
+		REQUIRE(row.source.has_value());
+		const Bytes bytes = row.source->read().value();
+		// What the executor checks before it writes.
+		CHECK(row.source->size == bytes.size());
+		CHECK(row.source->hash == model_import::content_hash(bytes));
+		return bytes;
+	}
+
+	std::vector<std::string> keys_of(const ImportPlan& plan) {
+		std::vector<std::string> keys;
+		for (const ImportRow& row : plan.rows) {
+			keys.push_back(row.key);
+		}
+		return keys;
+	}
+
+	std::vector<const ImportRow*> listed_in(const ImportPlan& plan) {
+		std::vector<const ImportRow*> rows;
+		for (const ImportRow& row : plan.rows) {
+			if (row.kind == RowKind::nested_model) {
+				CHECK(row.state == RowState::nested_model);
+				CHECK_FALSE(row.copy);
+				CHECK(row.target.empty());
+				CHECK_FALSE(row.source.has_value());
+				CHECK_FALSE(row.note.empty());
+				rows.push_back(&row);
+			}
+		}
+		return rows;
+	}
+}
+
+TEST_CASE("import plan: the destination a child model path stands for") {
+	const std::vector<std::pair<std::string, std::optional<std::string>>> cases = {
+		{ "A\\B.mdl", "A\\B.mdx" },
+		{ ".\\x.MDL", "x.mdx" },
+		{ "./x.mdx", "x.mdx" },
+		{ "a/b.mdx", "a\\b.mdx" },
+		{ "a/B.MDX", "a\\B.mdx" },
+		{ "a.b\\c.d.mdl", "a.b\\c.d.mdx" },
+		// Only one leading dot folder is dropped, and nothing here says that a result may be written.
+		{ ".\\.\\x.mdl", ".\\x.mdx" },
+		{ "..\\x.mdl", "..\\x.mdx" },
+		{ "C:\\x.mdl", "C:\\x.mdx" },
+		{ "x.tga", std::nullopt },
+		{ "x", std::nullopt },
+		{ "x.mdlx", std::nullopt },
+		{ "x.mdl ", std::nullopt },
+		{ "a.mdl\\x", std::nullopt },
+		{ ".mdl", std::nullopt },
+		{ "a\\.mdx", std::nullopt },
+		{ "", std::nullopt },
+	};
+	for (const auto& [stored, expected] : cases) {
+		CAPTURE(stored);
+		CHECK(model_import::child_model_destination(stored) == expected);
+	}
+}
+
+TEST_CASE("import plan: child models and their textures are copied as they are, in the order they are found") {
+	World world;
+	const Bytes spark = model_calling({ attaches("Deep.mdl") }, { "spark.blp" });
+	const Bytes deep = model_calling({}, { "deep.blp" });
+	const Bytes birth = model_calling({}, { "birth.blp" });
+	world.folder = { { "fx\\spark.mdx", spark },		   { "deep.mdx", deep },			{ "birth.mdx", birth },
+					 { "root.blp", blp("root") },		   { "spark.blp", blp("spark") },	{ "deep.blp", blp("deep") },
+					 { "birth.blp", blp("birth") } };
+	const ImportRequest request = world.request(model_calling({ emits("fx\\Spark.mdl"), attaches("Birth.MDL") }, { "root.blp" }));
+	const ImportPlan plan = world.plan(request);
+
+	CHECK(
+		keys_of(plan)
+		== std::vector<std::string> { "war3mapimported\\effect.mdx", "root.blp", "fx\\spark.mdx", "spark.blp", "deep.mdx", "deep.blp",
+									  "birth.mdx", "birth.blp" }
+	);
+	CHECK(plan.files_to_copy == 8);
+	for (const ImportRow& row : plan.rows) {
+		CAPTURE(row.key);
+		CHECK(row.state == RowState::will_copy);
+		CHECK(row.copy);
+	}
+	CHECK(plan.rows[2].kind == RowKind::child_model);
+	CHECK(plan.rows[2].name == "fx\\Spark.mdl");
+	CHECK(plan.rows[2].target == "fx\\Spark.mdx");
+	CHECK(plan.rows[2].uses == std::vector<EntryRef> { { 0, 0, NamedBy::emitter } });
+	CHECK(plan.rows[3].kind == RowKind::texture);
+	CHECK(plan.rows[3].uses == std::vector<EntryRef> { { 2, 0, NamedBy::texture } });
+	CHECK(plan.rows[4].uses == std::vector<EntryRef> { { 2, 0, NamedBy::attachment } });
+	CHECK(plan.rows[6].uses == std::vector<EntryRef> { { 0, 1, NamedBy::attachment } });
+	CHECK(plan.object_model_path == "war3mapImported\\effect.mdx");
+	// Stored .mdl names of unrenamed files stay.
+	CHECK(written_model(plan) == request.model_bytes);
+	CHECK(written(plan.rows[2]) == spark);
+	CHECK(written(plan.rows[4]) == deep);
+	CHECK(written(plan.rows[6]) == birth);
+	CHECK(plan.bytes_to_copy
+		== std::accumulate(plan.rows.begin(), plan.rows.end(), std::uint64_t { 0 }, [](const std::uint64_t sum, const ImportRow& row) {
+			   return sum + row.source->size;
+		   }));
+
+	// The total limit counts them.
+	ImportRequest limited = request;
+	limited.limits.total = plan.bytes_to_copy;
+	CHECK(model_import::plan_import(limited, world.lookup()).has_value());
+	limited.limits.total--;
+	CHECK_FALSE(model_import::plan_import(limited, world.lookup()).has_value());
+}
+
+TEST_CASE("import plan: child models are followed four levels down") {
+	World world;
+	for (int level = 1; level <= 5; level++) {
+		world.folder[std::format("c{}.mdx", level)] =
+			model_calling({ attaches(std::format("c{}.mdl", level + 1)) }, { std::format("t{}.blp", level) });
+	}
+	ImportRequest request = world.request(model_calling({ attaches("c1.mdl") }));
+	CHECK(request.limits.child_depth == 4);
+	ImportPlan plan = world.plan(request);
+	for (int level = 1; level <= 4; level++) {
+		CHECK(row_of(plan, std::format("c{}.mdx", level)).state == RowState::will_copy);
+	}
+	CHECK(plan.files_to_copy == 5);
+	auto listed = listed_in(plan);
+	REQUIRE(listed.size() == 1);
+	CHECK(listed[0] == &plan.rows.back());
+	CHECK(listed[0]->name == "c5.mdl");
+	CHECK(listed[0]->note.starts_with("Too deep"));
+	CHECK_FALSE(world.asked.contains("c5.mdx"));
+	CHECK_FALSE(std::ranges::contains(keys_of(plan), "t5.blp"));
+	CHECK(written(row_of(plan, "c4.mdx")) == world.folder["c4.mdx"]);
+
+	request.limits.child_depth = 1;
+	plan = world.plan(request);
+	CHECK(plan.files_to_copy == 2);
+	listed = listed_in(plan);
+	REQUIRE(listed.size() == 1);
+	CHECK(listed[0]->name == "c2.mdl");
+
+	request.limits.child_depth = 0;
+	plan = world.plan(request);
+	CHECK(plan.files_to_copy == 1);
+	REQUIRE(listed_in(plan).size() == 1);
+}
+
+TEST_CASE("import plan: at most 64 child models") {
+	World world;
+	std::vector<Named> references;
+	for (int i = 0; i < 65; i++) {
+		world.folder[std::format("c{}.mdx", i)] = model_calling({});
+		references.push_back(attaches(std::format("c{}.mdl", i)));
+	}
+	// Known models are still followed after the cap, and a capped one named again is the same row.
+	references.push_back(emits("C0.mdx"));
+	references.push_back(emits("c64.mdx"));
+	references.push_back(emits("..\\bad.mdl"));
+	const ImportRequest request = world.request(model_calling(references));
+	CHECK(request.limits.child_models == 64);
+	const ImportPlan plan = world.plan(request);
+
+	CHECK(std::ranges::count(plan.rows, RowKind::child_model, &ImportRow::kind) == 64);
+	CHECK(plan.files_to_copy == 65);
+	CHECK(row_of(plan, "c0.mdx").uses == std::vector<EntryRef> { { 0, 0, NamedBy::attachment }, { 0, 65, NamedBy::emitter } });
+	const auto listed = listed_in(plan);
+	REQUIRE(listed.size() == 2);
+	CHECK(listed[0]->name == "c64.mdl");
+	CHECK(listed[0]->note.starts_with("More than 64 models"));
+	CHECK(listed[0]->uses == std::vector<EntryRef> { { 0, 64, NamedBy::attachment }, { 0, 66, NamedBy::emitter } });
+	CHECK(listed[1]->name == "..\\bad.mdl");
+	CHECK_FALSE(world.asked.contains("c64.mdx"));
+}
+
+TEST_CASE("import plan: a reference back to a model that leads there is kept as stored") {
+	World world;
+	const Bytes a = model_calling({ attaches("b.mdl") });
+	const Bytes b = model_calling({ attaches("A.mdl"), emits("b.mdl"), attaches("a.mdx"), attaches("war3mapImported\\Effect.mdl") });
+	world.folder = { { "a.mdx", a }, { "b.mdx", b } };
+	ImportRequest request = world.request(model_calling({ attaches("a.mdl"), emits("war3mapImported\\effect.mdl") }));
+	ImportPlan plan = world.plan(request);
+
+	CHECK(plan.files_to_copy == 3);
+	CHECK(written_model(plan) == request.model_bytes);
+	CHECK(written(row_of(plan, "a.mdx")) == a);
+	CHECK(written(row_of(plan, "b.mdx")) == b);
+	auto listed = listed_in(plan);
+	// b to a (named twice), b to itself, b to the imported model and the imported model to itself.
+	REQUIRE(listed.size() == 4);
+	CHECK(listed[0]->name == "A.mdl");
+	CHECK(listed[0]->note == "Refers back to a.mdx, which names it: the reference is kept as stored.");
+	CHECK(listed[0]->uses == std::vector<EntryRef> { { 2, 0, NamedBy::attachment }, { 2, 2, NamedBy::attachment } });
+	CHECK(listed[1]->note == "Refers back to b.mdx, which names it: the reference is kept as stored.");
+	CHECK(listed[2]->note == "Refers back to effect.mdx, which names it: the reference is kept as stored.");
+	CHECK(listed[3]->uses == std::vector<EntryRef> { { 0, 1, NamedBy::emitter } });
+
+	// Renames of the models referred back to do not reach those references.
+	world.map = { { "a.mdx", bytes_of("the map's a") }, { "war3mapimported\\effect.mdx", bytes_of("the map's effect") } };
+	plan = world.plan(request);
+	CHECK(row_of(plan, "a.mdx").target == "a_2.mdx");
+	CHECK(plan.object_model_path == "war3mapImported\\effect_2.mdx");
+	CHECK(paths_in(written_model(plan)) == std::vector<std::string> { "a_2.mdl", "war3mapImported\\effect.mdl" });
+	CHECK(written(row_of(plan, "b.mdx")) == b);
+	CHECK(written(row_of(plan, "a.mdx")) == a);
+
+	// The name of the imported file is another file at the top of the map folder, with its own reference to itself.
+	const Bytes own = model_calling({ attaches("effect.mdl") });
+	world.map.clear();
+	world.folder = { { "effect.mdx", own } };
+	plan = world.plan(world.request(own));
+	CHECK(plan.files_to_copy == 2);
+	CHECK(row_of(plan, "effect.mdx").kind == RowKind::child_model);
+	CHECK(row_of(plan, "effect.mdx").target == "effect.mdx");
+	CHECK(listed_in(plan).size() == 1);
+}
+
+TEST_CASE("import plan: a child model several models name is one row and every one of them gets its new name") {
+	World world;
+	world.folder = { { "a.mdx", model_calling({ emits("Fx\\Shared.MDL") }) },
+					 { "b.mdx", model_calling({ attaches("fx/shared.mdx") }) },
+					 { "fx\\shared.mdx", model_calling({}, { "s.blp" }) },
+					 { "s.blp", blp() } };
+	world.map = { { "fx\\shared.mdx", bytes_of("the map's") } };
+	ImportRequest request = world.request(model_calling({ attaches("a.mdl"), attaches("b.mdl"), emits(".\\FX\\SHARED.mdl") }));
+
+	ImportPlan plan = world.plan(request);
+	CHECK(
+		keys_of(plan)
+		== std::vector<std::string> { "war3mapimported\\effect.mdx", "a.mdx", "fx\\shared.mdx", "s.blp", "b.mdx" }
+	);
+	const ImportRow& shared = plan.rows[2];
+	CHECK(shared.state == RowState::other_file);
+	CHECK(shared.action == RowAction::rename);
+	CHECK(shared.target == "Fx\\Shared_2.mdx");
+	CHECK(
+		shared.uses
+		== std::vector<EntryRef> { { 1, 0, NamedBy::emitter }, { 4, 0, NamedBy::attachment }, { 0, 2, NamedBy::emitter } }
+	);
+	// Each keeps the extension it stored.
+	CHECK(paths_in(written(plan.rows[1])) == std::vector<std::string> { "Fx\\Shared_2.MDL" });
+	CHECK(paths_in(written(plan.rows[4])) == std::vector<std::string> { "Fx\\Shared_2.mdx" });
+	CHECK(paths_in(written_model(plan)) == std::vector<std::string> { "a.mdl", "b.mdl", "Fx\\Shared_2.mdl" });
+	CHECK(plan.files_to_copy == 5);
+
+	for (const RowAction action : { RowAction::replace, RowAction::skip }) {
+		request.actions["fx\\shared.mdx"] = action;
+		plan = world.plan(request);
+		CHECK(plan.rows[2].action == action);
+		CHECK(plan.rows[2].target == "Fx\\Shared.mdx");
+		CHECK(plan.rows[2].copy == (action == RowAction::replace));
+		CHECK(written(plan.rows[1]) == world.folder["a.mdx"]);
+		CHECK(written(plan.rows[4]) == world.folder["b.mdx"]);
+		// The leading dot folder goes all the same.
+		CHECK(paths_in(written_model(plan)) == std::vector<std::string> { "a.mdl", "b.mdl", "Fx\\Shared.mdl" });
+	}
+}
+
+TEST_CASE("import plan: a child model the map has is kept, or renamed, replaced or skipped") {
+	World world;
+	const Bytes x = model_calling({}, { "x.blp" });
+	world.folder = { { "x.mdx", x }, { "x.blp", blp() } };
+	world.map = { { "x.mdx", x } };
+	// x_2.mdl names nothing anywhere, but a copy under that name would answer it.
+	ImportRequest request = world.request(model_calling({ attaches("x.mdl"), attaches("x_2.mdl") }));
+
+	ImportPlan plan = world.plan(request);
+	CHECK(row_of(plan, "x.mdx").state == RowState::same_in_map);
+	CHECK(row_of(plan, "x.mdx").target == "x.mdx");
+	CHECK_FALSE(row_of(plan, "x.mdx").copy);
+	CHECK(row_of(plan, "x_2.mdx").state == RowState::missing);
+	CHECK(written_model(plan) == request.model_bytes);
+
+	world.map["x.mdx"] = bytes_of("the map's");
+	plan = world.plan(request);
+	CHECK(row_of(plan, "x.mdx").state == RowState::other_file);
+	CHECK(row_of(plan, "x.mdx").action == RowAction::rename);
+	CHECK(row_of(plan, "x.mdx").target == "x_3.mdx");
+	CHECK(row_of(plan, "x.mdx").copy);
+	CHECK(paths_in(written_model(plan)) == std::vector<std::string> { "x_3.mdl", "x_2.mdl" });
+	CHECK(written(row_of(plan, "x.mdx")) == x);
+
+	request.actions["x.mdx"] = RowAction::replace;
+	plan = world.plan(request);
+	CHECK(row_of(plan, "x.mdx").target == "x.mdx");
+	CHECK(row_of(plan, "x.mdx").copy);
+	CHECK(written_model(plan) == request.model_bytes);
+
+	request.actions["x.mdx"] = RowAction::skip;
+	plan = world.plan(request);
+	CHECK(row_of(plan, "x.mdx").target == "x.mdx");
+	CHECK_FALSE(row_of(plan, "x.mdx").copy);
+	CHECK(written_model(plan) == request.model_bytes);
+	// Its textures are decided all the same.
+	CHECK(row_of(plan, "x.blp").copy);
+
+	// Imported again, the earlier copies answer.
+	request.actions.clear();
+	const ImportPlan first = world.plan(request);
+	world.apply(first);
+	plan = world.plan(request);
+	CHECK(plan.files_to_copy == 0);
+	CHECK(plan.rows[0].state == RowState::same_in_map);
+	CHECK(row_of(plan, "x.mdx").target == "x_3.mdx");
+	CHECK(written_model(plan) == written_model(first));
+}
+
+TEST_CASE("import plan: a child model in the folder and in the game is compared in the SD and the HD view") {
+	World world;
+	const Bytes child = model_calling({});
+	world.folder = { { "units\\x.mdx", child } };
+	const ImportRequest request = world.request(model_calling({ attaches("Units\\X.mdl") }));
+	const auto row = [&] {
+		const ImportPlan plan = world.plan(request);
+		return std::pair(row_of(plan, "units\\x.mdx"), written_model(plan));
+	};
+
+	world.sd["units\\x.mdx"] = child;
+	{
+		const auto [found, root] = row();
+		CHECK(found.state == RowState::same_as_game);
+		CHECK(found.target == "Units\\X.mdx");
+		CHECK_FALSE(found.copy);
+		CHECK(root == request.model_bytes);
+	}
+	world.hd["units\\x.mdx"] = bytes_of("the HD model");
+	{
+		const auto [found, root] = row();
+		CHECK(found.state == RowState::differs_from_game);
+		CHECK(found.target == "Units\\X_2.mdx");
+		CHECK(found.copy);
+		CHECK(paths_in(root) == std::vector<std::string> { "Units\\X_2.mdl" });
+	}
+	// The game has the stem only as .mdl, which the same path reaches.
+	world.hd.clear();
+	world.sd = { { "units\\x.mdl", bytes_of("a text model") } };
+	{
+		const auto [found, root] = row();
+		CHECK(found.state == RowState::differs_from_game);
+		CHECK(paths_in(root) == std::vector<std::string> { "Units\\X_2.mdl" });
+	}
+
+	// No new name fits: nothing is copied and the reference stays.
+	const std::string stem(96, 'n');
+	world.folder = { { stem + ".mdx", child } };
+	world.sd = { { stem + ".mdx", bytes_of("the game's") } };
+	const ImportRequest longest = world.request(model_calling({ attaches(stem + ".mdl") }));
+	const ImportPlan plan = world.plan(longest);
+	const ImportRow& found = row_of(plan, stem + ".mdx");
+	CHECK(found.state == RowState::differs_from_game);
+	CHECK_FALSE(found.copy);
+	CHECK(found.target.empty());
+	CHECK_FALSE(found.note.empty());
+	CHECK(written_model(plan) == longest.model_bytes);
+}
+
+TEST_CASE("import plan: child models that are not in the model folder are not walked or patched") {
+	World world;
+	const Bytes walked = model_calling({ attaches("never.mdl") }, { "never.blp" });
+	world.map = { { "in_map.mdx", walked } };
+	world.sd = { { "stock.mdx", walked } };
+	world.hd = { { "text.mdl", bytes_of("a text model") } };
+	world.folder = { { "onlytext.mdl", bytes_of("a text model") }, { "sub\\beside.mdx", walked } };
+	ImportRequest request = world.request(model_calling(
+		{ attaches(".\\In_Map.mdl"), emits("Stock.mdl"), attaches("text.mdl"), attaches("nowhere.mdl"), attaches("onlytext.mdl"),
+		  attaches("war3mapImported\\beside.mdx"), emits("image.tga"), attaches("noextension") }
+	));
+	ImportPlan plan = world.plan(request);
+
+	REQUIRE(plan.rows.size() == 9);
+	CHECK(plan.files_to_copy == 1);
+	CHECK(written_model(plan) == request.model_bytes);
+	CHECK(row_of(plan, "in_map.mdx").state == RowState::in_map);
+	CHECK(row_of(plan, "in_map.mdx").target == "In_Map.mdx");
+	CHECK(row_of(plan, "stock.mdx").state == RowState::game_file);
+	CHECK(row_of(plan, "text.mdx").state == RowState::game_file);
+	CHECK(row_of(plan, "nowhere.mdx").state == RowState::missing);
+	CHECK_FALSE(row_of(plan, "nowhere.mdx").note.contains("Only .mdx"));
+	CHECK(row_of(plan, "onlytext.mdx").state == RowState::missing);
+	CHECK(row_of(plan, "onlytext.mdx").note.starts_with("Only .mdx is imported"));
+	// Exactly that path: a file of the same name elsewhere in the folder does not count.
+	CHECK(row_of(plan, "war3mapimported\\beside.mdx").state == RowState::missing);
+	CHECK(row_of(plan, "image.tga").state == RowState::not_supported);
+	CHECK(row_of(plan, "noextension").state == RowState::not_supported);
+	CHECK_FALSE(world.asked.contains("image.tga"));
+	CHECK_FALSE(world.asked.contains("noextension"));
+	for (const ImportRow& row : plan.rows) {
+		if (row.kind == RowKind::child_model) {
+			CHECK_FALSE(row.copy);
+			CHECK_FALSE(row.source.has_value());
+		}
+	}
+
+	// A model in memory has no folder: the same, without the note about its .mdl.
+	request.origin = Origin::memory;
+	request.source = {};
+	plan = world.plan(request);
+	CHECK(row_of(plan, "in_map.mdx").state == RowState::in_map);
+	CHECK(row_of(plan, "stock.mdx").state == RowState::game_file);
+	CHECK(row_of(plan, "onlytext.mdx").state == RowState::missing);
+	CHECK_FALSE(row_of(plan, "onlytext.mdx").note.contains("Only .mdx"));
+	CHECK(plan.files_to_copy == 1);
+
+	// A map or game model is already there, with whatever it names.
+	for (const Origin origin : { Origin::map, Origin::game }) {
+		request.origin = origin;
+		request.existing_path = "x.mdx";
+		world.asked.clear();
+		CHECK(world.plan(request).rows.empty());
+		CHECK(world.asked.empty());
+	}
+}
+
+TEST_CASE("import plan: a texture a model and its child share is one row, patched in both") {
+	World world;
+	world.folder = { { "c.mdx", model_calling({}, { "shared.BLP", "./shared.blp" }) }, { "shared.blp", blp("mine") } };
+	world.sd = { { "shared.blp", blp("the game's") } };
+	const ImportRequest request = world.request(model_calling({ attaches("c.mdl") }, { "Shared.blp" }));
+	const ImportPlan plan = world.plan(request);
+
+	CHECK(keys_of(plan) == std::vector<std::string> { "war3mapimported\\effect.mdx", "shared.blp", "c.mdx" });
+	CHECK(plan.rows[1].target == "Shared_2.blp");
+	CHECK(plan.rows[1].uses == std::vector<EntryRef> { { 0, 0 }, { 2, 0 }, { 2, 1 } });
+	CHECK(names_in(written_model(plan)) == std::vector<std::string> { "Shared_2.blp" });
+	CHECK(names_in(written(plan.rows[2])) == std::vector<std::string> { "Shared_2.blp", "Shared_2.blp" });
+	CHECK(plan.files_to_copy == 3);
+}
+
+TEST_CASE("import plan: a renamed grandchild changes the child, which can then need a new name too") {
+	World world;
+	const Bytes child = model_calling({ emits("grand.mdl") });
+	const Bytes grand = model_calling({}, { "g.blp" });
+	world.folder = { { "child.mdx", child }, { "grand.mdx", grand }, { "g.blp", blp("mine") } };
+	// The map's child is exactly the folder's: it differs only once the grandchild has another name.
+	world.map = { { "child.mdx", child }, { "grand.mdx", grand }, { "g.blp", blp("theirs") } };
+	const ImportRequest request = world.request(model_calling({ attaches("child.mdl") }));
+	const ImportPlan plan = world.plan(request);
+
+	CHECK(row_of(plan, "g.blp").target == "g_2.blp");
+	CHECK(row_of(plan, "grand.mdx").target == "grand_2.mdx");
+	CHECK(row_of(plan, "child.mdx").target == "child_2.mdx");
+	CHECK(names_in(written(row_of(plan, "grand.mdx"))) == std::vector<std::string> { "g_2.blp" });
+	CHECK(paths_in(written(row_of(plan, "child.mdx"))) == std::vector<std::string> { "grand_2.mdl" });
+	CHECK(paths_in(written_model(plan)) == std::vector<std::string> { "child_2.mdl" });
+	CHECK(plan.files_to_copy == 4);
+
+	world.apply(plan);
+	const ImportPlan again = world.plan(request);
+	CHECK(again.files_to_copy == 0);
+	CHECK(row_of(again, "child.mdx").target == "child_2.mdx");
+}
+
+TEST_CASE("import plan: an edit of a grandchild on disk makes a different plan") {
+	const ScratchFolder effect("grandchild");
+	const ScratchFolder map("grandchild_map");
+	effect.write("child.mdx", model_calling({ emits("sub\\grand.mdl") }));
+	Bytes grand = model_calling({ attaches("none.mdl") });
+	effect.write("sub\\grand.mdx", grand);
+	const Hierarchy game;
+	ImportRequest request;
+	request.model_name = "m.mdx";
+	request.model_bytes = model_calling({ attaches("child.mdl") });
+	request.source = model_import::folder_file_source(effect.root);
+	const auto plan = [&] {
+		return model_import::plan_import(request, model_import::hierarchy_lookup(map.root, game));
+	};
+
+	const auto first = plan();
+	REQUIRE(first.has_value());
+	CHECK(first->files_to_copy == 3);
+	CHECK(model_import::same_plan(first, plan()));
+	// The attachment's id: the same size, another file.
+	grand.back() ^= 1;
+	effect.write("sub\\grand.mdx", grand);
+	CHECK_FALSE(model_import::same_plan(first, plan()));
+}
+
+TEST_CASE("import plan: hostile child model names are bad paths and are never looked up") {
+	const std::vector<std::string> names = {
+		"..\\..\\shared\\glow.mdl",
+		"../evil.mdl",
+		"C:\\Windows\\evil.mdl",
+		"\\\\server\\share\\evil.mdl",
+		"\\evil.mdl",
+		".\\..\\other.mdl",
+		".\\.\\evil.mdl",
+		".\\",
+		"CON.mdl",
+		"WAR3MA~1.W3I",
+		"war3map.w3i",
+		"war3map.mdl",
+		"scripts\\war3map.lua",
+		"(listfile)",
+		"x.mdl:stream",
+		"_hd.w3mod\\x.mdl",
+		std::string(255, 'a') + ".mdl",
+		"\xC3\xB6.mdl",
+		"\xF6.mdl",
+		// Names without an end.
+		std::string(260, 'b'),
+	};
+	World world;
+	std::vector<Named> references;
+	// Even if the folder, the map and the game all answered to them.
+	for (const std::string& name : names) {
+		references.push_back(emits(name));
+		world.folder[name] = model_calling({});
+		world.map[name] = bytes_of("map");
+		world.sd[name] = bytes_of("game");
+	}
+	references.push_back(attaches(std::string(252, 'c') + ".mdl"));
+	ImportRequest request = world.request(model_calling(references));
+	int finds = 0;
+	request.source.find = [&](const map_import::MapPath&) -> std::expected<std::optional<ImportFile>, std::string> {
+		finds++;
+		return std::optional(World::file(model_calling({})));
+	};
+	const ImportPlan plan = world.plan(request);
+
+	REQUIRE(plan.rows.size() == references.size() + 1);
+	for (std::size_t i = 1; i < plan.rows.size(); i++) {
+		const ImportRow& row = plan.rows[i];
+		CAPTURE(row.name);
+		CHECK(row.kind == RowKind::child_model);
+		CHECK(row.state == RowState::bad_path);
+		CHECK_FALSE(row.copy);
+		CHECK(row.target.empty());
+		CHECK_FALSE(row.source.has_value());
+		CHECK_FALSE(row.note.empty());
+	}
+	CHECK(finds == 0);
+	CHECK(plan.files_to_copy == 1);
+	CHECK(written_model(plan) == request.model_bytes);
+	CHECK(world.asked == std::set<std::string> { "war3mapimported\\effect.mdl", "war3mapimported\\effect.mdx" });
+}
+
+TEST_CASE("import plan: a damaged child model is not copied and does not stop the import") {
+	// The reference has a leading dot folder, which only a child that is copied loses.
+	const Bytes root = model_calling({ attaches(".\\c.mdl") });
+	const Bytes child = model_calling({ attaches("g.mdl"), emits("e.mdl") }, { "c.blp" });
+	World world;
+	const ImportRequest request = world.request(root);
+	const auto check_unreadable = [&](const Bytes& damaged) {
+		world.folder = { { "c.mdx", damaged }, { "c.blp", blp() } };
+		world.asked.clear();
+		const ImportPlan plan = world.plan(request);
+		REQUIRE(plan.rows.size() == 2);
+		const ImportRow& row = plan.rows[1];
+		CHECK(row.state == RowState::unreadable);
+		CHECK(row.note.starts_with("The model cannot be read: "));
+		CHECK_FALSE(row.copy);
+		CHECK(row.target.empty());
+		CHECK_FALSE(row.source.has_value());
+		CHECK(plan.files_to_copy == 1);
+		CHECK(written_model(plan) == root);
+		CHECK_FALSE(world.asked.contains("c.mdx"));
+	};
+
+	std::size_t whole = 0;
+	for (std::size_t length = 0; length <= child.size(); length++) {
+		CAPTURE(length);
+		const Bytes cut(child.begin(), child.begin() + length);
+		if (mdx::scan_textures(cut).has_value() && mdx::scan_model_references(cut).has_value()) {
+			// A cut between two chunks is still a model.
+			world.folder = { { "c.mdx", cut } };
+			CHECK(row_of(world.plan(request), "c.mdx").state == RowState::will_copy);
+			whole++;
+		} else {
+			check_unreadable(cut);
+		}
+	}
+	// After the magic, VERS, TEXS and each reference.
+	CHECK(whole == 5);
+
+	Bytes wrong_magic = child;
+	wrong_magic[0] = 'X';
+	check_unreadable(wrong_magic);
+
+	Bytes broken_emitter = model_calling({});
+	push_chunk(broken_emitter, "PREM", Bytes(8, 0x7F));
+	check_unreadable(broken_emitter);
+
+	Bytes broken_textures = bytes_of("MDLX");
+	push_chunk(broken_textures, "TEXS", Bytes(267, 0));
+	check_unreadable(broken_textures);
+
+	// The scan refuses a node size the model reader does not look at.
+	Bytes small_node = model_calling({ attaches("g.mdl") });
+	const std::size_t node_size_at = model_calling({}).size() + 8 + 4;
+	small_node[node_size_at] = 0;
+	check_unreadable(small_node);
+
+	// And the reader reads on past an attachment that ends with its path, where the file ends.
+	Bytes no_id = model_calling({ attaches("g.mdl") });
+	no_id.resize(no_id.size() - 8);
+	const std::size_t chunk_at = model_calling({}).size();
+	no_id[chunk_at + 4] -= 8;
+	no_id[chunk_at + 8] -= 8;
+	REQUIRE(mdx::scan_model_references(no_id).has_value());
+	check_unreadable(no_id);
+}
+
+TEST_CASE("import plan: a child model that is too large, cannot be read or changes while planning") {
+	World world;
+	const Bytes root = model_calling({ attaches(".\\c.mdl") });
+	const Bytes child = model_calling({}, { "a.blp", "b.blp", "c.blp" });
+	REQUIRE(child.size() > root.size());
+	ImportRequest request = world.request(root);
+	int reads = 0;
+	std::uint64_t claimed = 0xFFFFFFFFull;
+	std::function<std::expected<Bytes, std::string>()> read = [&]() -> std::expected<Bytes, std::string> {
+		reads++;
+		return child;
+	};
+	request.source.find = [&](const map_import::MapPath& path) -> std::expected<std::optional<ImportFile>, std::string> {
+		if (path.key != "c.mdx") {
+			return std::optional<ImportFile>();
+		}
+		return std::optional(ImportFile { .size = claimed, .read = read });
+	};
+	const auto check_state = [&](const RowState state) {
+		const ImportPlan plan = world.plan(request);
+		const ImportRow& row = row_of(plan, "c.mdx");
+		CHECK(row.state == state);
+		CHECK_FALSE(row.copy);
+		CHECK(row.target.empty());
+		CHECK_FALSE(row.source.has_value());
+		CHECK_FALSE(row.note.empty());
+		CHECK(plan.rows[0].copy);
+		CHECK(written_model(plan) == root);
+	};
+
+	check_state(RowState::too_large);
+	CHECK(reads == 0);
+	// It grew after its size was taken.
+	request.limits.model = child.size() - 1;
+	claimed = 4;
+	check_state(RowState::too_large);
+	request.limits.model = child.size();
+	claimed = child.size();
+	CHECK(row_of(world.plan(request), "c.mdx").state == RowState::will_copy);
+
+	request.limits = {};
+	read = []() -> std::expected<Bytes, std::string> {
+		return std::unexpected("locked");
+	};
+	check_state(RowState::unreadable);
+
+	// Other bytes when it is read again to be patched.
+	int call = 0;
+	read = [&]() -> std::expected<Bytes, std::string> {
+		Bytes bytes = child;
+		if (++call % 2 == 0) {
+			bytes.back() ^= 1;
+		}
+		return bytes;
+	};
+	check_state(RowState::unreadable);
+
+	request.source.find = [](const map_import::MapPath&) -> std::expected<std::optional<ImportFile>, std::string> {
+		return std::unexpected("It is a link.");
+	};
+	check_state(RowState::bad_path);
+}
+
+TEST_CASE("import plan: a model whose reference paths cannot be scanned is imported without its child models") {
+	World world;
+	world.folder = { { "c.mdx", model_calling({}) }, { "x.blp", blp() } };
+	Bytes model = model_calling({ attaches("c.mdl") }, { "x.blp" });
+	// The node size, which the model reader does not look at.
+	model[model_calling({}, { "x.blp" }).size() + 8 + 4] = 0;
+	REQUIRE_FALSE(mdx::scan_model_references(model).has_value());
+	const ImportPlan plan = world.plan(world.request(model));
+
+	CHECK(keys_of(plan) == std::vector<std::string> { "war3mapimported\\effect.mdx", "x.blp", "(unreadable)" });
+	CHECK(plan.files_to_copy == 2);
+	CHECK(written_model(plan) == model);
+	const auto listed = listed_in(plan);
+	REQUIRE(listed.size() == 1);
+	CHECK(listed[0]->note == "The model's emitter and attachment paths cannot be read, so the models they name are not imported.");
+	CHECK(listed[0]->uses.empty());
+	CHECK_FALSE(world.asked.contains("c.mdx"));
+}
+
+TEST_CASE("import plan: images of emitters and popcorn effects are only listed") {
+	World world;
+	const Bytes child = model_calling({ pops("nested.pkfx") });
+	world.folder = { { "image.mdx", child }, { "both.mdx", child }, { "neither.mdx", model_calling({}) },
+					 { "attached.mdx", model_calling({}) }, { "a.pkfx", bytes_of("effect") } };
+	const ImportRequest request = world.request(model_calling({
+		emits("image.mdl", 0x10000),
+		emits("both.mdl", 0x18000),
+		emits("neither.mdl", 0x1000),
+		attaches("attached.mdl", 0x10000),
+		emits("Image.mdl", 0x10000),
+		pops("a.pkfx"),
+		pops("a.pkfx"),
+		pops(std::string(260, 'p')),
+		pops(""),
+		emits(""),
+		attaches(""),
+	}));
+	const ImportPlan plan = world.plan(request);
+
+	for (const char* key : { "both.mdx", "neither.mdx", "attached.mdx" }) {
+		CAPTURE(key);
+		CHECK(row_of(plan, key).state == RowState::will_copy);
+	}
+	CHECK(plan.files_to_copy == 4);
+	CHECK_FALSE(std::ranges::contains(keys_of(plan), "image.mdx"));
+	const auto listed = listed_in(plan);
+	REQUIRE(listed.size() == 5);
+	CHECK(listed[0]->name == "image.mdl");
+	CHECK(listed[0]->note == "The emitter shows an image, not a model.");
+	CHECK(listed[0]->uses == std::vector<EntryRef> { { 0, 0, NamedBy::emitter }, { 0, 4, NamedBy::emitter } });
+	// The one of the child called both.mdx, which is found before the rest of the model's own.
+	CHECK(listed[1]->path == "nested.pkfx");
+	CHECK(listed[1]->uses.front().by == NamedBy::popcorn);
+	CHECK(listed[2]->path == "a.pkfx");
+	CHECK(listed[3]->path == "a.pkfx");
+	CHECK(listed[4]->path == "(unreadable)");
+	CHECK(written_model(plan) == request.model_bytes);
+	CHECK_FALSE(world.asked.contains("a.pkfx"));
+	CHECK_FALSE(world.asked.contains("image.mdx"));
 }

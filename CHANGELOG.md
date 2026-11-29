@@ -170,10 +170,11 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 
 #### Model Import
 - **Import to Map copies a previewed model and its textures into the open map at once** — Use it from the Model Editor (Ctrl+I) or the Model Browser's right-click menu to check a file table first, then create a new doodad or destructible for the model or import the files only. The map must be saved in its own folder (not the bundled starting map), and for a model already in the game or the map nothing is copied.
+- **Import to Map brings along the models an effect loads** — Models that an imported model loads as particle emitters or attachments, including the ones those load in turn (up to 4 levels and 64 models), are now copied with their textures, so you do not have to track them down yourself. Missing, looping, too-deep or damaged ones are listed in the import window and the import still finishes.
 - **Import to Map does not silently overwrite or guess** — Name clashes with map files are renamed by default (you can choose Replace or Skip), and a model that differs from a game model at the same path is copied under a new name, never over the game model. A texture identical to a game file (even one stored under another extension) uses the game file, a different one is copied under a new name only this model uses, and missing or unsafe texture names are warned about and not copied.
 - **Import to Map checks again before it writes** — If files were edited since the list was shown, nothing is imported until you check the updated list and press Import again. A failed copy is undone and creates no object, and anything that cannot be undone is listed.
 - **Copy Script Path after an import** — It copies the model's path with doubled backslashes, ready to paste into a script string.
-- **Current limits of Import to Map** — Only `.mdx` models are imported, models that an effect loads itself (particle emitter models, attachments) are not imported yet, and the map changes cannot be undone.
+- **Current limits of Import to Map** — Only `.mdx` models are imported (a reference to an `.mdl` model is treated as the `.mdx` of the same name), popcorn emitter effect files are not imported, and the map changes cannot be undone.
 
 ---
 

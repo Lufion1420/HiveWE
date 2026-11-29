@@ -350,7 +350,35 @@ namespace {
 		return content;
 	}
 
-	ImportFileRow file_row(const ImportRow& row) {
+	/// "Named by Effect.mdx (attachment).": the models that name the file of a row and by what.
+	QString named_by(const ImportPlan& plan, const ImportRow& row) {
+		QStringList parents;
+		for (const model_import::EntryRef& use : row.uses) {
+			if (use.model_row >= plan.rows.size()) {
+				continue;
+			}
+			const QString by = use.by == model_import::NamedBy::emitter ? "particle emitter"
+				: use.by == model_import::NamedBy::attachment           ? "attachment"
+				: use.by == model_import::NamedBy::popcorn              ? "popcorn emitter"
+																		 : "texture";
+			const QString file = printable(plan.rows[use.model_row].path).section('\\', -1);
+			const QString parent = QString("%1 (%2)").arg(file, by);
+			if (!parents.contains(parent)) {
+				parents << parent;
+			}
+		}
+		if (parents.isEmpty()) {
+			return {};
+		}
+		constexpr qsizetype named = 3;
+		QString text = "Named by " + parents.mid(0, named).join(", ");
+		if (parents.size() > named) {
+			text += QString(" and %1 more").arg(parents.size() - named);
+		}
+		return text + ".";
+	}
+
+	ImportFileRow file_row(const ImportPlan& plan, const ImportRow& row) {
 		using Icon = ImportFileRow::Icon;
 		const QString own_source = row.kind == RowKind::model ? "Model" : "Model folder";
 
@@ -417,6 +445,15 @@ namespace {
 				set({}, "Not imported", Icon::warning);
 				break;
 		}
+		if (row.kind == RowKind::child_model || row.kind == RowKind::nested_model) {
+			QStringList sentences { named_by(plan, row), shown.detail };
+			sentences.removeAll(QString());
+			// The allowlist's reasons start in lower case.
+			if (!sentences.isEmpty()) {
+				sentences.back()[0] = sentences.back()[0].toUpper();
+			}
+			shown.detail = sentences.join(' ');
+		}
 		if (row.action) {
 			shown.action = *row.action == RowAction::rename ? ImportFileRow::Action::rename
 				: *row.action == RowAction::replace         ? ImportFileRow::Action::replace
@@ -430,7 +467,7 @@ namespace {
 		QList<ImportFileRow> rows;
 		if (session.plan) {
 			for (const ImportRow& row : session.plan->rows) {
-				rows.push_back(file_row(row));
+				rows.push_back(file_row(*session.plan, row));
 			}
 		}
 		return rows;
@@ -439,43 +476,59 @@ namespace {
 	/// The notes below the table and the footer, for a plan with files.
 	void describe_files(const ImportPlan& plan, const bool object, QList<ImportNote>& notes, QString& footer) {
 		using Kind = ImportNote::Kind;
-		std::size_t textures_renamed = 0, textures_skipped = 0, new_names = 0, no_name = 0, missing = 0, unusable = 0, bad_paths = 0;
-		std::size_t nested = 0, files = 0, resolved = 0, textures_copied = 0, plain_names = 0;
-		bool model_renamed = false, model_skipped = false, copies_new_name = false, model_new_name = false;
+		/// Of the rows below the model's own, textures and child models apart.
+		struct Counts {
+			std::size_t copied = 0, new_names = 0, no_name = 0, missing = 0, unusable = 0;
+		};
+		Counts textures, children;
+		std::size_t renamed = 0, skipped = 0, bad_paths = 0, listed = 0, files = 0, resolved = 0, plain_names = 0;
+		bool model_renamed = false, model_skipped = false, copies_new_name = false, copies_new_child = false, model_new_name = false;
 		QStringList replaced;
 		for (const ImportRow& row : plan.rows) {
 			const bool model = row.kind == RowKind::model;
+			const bool child = row.kind == RowKind::child_model;
 			if (row.kind == RowKind::nested_model) {
-				++nested;
+				++listed;
 				continue;
 			}
 			++files;
 			resolved += row.state == RowState::same_in_map || row.state == RowState::in_map || row.state == RowState::game_file
 				|| row.state == RowState::same_as_game;
-			if (!model && row.copy) {
-				++textures_copied;
-				plain_names += !row.target.contains('\\');
-				copies_new_name = copies_new_name || row.target != row.path;
+			if (!model) {
+				Counts& counts = child ? children : textures;
+				if (row.copy) {
+					++counts.copied;
+					plain_names += !row.target.contains('\\');
+					// A new name that the imported model itself was to be given.
+					if (row.target != row.path
+						&& std::ranges::any_of(row.uses, [](const model_import::EntryRef& use) { return use.model_row == 0; })) {
+						copies_new_name = true;
+						copies_new_child = copies_new_child || child;
+					}
+				}
+				counts.new_names += row.state == RowState::differs_from_game && row.copy;
+				counts.no_name += row.state == RowState::differs_from_game && row.target.empty();
+				counts.missing += row.state == RowState::missing;
+				counts.unusable += row.state == RowState::not_an_image || row.state == RowState::too_large
+					|| row.state == RowState::unreadable || row.state == RowState::not_supported;
 			}
 			if (row.action == RowAction::rename) {
 				model_renamed = model_renamed || model;
-				textures_renamed += !model;
+				// A model that is skipped is not changed to name the new file.
+				renamed += std::ranges::any_of(row.uses, [&](const model_import::EntryRef& use) {
+					return plan.rows[use.model_row].action != RowAction::skip;
+				});
 			} else if (row.action == RowAction::replace) {
 				replaced << printable(row.target);
 			} else if (row.action == RowAction::skip) {
 				model_skipped = model_skipped || model;
-				textures_skipped += !model;
+				skipped += !model;
 			}
-			new_names += !model && row.state == RowState::differs_from_game && row.copy;
 			model_new_name = model_new_name || (model && row.state == RowState::differs_from_game);
-			no_name += row.state == RowState::differs_from_game && row.target.empty();
-			missing += row.state == RowState::missing;
-			unusable += row.state == RowState::not_an_image || row.state == RowState::too_large || row.state == RowState::unreadable
-				|| row.state == RowState::not_supported;
 			bad_paths += row.state == RowState::bad_path;
 		}
 
-		if (textures_renamed > 0 && !model_skipped) {
+		if (renamed > 0) {
 			notes.push_back({ Kind::warning, "Rename: the model copy in the map is changed to name the new file. Your own files are not touched." });
 		} else if (model_renamed) {
 			notes.push_back({ Kind::warning, "Rename: the model is copied under the new name. Your own files are not touched." });
@@ -490,7 +543,7 @@ namespace {
 				breakable(QString("Replace: %1 %2 for everything in the map that already uses %3.")
 							  .arg(names, replaced.size() == 1 ? "changes" : "change", replaced.size() == 1 ? "it" : "them")) });
 		}
-		if (textures_skipped > 0) {
+		if (skipped > 0) {
 			notes.push_back({ Kind::warning, "Skip: the model uses the file the map already has, which may look different." });
 		}
 		if (model_skipped) {
@@ -498,40 +551,60 @@ namespace {
 				object ? "Skip: the object uses the model the map already has, which may look different."
 					   : "Skip: the model in the map stays as it is." });
 			if (copies_new_name) {
-				notes.push_back({ Kind::warning, "The model is not copied, so it does not use the textures copied under new names." });
+				notes.push_back({ Kind::warning,
+					QString("The model is not copied, so it does not use the %1 copied under new names.")
+						.arg(copies_new_child ? "files" : "textures") });
 			}
 		}
 		if (model_new_name) {
 			notes.push_back({ Kind::warning, "The game has another model at this path: this one is copied under a new name." });
 		}
-		if (new_names > 0) {
-			notes.push_back({ Kind::warning,
-				QString("%1 from the game's files of the same name: copied under new names only this model uses.")
-					.arg(new_names == 1 ? QString("1 texture differs") : QString("%1 textures differ").arg(new_names)) });
-		}
-		if (no_name > 0) {
+		const auto differ = [&](const std::size_t count, const QString& noun) {
+			if (count > 0) {
+				notes.push_back({ Kind::warning,
+					QString("%1 %2 from the game's files of the same name: copied under new names only this model uses.")
+						.arg(counted(count, noun), count == 1 ? "differs" : "differ") });
+			}
+		};
+		differ(textures.new_names, "texture");
+		differ(children.new_names, "child model");
+		if (textures.no_name > 0) {
 			notes.push_back({ Kind::error,
-				"No new name fits for " + counted(no_name, "texture") + ", so the model shows the game's file instead." });
+				"No new name fits for " + counted(textures.no_name, "texture") + ", so the model shows the game's file instead." });
 		}
-		if (missing > 0) {
+		if (children.no_name > 0) {
 			notes.push_back({ Kind::error,
-				counted(missing, "texture") + (missing == 1 ? " is missing. The model will show it untextured."
-															: " are missing. The model will show them untextured.") });
+				"No new name fits for " + counted(children.no_name, "child model") + ", so the game's file is used instead." });
 		}
-		if (unusable > 0) {
+		if (textures.missing > 0) {
 			notes.push_back({ Kind::error,
-				counted(unusable, "texture")
-					+ (unusable == 1 ? " cannot be used (see State) and is not copied." : " cannot be used (see State) and are not copied.") });
+				counted(textures.missing, "texture") + (textures.missing == 1 ? " is missing. The model will show it untextured."
+																			  : " are missing. The model will show them untextured.") });
 		}
-		if (nested > 0) {
-			notes.push_back({ Kind::warning, "Models named by this model are not imported." });
+		if (children.missing > 0) {
+			notes.push_back({ Kind::error,
+				counted(children.missing, "child model") + (children.missing == 1 ? " is missing. The model will not show it."
+																				  : " are missing. The model will not show them.") });
 		}
-		if (notes.isEmpty() && textures_copied > 0) {
-			QString note = "Textures go to the exact path the model names.";
-			if (plain_names == textures_copied) {
-				note += textures_copied == 1
-					? " This one is a plain file name, so it goes to the top of the map folder."
-					: QString(" These %1 are plain file names, so they go to the top of the map folder.").arg(textures_copied);
+		const auto unusable = [&](const std::size_t count, const QString& noun) {
+			if (count > 0) {
+				notes.push_back({ Kind::error,
+					counted(count, noun)
+						+ (count == 1 ? " cannot be used (see State) and is not copied." : " cannot be used (see State) and are not copied.") });
+			}
+		};
+		unusable(textures.unusable, "texture");
+		unusable(children.unusable, "child model");
+		if (listed > 0) {
+			notes.push_back({ Kind::warning, "Rows marked Not imported are only listed. Point at one to see why." });
+		}
+		if (const std::size_t below = textures.copied + children.copied; notes.isEmpty() && below > 0) {
+			QString note = children.copied == 0 ? "Textures go to the exact path the model names."
+				: textures.copied == 0          ? "Child models go to the exact path the models name."
+												 : "Textures and child models go to the exact path the models name.";
+			if (plain_names == below) {
+				note += below == 1 ? " This one is a plain file name, so it goes to the top of the map folder."
+								   : QString(" These %1 are plain file names, so they go to the top of the map folder.").arg(below);
 			}
 			notes.push_back({ Kind::plain, note });
 		}
@@ -1087,15 +1160,22 @@ void ModelEditor::run_import() {
 	QStringList sentences;
 	if (written > 0) {
 		const bool model_copied = !plan.rows.empty() && plan.rows.front().copy;
-		const std::size_t textures = written - (model_copied ? 1 : 0);
-		QString imported;
+		const auto children = static_cast<std::size_t>(
+			std::ranges::count_if(plan.rows, [](const ImportRow& row) { return row.kind == RowKind::child_model && row.copy; })
+		);
+		const std::size_t textures = written - children - (model_copied ? 1 : 0);
+		QStringList imported;
 		if (model_copied) {
-			imported = "<b>" + escaped(printable(plan.object_model_path).section('\\', -1)) + "</b>";
+			imported << "<b>" + escaped(printable(plan.object_model_path).section('\\', -1)) + "</b>";
+		}
+		if (children > 0) {
+			imported << counted(children, "child model");
 		}
 		if (textures > 0) {
-			imported += (model_copied ? " and " : "") + counted(textures, "texture");
+			imported << counted(textures, "texture");
 		}
-		sentences << "Imported " + imported + ".";
+		const QString last = imported.takeLast();
+		sentences << "Imported " + (imported.isEmpty() ? last : imported.join(", ") + " and " + last) + ".";
 	}
 	if (object) {
 		const QString kind = destination == ImportDestination::doodad ? "doodad" : "destructible";

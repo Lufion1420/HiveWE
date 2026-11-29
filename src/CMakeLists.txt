@@ -56,6 +56,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"file_formats/ini.ixx"
 	"file_formats/json.ixx"
 	"file_formats/mdx/mdx.ixx"
+	"file_formats/mdx/mdx_model_paths.ixx"
 	"file_formats/mdx/mdx_texture_paths.ixx"
 
 	"file_formats/mpq.ixx"

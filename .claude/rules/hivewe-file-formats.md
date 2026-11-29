@@ -82,6 +82,8 @@ WC3 compatibility is fragile — tiny ordering or field-size mistakes break save
 - StormLib 9.30 write failures (verified 2026-11-26): `SFileCompactArchive` ignores the result of its own flush and `SListFileSaveToMpq` clears the listfile flag even when the write fails, so any pack must call and check `SFileFlushArchive` before compacting (`run_async_pack` does not yet). Compact writes `<archive>.tmp` through a `MAX_PATH+1` buffer and cuts a longer name silently (`map_archive::max_path_length`). `SFileCreateArchive` on an existing non-MPQ file appends the archive to it. `SFileCloseArchive` frees the handle even when it returns false.
 - `fs::rename` over a file held open with `GENERIC_READ`/`FILE_SHARE_READ` fails with Windows error 5.
 - On MSVC `fs::rename` overwrites an existing target. A create-only commit uses `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+- Windows Server 2022 (CI) refuses `MoveFileExW` on a file whose reparse tag no driver serves (error 1920); local Windows 11 build
+  26300 allows it (2026-11-29). Tests with synthetic reparse points must accept both.
 - A "plan, then write" flow carries a content hash from the plan to the write, not only a size (`model_import::content_hash`).
 - The live game install on this machine is found through `find_warcraft_directory` at `C:/Program Files (x86)/Warcraft III`. The registry's Blizzard GamePath/Program/InstallPath values under `F:\` are stale.
 
@@ -132,6 +134,9 @@ Checks: `.claude/tools/script-check/`.
 
 - All shipped 3.0.1 CASC models are v1800 and `MDX::load` accepts any VERS, so v1800 models load, SD and HD.
 - `MDX::load` ignores the declared size of some chunks (VERS, MODL), so on a damaged file it can disagree with a chunk walk. Import to Map takes texture names from `mdx::scan_textures`, the bytes it patches.
+- Paths to other files (2026-11-29): PREM 260 bytes; ATCH 256 bytes plus a 4-byte value (other sources count 260): patch only the
+  256; CORN starts at node end + 32 (held on 226 stock entries). The MDX reader accepts a node size of 0, which
+  `mdx::scan_model_references` refuses.
 - Texture names in 3.0.1 SD models are `.blp` while CASC mostly holds only `.dds`, and some stock `.blp` files (`Textures\Clouds8x8.blp`) are DDS data: a "does the game have it" probe tries other extensions, and an extension says nothing about the content.
 - GEOS SKIN at v1400+: the count is the number of u16 elements, 8 per vertex (4 bone indices into MATS, then 4 weights summing 255); measured on 10 HD stock models. Below 1400 it is u8. The 1400 boundary is cited from upstream HiveWE, Needs verification (no stock v1300-v1700 files).
 - `Geoset::skin` is `std::vector<uint16_t>` in memory. GPU upload packs to u8 via `MDX::skin_as_u8_weights`, which refuses indices >255 and non-8-per-vertex. The writer for versions <1400 throws on entries >255. `MDX::merge_with` resets skin to zeros+255, so the doodad merge export cannot exceed u8.
@@ -141,7 +146,7 @@ Checks: `.claude/tools/script-check/`.
 - Line endings: `mdx_reader.cpp` is LF; `mdx.ixx` and `mdx_writer.cpp` are CRLF. Use Edit, not PowerShell here-string rewrites.
 - Tracks do not describe their value size; the tag decides it. Chunk readers bound loops at reader_pos+size taken before the size dword, 4 bytes short. Known gap (2026-11-28, Asana 1220968197774658): a trackless last TXAN entry (4 bytes) is therefore skipped and the next chunk misread (`read_TXAN`, `mdx_reader.cpp`).
 - `Track::operator==` cannot compare none/linear tracks (tangents uninitialized). Refusal tests use `CHECK_THROWS_AS(..., std::runtime_error)`, not bare `CHECK_THROWS`.
-- Env-gated stock test: set `HIVEWE_MDX_DIR` for the "stock models" case in `tests/mdx_camera_test.cpp` (ctest #253, the stock MDX sweep). Without it the case passes with 0 assertions, and no stock `.mdx` are extracted locally. A QA brief for an MDX parser change must supply an extraction folder if a real-model sweep is wanted.
+- Env-gated stock tests: set `HIVEWE_MDX_DIR` for the "stock models" cases in `tests/mdx_camera_test.cpp` and `tests/mdx_model_paths_test.cpp`. Without it they pass with 0 assertions, and no stock `.mdx` are extracted locally. A QA brief for an MDX parser change must supply an extraction folder if a real-model sweep is wanted.
 - `BinaryReader::read_count(smallest_record)` (`src/base/binary_reader.ixx`) is the guard for any u32 count that drives an allocation; `TrackHeader` in the MDX reader uses it. A refusal test proves early refusal only with a huge count, or by checking `reader.position` after the throw: a small forged count throws the same `out_of_range` before the fix.
 - LITE layout: v1300+ adds a u32 shadow_casting after `type`, plus shadow_casting_start/end floats after shadow_intensity and tracks KLSS/KLSE; v1600+ adds quadratic_falloff, linear_falloff, damping floats and tracks KLQF/KLLF/KLDA. The DILG chunk (geoset ids, `gliders`) is kept. Tracks not valid at the file's version are kept raw. Best 3.0 MDX source: WhiteoutLib `docs/MDX_FILE_FORMAT_SPECIFICATION.md`.
 - `MDX::validate` adds a bone and renumbers node ids, so byte-exact node tests need ids that survive it.
