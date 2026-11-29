@@ -1,9 +1,13 @@
 #define DOCTEST_CONFIG_USE_STD_HEADERS
 #include <doctest/doctest.h>
+#include <zlib.h>
 
 import std;
 import ModelTextureSource;
 import ResourceManager;
+import WmPack;
+
+#include "wmpack_builder.h"
 
 namespace fs = std::filesystem;
 
@@ -175,6 +179,80 @@ TEST_CASE("model texture source: a name stored in the system code page, not UTF-
 	const auto found = scratch.source().find(*referenced);
 	REQUIRE(found.has_value());
 	CHECK(fs::equivalent(found->file, scratch.folder / fs::path(u8"flämme.blp")));
+}
+
+// A model read from a .wmpack takes its textures from that pack (spec "Textures, child models, sidecar").
+TEST_CASE("model texture source: a pack entry by name key, nothing beside the pack") {
+	using namespace wmpack_build;
+	const ScratchModelFolder scratch(L"pack");
+	Item unusable = blp_item("old.blp", bytes_of("BLP1"));
+	unusable.version = 2;
+	Item model = model_item("Shot.mdx", bytes_of("MDLX"));
+	const Bytes bytes = build({ blp_item("war3mapImported\\fx\\Ring.blp", bytes_of("BLP1 ring")), unusable, model,
+		blp_item("\xC3\xA9.blp", bytes_of("BLP1 accent")) });
+	const fs::path file = scratch.folder / "x.wmpack";
+	wmpack_build::write_bytes(file, bytes);
+	write_text(scratch.folder / "beside.blp", "BLP1 beside");
+	write_text(scratch.folder / "old.blp", "BLP1 beside");
+	const std::shared_ptr<const WmPack> pack = open_pack_shared(file).value();
+	const ModelTextureSource source = ModelTextureSource::from_pack(pack);
+
+	const auto ring = source.find("war3mapImported\\fx\\Ring.blp");
+	REQUIRE(ring.has_value());
+	CHECK(ring->pack == pack);
+	CHECK(ring->file.empty());
+	CHECK(pack->entries()[ring->entry].name == "war3mapImported\\fx\\Ring.blp");
+	CHECK(ring->cache_key == pack_cache_key(*pack, pack->entries()[ring->entry]));
+	CHECK(ring->cache_key.front() == '\0');
+	const auto other_spelling = source.find("WAR3MAPIMPORTED/FX/ring.BLP");
+	REQUIRE(other_spelling.has_value());
+	CHECK(other_spelling->cache_key == ring->cache_key);
+
+	// The model reader widens the stored UTF-8 bytes with the system code page: they come back as they were.
+	const auto accent = source.find(fs::path(std::string("\xC3\xA9.blp")));
+	REQUIRE(accent.has_value());
+	CHECK(pack->entries()[accent->entry].name == "\xC3\xA9.blp");
+
+	// No other extension, no search by file name, no empty name, no unusable entry, nothing that is no texture, no file beside the pack.
+	for (const char* name :
+		 { "war3mapImported\\fx\\Ring.dds", "Ring.blp", ".\\war3mapImported\\fx\\Ring.blp", "", "old.blp", "Shot.mdx", "beside.blp",
+		   "x.wmpack" }) {
+		CAPTURE(name);
+		CHECK_FALSE(source.find(name).has_value());
+	}
+	CHECK_FALSE(ModelTextureSource::from_pack(nullptr).find("beside.blp").has_value());
+
+	const fs::path copy = scratch.folder / "y.wmpack";
+	wmpack_build::write_bytes(copy, bytes);
+	const auto from_copy = ModelTextureSource::from_pack(open_pack_shared(copy).value()).find("war3mapImported\\fx\\Ring.blp");
+	REQUIRE(from_copy.has_value());
+	CHECK(from_copy->cache_key != ring->cache_key);
+}
+
+TEST_CASE("model texture source: a pack texture above 64 MiB is passed over without unpacking it") {
+	using namespace wmpack_build;
+	// find() never unpacks, so a short stream stands for the large one.
+	const auto item = [](const std::string& name, const std::uint64_t raw_size) {
+		Item result = zlib_item(deflate_bytes({}), {});
+		result.name = name;
+		result.raw_size = raw_size;
+		return result;
+	};
+	constexpr std::uint64_t limit = 64ull * 1024 * 1024;
+	auto pack = WmPack::open_bytes(build({ item("at.tga", limit), item("over.tga", limit + 1), item("bomb.tga", 256ull << 20) }));
+	REQUIRE(pack.has_value());
+	const auto shared = std::make_shared<const WmPack>(std::move(*pack));
+	const ModelTextureSource source = ModelTextureSource::from_pack(shared);
+
+	const std::uint64_t inflated = wmpack_inflate_count();
+	CHECK(source.find("at.tga").has_value());
+	for (int i = 0; i < 2; ++i) {
+		CHECK_FALSE(source.find("over.tga").has_value());
+		CHECK_FALSE(source.find("bomb.tga").has_value());
+	}
+	CHECK(wmpack_inflate_count() == inflated);
+	// Passed over is not broken: the entry itself stays.
+	CHECK(shared->find("over.tga").has_value());
 }
 
 TEST_CASE("resource manager: keyed resources are cached by their key alone") {

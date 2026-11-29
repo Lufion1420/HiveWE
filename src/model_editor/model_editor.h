@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <QElapsedTimer>
+#include <QHash>
 namespace fs = std::filesystem;
 #include <expected>
 #include <functional>
@@ -47,7 +48,14 @@ public:
 	explicit ModelEditor(QWidget* parent = nullptr);
 	~ModelEditor() override;
 
+	/// The Open dialog; the picked file goes to open_picked_file.
 	void open_file();
+	/// What an accepted Open dialog does: open_path for a file on disk. An empty name (the dialog was cancelled) does nothing. Failures
+	/// are reported in message boxes.
+	void open_picked_file(const QString& file_name);
+	/// An absolute path with the .wmpack extension names an effect pack and opens its models (open_pack_file); anything else is one
+	/// model (show_model). With `error` set, nothing is shown in a box. False when no tab was opened.
+	bool open_path(const fs::path& path, bool local_file, std::string* error = nullptr);
 
 	/// Shows a Model Browser pick (an absolute file, or a Hierarchy path for Game and Map models) in the one preview tab (made on first
 	/// use, italic until kept), or brings forward a kept tab that already shows it. The model is read on a worker thread; while another
@@ -112,6 +120,14 @@ private:
 	};
 
 	void build_browser();
+	/// Opens a tab for each model of the pack in record order, at most 16. Says why in one message when the pack is refused or holds no
+	/// model, lists the models that could not be opened, and notes the models left out. With `error` set these texts are collected there
+	/// instead. False when no tab was opened.
+	bool open_pack_file(const fs::path& pack, std::string* error);
+	/// QA: the model tabs, in dock area order.
+	QList<ads::CDockWidget*> qa_model_tabs() const;
+	/// QA "dialog-open-model": open_picked_file with its message boxes shown for real, each read and closed from a timer.
+	void qa_open_picked_file(const QString& file_name, const std::function<void(const QString&, const QString&)>& log);
 	/// QA: replaces the panel with a new one that reads its remembered state again (the Model Editor reopened).
 	void recreate_browser();
 	void start_preview_load(const QString& path);
@@ -252,6 +268,8 @@ private:
 	double qa_browse_ws_first = 0.0;
 	std::size_t qa_browse_resources_first = 0;
 	std::vector<long long> qa_view_counts;
+	/// browser-thumb-key: the thumbnail file name last logged for a row's path.
+	QHash<QString, QString> qa_thumb_keys;
 
 	QElapsedTimer double_shift_timer;
 };

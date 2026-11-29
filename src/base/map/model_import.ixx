@@ -15,6 +15,7 @@ import MdxModelPaths;
 import MdxTexturePaths;
 import ModelTextureSource;
 import Utilities;
+import WmPack;
 import "ankerl/unordered_dense.h";
 
 namespace fs = std::filesystem;
@@ -95,6 +96,8 @@ export namespace model_import {
 	struct ImportFileSource {
 		/// `path` passed the allowlist. Empty: there is no such file. An error: there is one, but it must not be read.
 		std::function<std::expected<std::optional<ImportFile>, std::string>(const map_import::MapPath& path)> find;
+		/// The files are the entries of an effect pack, not those of a folder: only the wording differs.
+		bool effect_pack = false;
 	};
 
 	/// What the map and the game already hold. A key is a lowercase, backslash separated path that passed the allowlist's path rules.
@@ -453,7 +456,13 @@ namespace {
 		}
 	}
 
-	void plan_texture(ImportRow& row, const ImportRequest& request, const MapLookup& lookup, std::set<std::string>& reserved) {
+	/// For a file that neither the model's source nor the map or the game has.
+	const char* not_found_note(const ImportRequest& request) {
+		return request.source.effect_pack ? "Not found in the effect pack, in the map or in the game."
+										  : "Not found beside the model, in the map or in the game.";
+	}
+
+	void plan_texture(ImportRow& row,const ImportRequest& request, const MapLookup& lookup, std::set<std::string>& reserved) {
 		const auto path = map_import::validate_map_path(row.path, FileRole::texture);
 		if (!path) {
 			if (path.error().kind == map_import::PathRefusal::Kind::bad_path) {
@@ -488,7 +497,7 @@ namespace {
 				row.target = path->display;
 			} else {
 				row.state = RowState::missing;
-				row.note = "Not found beside the model, in the map or in the game.";
+				row.note = not_found_note(request);
 			}
 			return;
 		}
@@ -846,13 +855,14 @@ namespace {
 					row.target = path->display;
 				} else {
 					row.state = RowState::missing;
-					row.note = "Not found beside the model, in the map or in the game.";
+					row.note = not_found_note(request);
 					if (request.source.find) {
 						const MapPath text_path {
 							.display = path->display.substr(0, path->display.size() - 4) + ".mdl",
 							.key = path->key.substr(0, path->key.size() - 4) + ".mdl",
 						};
 						if (const auto text = request.source.find(text_path); text && text->has_value()) {
+							// Never for an effect pack: a model entry that is not .mdx is unusable.
 							row.note = "Only .mdx is imported: the model's folder has the .mdl file.";
 						}
 					}
@@ -1383,6 +1393,75 @@ export namespace model_import {
 				return std::optional(disk_file(found->file, size));
 			},
 		};
+	}
+
+	/// The files of a model read from an effect pack: the entries of that pack, by name key. Nothing beside the pack is looked at, so
+	/// whatever the pack does not have is left to the map and the game. An entry that cannot be unpacked is a file that cannot be read,
+	/// however often it was tried before: a plan made again says the same.
+	ImportFileSource pack_file_source(std::shared_ptr<const WmPack> pack) {
+		return ImportFileSource {
+			.find = [pack = std::move(pack)](const map_import::MapPath& path) -> std::expected<std::optional<ImportFile>, std::string> {
+				const auto index = pack ? pack->find_at_open(path.display) : std::nullopt;
+				if (!index) {
+					return std::optional<ImportFile>();
+				}
+				return std::optional(ImportFile {
+					.size = pack->entries()[*index].raw_size,
+					.read = [pack, index = *index]() -> std::expected<Bytes, std::string> {
+						auto bytes = pack->unpack(index);
+						if (!bytes) {
+							return std::unexpected(std::format("The file in the effect pack cannot be used ({}).", bytes.error()));
+						}
+						return std::move(*bytes);
+					},
+				});
+			},
+			.effect_pack = true,
+		};
+	}
+
+	/// For an absolute path that points into an effect pack on disk: fills the request's model and source from that entry (a .mdl name
+	/// is read as .mdx), as a model from a folder, and leaves the folder to import into and the chosen actions alone. An error says why
+	/// the model cannot be imported. No value: the path is no pack path (a folder may be named like a pack), and nothing changed.
+	std::optional<std::expected<void, std::string>> read_pack_model(const fs::path& absolute, ImportRequest& request) {
+		const auto in_pack = resolve_disk_pack_path(absolute);
+		if (in_pack && !in_pack->has_value()) {
+			return std::nullopt;
+		}
+		request.origin = Origin::folder;
+		request.model_name.clear();
+		request.model_bytes.clear();
+		request.existing_path.clear();
+		request.source = {};
+		if (!in_pack) {
+			return std::unexpected("the effect pack cannot be read: " + in_pack.error());
+		}
+
+		std::string name = (*in_pack)->entry;
+		if (name.size() >= 4 && name_key(std::string_view(name).substr(name.size() - 4)) == ".mdl") {
+			name.replace(name.size() - 3, 3, "mdx");
+		}
+		request.model_name = name.substr(name.find_last_of("/\\") + 1);
+
+		const auto pack = open_pack_shared((*in_pack)->pack);
+		if (!pack) {
+			return std::unexpected(std::format("the effect pack cannot be read: {} ({})", pack.error().message, pack.error().code));
+		}
+		const auto index = (*pack)->find_at_open(name);
+		if (!index || std::string_view((*pack)->entries()[*index].type.data(), 4) != "MODL") {
+			return std::unexpected("the model is not in the effect pack");
+		}
+		// Before the entry is unpacked into memory.
+		if ((*pack)->entries()[*index].raw_size > request.limits.model) {
+			return std::unexpected(std::format("the model is larger than {} bytes", request.limits.model));
+		}
+		auto bytes = (*pack)->unpack(*index);
+		if (!bytes) {
+			return std::unexpected(std::format("the model in the effect pack cannot be used ({})", bytes.error()));
+		}
+		request.model_bytes = std::move(*bytes);
+		request.source = pack_file_source(*pack);
+		return std::expected<void, std::string>();
 	}
 
 	/// The production lookup: the files below `map_root` and the game's data. `game` must outlive it.

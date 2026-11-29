@@ -1,6 +1,6 @@
 module;
 
-// #include instead of `import std`: ModelTextureSource is the planned importer and Qt .cpp files see that module.
+// #include instead of `import std`: ModelTextureSource imports this module and Qt .cpp files see it.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -11,6 +11,7 @@ module;
 #include <format>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <print>
@@ -142,36 +143,47 @@ export struct PackPath {
 	std::string entry;
 };
 
-/// Splits "<folders>\X.wmpack\<entry>". No value inside the expected means "not a pack path": a file exists at the exact path (it wins),
-/// or no segment ends in ".wmpack" (ASCII case ignored). Otherwise the first such segment ends the pack path and the rest, later
-/// ".wmpack" segments included, is the entry. A path with nothing after the pack segment is an error. Never throws.
-export std::expected<std::optional<PackPath>, std::string> split_pack_path(const fs::path& path) {
-	try {
-		std::error_code ec;
-		if (fs::is_regular_file(path, ec)) {
-			return std::nullopt;
-		}
+namespace wmpack_detail {
+	/// True when `text` ends in ".wmpack", ASCII case ignored.
+	bool ends_in_pack_extension(const std::basic_string_view<fs::path::value_type> text) {
+		using Char = fs::path::value_type;
+		constexpr std::string_view extension = ".wmpack";
+		return text.size() >= extension.size()
+			&& std::equal(extension.begin(), extension.end(), text.end() - extension.size(), [](const char wanted, Char c) {
+				   if (c >= Char('A') && c <= Char('Z')) {
+					   c = static_cast<Char>(c - Char('A') + Char('a'));
+				   }
+				   return c == static_cast<Char>(wanted);
+			   });
+	}
+}
 
+/// True when the path itself ends in ".wmpack" (ASCII case ignored): the name of a pack, not of something inside one.
+export bool has_pack_extension(const fs::path& path) {
+	return wmpack_detail::ends_in_pack_extension(path.native());
+}
+
+/// The error of a path that ends with its pack segment.
+export constexpr std::string_view bare_pack_path_error = "bare pack path: it names no entry inside the pack";
+
+/// Splits "<folders>\X.wmpack\<entry>" by its text alone; the disk is not looked at. No value inside the expected means "not a pack
+/// path": no segment ends in ".wmpack" (ASCII case ignored). Otherwise the first such segment ends the pack path and the rest, later
+/// ".wmpack" segments included, is the entry. A path with nothing but separators after the pack segment is the error
+/// bare_pack_path_error; an entry that has no UTF-8 form is another error. Never throws.
+export std::expected<std::optional<PackPath>, std::string> parse_pack_path(const fs::path& path) {
+	try {
 		using Char = fs::path::value_type;
 		const fs::path::string_type& text = path.native();
 		const auto is_separator = [](const Char c) { return c == Char('/') || c == Char('\\'); };
-		constexpr std::string_view extension = ".wmpack";
 
 		std::size_t start = 0;
 		for (std::size_t i = 0; i <= text.size(); ++i) {
 			if (i < text.size() && !is_separator(text[i])) {
 				continue;
 			}
-			const bool pack_segment = i - start >= extension.size()
-				&& std::equal(extension.begin(), extension.end(), text.begin() + (i - extension.size()), [](const char wanted, Char c) {
-					   if (c >= Char('A') && c <= Char('Z')) {
-						   c = static_cast<Char>(c - Char('A') + Char('a'));
-					   }
-					   return c == static_cast<Char>(wanted);
-				   });
-			if (pack_segment) {
-				if (i + 1 >= text.size()) {
-					return std::unexpected("bare pack path: it names no entry inside the pack");
+			if (wmpack_detail::ends_in_pack_extension(std::basic_string_view<Char>(text).substr(start, i - start))) {
+				if (std::all_of(text.begin() + i, text.end(), is_separator)) {
+					return std::unexpected(std::string(bare_pack_path_error));
 				}
 				const std::u8string entry = fs::path(text.substr(i + 1)).u8string();
 				return PackPath { .pack = fs::path(text.substr(0, i)), .entry = std::string(entry.begin(), entry.end()) };
@@ -184,6 +196,24 @@ export std::expected<std::optional<PackPath>, std::string> split_pack_path(const
 	}
 }
 
+/// parse_pack_path for an absolute path on disk, with the spec's rules in order: a bare pack path is refused even when a file exists
+/// there (rule 7); otherwise whatever exists at the exact path wins (rule 3) and the result has no value, as for a path that is no pack
+/// path. A relative pack path is an error: the working directory is never consulted. Never throws.
+export std::expected<std::optional<PackPath>, std::string> resolve_disk_pack_path(const fs::path& absolute) {
+	auto parsed = parse_pack_path(absolute);
+	if ((parsed && !parsed->has_value()) || (!parsed && parsed.error() == bare_pack_path_error)) {
+		return parsed;
+	}
+	if (!absolute.is_absolute()) {
+		return std::unexpected("not an absolute path");
+	}
+	std::error_code ec;
+	if (fs::exists(absolute, ec)) {
+		return std::nullopt;
+	}
+	return parsed;
+}
+
 namespace wmpack_detail {
 	constexpr std::size_t header_bytes = 40;
 	constexpr std::size_t record_bytes = 72;
@@ -191,11 +221,74 @@ namespace wmpack_detail {
 	constexpr std::uint64_t max_raw_size = 268'435'456;
 	constexpr std::size_t table_chunk = 64 * 1024;
 	constexpr std::size_t input_chunk = 1024 * 1024;
+	/// The first output buffer of a compressed entry; it doubles from there as far as the record's raw size.
+	constexpr std::size_t first_output = 1024 * 1024;
+	/// Entries that unpack to more than this are unpacked one at a time.
+	constexpr std::uint64_t large_entry = 32ull * 1024 * 1024;
 
 	constexpr std::uint8_t fault_logged = 1;
 	constexpr std::uint8_t fault_absent = 2;
+	constexpr std::uint8_t fault_reported = 4;
 
 	std::atomic<std::uint64_t> inflate_count = 0;
+	std::atomic<std::size_t> largest_allocation = 0;
+	std::atomic<std::uint64_t> log_count = 0;
+	std::atomic<bool> fail_allocation = false;
+	std::atomic<bool> fail_read = false;
+	std::mutex large_unpack_mutex;
+	std::atomic<int> large_unpacks = 0;
+	std::atomic<int> most_large_unpacks = 0;
+
+	template <typename T>
+	void store_max(std::atomic<T>& largest, const T value) {
+		T seen = largest.load();
+		while (seen < value && !largest.compare_exchange_weak(seen, value)) {
+		}
+	}
+
+	/// Resizes the buffer an entry is unpacked into, to exactly this capacity. Throws std::bad_alloc.
+	void grow(std::vector<std::uint8_t>& buffer, const std::size_t size) {
+		if (fail_allocation.exchange(false)) {
+			throw std::bad_alloc();
+		}
+		buffer.reserve(size);
+		buffer.resize(size);
+		store_max(largest_allocation, size);
+	}
+
+	/// Held while an entry is unpacked; large ones wait for each other.
+	class LargeUnpack {
+		std::unique_lock<std::mutex> lock;
+
+	  public:
+		explicit LargeUnpack(const std::uint64_t raw_size) {
+			if (raw_size > large_entry) {
+				lock = std::unique_lock(large_unpack_mutex);
+				store_max(most_large_unpacks, ++large_unpacks);
+			}
+		}
+		~LargeUnpack() {
+			if (lock.owns_lock()) {
+				--large_unpacks;
+			}
+		}
+		LargeUnpack(const LargeUnpack&) = delete;
+		LargeUnpack& operator=(const LargeUnpack&) = delete;
+	};
+
+	/// The path for a log line. A name with no UTF-8 form still gets one.
+	std::string printable_path(const fs::path& path) {
+		try {
+			const std::u8string text = path.u8string();
+			return std::string(text.begin(), text.end());
+		} catch (const std::system_error&) {
+			std::string text;
+			for (const auto c : path.native()) {
+				text += c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '?';
+			}
+			return text;
+		}
+	}
 
 	template <typename T>
 	T load_le(const std::uint8_t* bytes) {
@@ -215,6 +308,9 @@ namespace wmpack_detail {
 		bool read(const std::uint64_t offset, std::uint8_t* out, const std::size_t count) {
 			if (count == 0) {
 				return true;
+			}
+			if (fail_read.exchange(false)) {
+				return false;
 			}
 			if (memory) {
 				if (offset > memory->size() || count > memory->size() - offset) {
@@ -277,9 +373,15 @@ namespace wmpack_detail {
 		}
 	};
 
-	/// One zlib stream of `stored` bytes at `offset` into `raw`, which already has the size the record promises (checks g to j).
-	std::expected<void, std::string>
-	inflate_entry(Source& source, std::uint64_t offset, const std::uint64_t stored, std::vector<std::uint8_t>& raw) {
+	/// One zlib stream of `stored` bytes at `offset`, which must unpack to exactly `raw_size` bytes (checks g to j). `raw` grows as the
+	/// output arrives, so a record that promises more than its stream holds costs no memory. Throws std::bad_alloc.
+	std::expected<void, std::string> inflate_entry(
+		Source& source,
+		std::uint64_t offset,
+		const std::uint64_t stored,
+		const std::size_t raw_size,
+		std::vector<std::uint8_t>& raw
+	) {
 		z_stream stream {};
 		++inflate_count;
 		// The plain zlib wrapper only: no gzip and no raw deflate.
@@ -291,7 +393,8 @@ namespace wmpack_detail {
 		std::vector<std::uint8_t> input(static_cast<std::size_t>(std::min<std::uint64_t>(stored, input_chunk)));
 		std::uint64_t unread = stored;
 
-		// Once `raw` is full the output goes to one spare byte: a stream that writes it is longer than the record says.
+		grow(raw, std::min(raw_size, first_output));
+		// Once `raw` holds raw_size bytes the output goes to one spare byte: a stream that writes it is longer than the record says.
 		std::uint8_t spare = 0;
 		bool full = raw.empty();
 		stream.next_out = full ? &spare : raw.data();
@@ -309,9 +412,16 @@ namespace wmpack_detail {
 				stream.avail_in = static_cast<uInt>(count);
 			}
 			if (stream.avail_out == 0) {
-				full = true;
-				stream.next_out = &spare;
-				stream.avail_out = 1;
+				if (raw.size() < raw_size) {
+					const std::size_t done = raw.size();
+					grow(raw, std::min(raw_size, done * 2));
+					stream.next_out = raw.data() + done;
+					stream.avail_out = static_cast<uInt>(raw.size() - done);
+				} else {
+					full = true;
+					stream.next_out = &spare;
+					stream.avail_out = 1;
+				}
 			}
 
 			const uInt input_before = stream.avail_in;
@@ -325,7 +435,7 @@ namespace wmpack_detail {
 				if (stream.avail_in > 0 || unread > 0) {
 					return std::unexpected("bad_zlib");
 				}
-				if (!full && stream.avail_out > 0) {
+				if (!full && (raw.size() < raw_size || stream.avail_out > 0)) {
 					return std::unexpected("raw_size_mismatch");
 				}
 				return {};
@@ -348,6 +458,35 @@ namespace wmpack_detail {
 /// Test seam: how many times an entry has started to inflate, over all packs.
 export std::uint64_t wmpack_inflate_count() {
 	return wmpack_detail::inflate_count.load();
+}
+
+/// Test seam: the largest buffer an entry was unpacked into since the start or the last reset.
+export std::size_t wmpack_largest_allocation() {
+	return wmpack_detail::largest_allocation.load();
+}
+
+export void wmpack_reset_largest_allocation() {
+	wmpack_detail::largest_allocation = 0;
+}
+
+/// Test seam: how many log lines about unusable entries and refused packs have been written.
+export std::uint64_t wmpack_log_count() {
+	return wmpack_detail::log_count.load();
+}
+
+/// Test seam: the most large entries (over 32 MiB) that were ever unpacked at the same time.
+export int wmpack_most_concurrent_large_unpacks() {
+	return wmpack_detail::most_large_unpacks.load();
+}
+
+/// Test seam: the next buffer an entry is unpacked into fails to allocate.
+export void wmpack_fail_next_allocation() {
+	wmpack_detail::fail_allocation = true;
+}
+
+/// Test seam: the next read of pack bytes fails.
+export void wmpack_fail_next_read() {
+	wmpack_detail::fail_read = true;
 }
 
 /// An opened pack: the checked entry table. The file is not held open; unpack opens it again and refuses a pack whose size or write time
@@ -426,9 +565,27 @@ export class WmPack {
 		return found->second;
 	}
 
+	/// The entry with this name (by name_key) that was ok at open, also one an earlier unpack found broken (unpack then says again
+	/// why): for a caller whose answer must not depend on what was unpacked before.
+	std::optional<std::size_t> find_at_open(const std::string_view name) const {
+		const auto found = by_key.find(name_key(name));
+		if (found == by_key.end() || records[found->second].status != PackEntryStatus::ok) {
+			return std::nullopt;
+		}
+		return found->second;
+	}
+
+	/// True the first time it is asked for this entry of this opened pack: for a caller that passes an entry over by a rule of its own
+	/// and logs that once.
+	bool first_report(const std::size_t index) const {
+		return index < records.size()
+			&& !(faults[index].fetch_or(wmpack_detail::fault_reported) & wmpack_detail::fault_reported);
+	}
+
 	/// The raw bytes of one entry, verified against its size and CRC32. The error is a reason code: of the unpack checks (g to k), of the
 	/// entry checks at open, `skipped`, `no_entry`, `pack_changed`, `read_error` or `out_of_memory`. The content hash is not verified
-	/// (optional for a reader that does not share content). A failure is logged once per entry; a broken entry then counts as absent.
+	/// (optional for a reader that does not share content). A failure is logged once per entry; a broken entry then counts as absent
+	/// (`pack_changed`, `read_error` and `out_of_memory` say nothing about the entry). Entries over 32 MiB are unpacked one at a time.
 	std::expected<std::vector<std::uint8_t>, std::string> unpack(const std::size_t index) const {
 		if (index >= records.size()) {
 			return std::unexpected("no_entry");
@@ -443,6 +600,7 @@ export class WmPack {
 
 		std::expected<std::vector<std::uint8_t>, std::string> result;
 		try {
+			const wmpack_detail::LargeUnpack large(entry.raw_size);
 			result = read_entry(entry);
 		} catch (const std::bad_alloc&) {
 			result = std::unexpected("out_of_memory");
@@ -450,8 +608,8 @@ export class WmPack {
 			result = std::unexpected("read_error");
 		}
 		if (!result) {
-			// A changed or momentarily unreadable file says nothing about the entry itself.
-			const bool broken = result.error() != "pack_changed" && result.error() != "read_error";
+			// A changed or momentarily unreadable file, or a lack of memory, says nothing about the entry itself.
+			const bool broken = result.error() != "pack_changed" && result.error() != "read_error" && result.error() != "out_of_memory";
 			const auto bits = static_cast<std::uint8_t>(wmpack_detail::fault_logged | (broken ? wmpack_detail::fault_absent : 0));
 			if (!(faults[index].fetch_or(bits) & wmpack_detail::fault_logged)) {
 				log_unusable(entry, result.error());
@@ -467,6 +625,11 @@ export class WmPack {
 	/// Absolute; empty for a pack in memory.
 	const fs::path& path() const {
 		return file;
+	}
+
+	/// The pack's file name for messages and logs, UTF-8. Never throws for a name with no UTF-8 form.
+	std::string file_name() const {
+		return wmpack_detail::printable_path(file.filename());
 	}
 
 	/// As seen at open.
@@ -652,12 +815,14 @@ export class WmPack {
 		}
 
 		// Checks 10 and 11 bound both sizes: raw by 256 MiB, stored by the file.
-		std::vector<std::uint8_t> raw(static_cast<std::size_t>(entry.raw_size));
+		std::vector<std::uint8_t> raw;
+		const auto raw_size = static_cast<std::size_t>(entry.raw_size);
 		if (entry.compression == 0) {
+			wmpack_detail::grow(raw, raw_size);
 			if (!source.read(entry.data_offset, raw.data(), raw.size())) {
 				return std::unexpected("read_error");
 			}
-		} else if (auto result = wmpack_detail::inflate_entry(source, entry.data_offset, entry.stored_size, raw); !result) {
+		} else if (auto result = wmpack_detail::inflate_entry(source, entry.data_offset, entry.stored_size, raw_size, raw); !result) {
 			return std::unexpected(std::move(result.error()));
 		}
 
@@ -670,8 +835,8 @@ export class WmPack {
 
 	void log_unusable(const PackEntry& entry, const std::string_view reason) const noexcept {
 		try {
-			const std::u8string text = file.u8string();
-			std::println("Effect pack {}: entry {} is unusable ({})", std::string(text.begin(), text.end()), entry.name, reason);
+			++wmpack_detail::log_count;
+			std::println("Effect pack {}: entry {} is unusable ({})", wmpack_detail::printable_path(file), entry.name, reason);
 		} catch (...) {
 			// Logging must not turn a bad entry into a failure.
 		}
@@ -679,11 +844,105 @@ export class WmPack {
 };
 
 /// ResourceManager identity of one entry. It starts with a NUL, which no texture path holds, so it never meets the key of a map or game
-/// texture. It names the pack file with its size and write time, the entry and its CRC32.
+/// texture. It names the pack file with its size and write time, the entry and its CRC32. It is not text.
 export std::string pack_cache_key(const WmPack& pack, const PackEntry& entry) {
-	const std::u8string path = pack.path().u8string();
+	// The path as its UTF-16 code units: u8string() throws for a lone surrogate.
+	const fs::path::string_type& path = pack.path().native();
 	std::string key("\0wmpack:", 8);
-	key.append(path.begin(), path.end());
+	key.append(reinterpret_cast<const char*>(path.data()), path.size() * sizeof(fs::path::value_type));
 	key += std::format("|{}|{}|{}|{:08x}|", pack.file_size(), pack.modified().time_since_epoch().count(), entry.key, entry.crc32);
 	return key;
+}
+
+namespace wmpack_detail {
+	constexpr std::size_t shared_packs = 8;
+
+	/// One open_pack_shared result, filled by the first caller; others for the same file wait for it.
+	struct SharedOpen {
+		std::once_flag once;
+		std::expected<std::shared_ptr<const WmPack>, PackRefusal> result;
+	};
+
+	struct SharedPack {
+		fs::path::string_type path;
+		std::uintmax_t size = 0;
+		fs::file_time_type written {};
+		std::shared_ptr<SharedOpen> open;
+	};
+
+	void log_refused(const fs::path& file, const PackRefusal& refusal) noexcept {
+		try {
+			++log_count;
+			std::println("Effect pack {} is refused: {} ({})", printable_path(file), refusal.message, refusal.code);
+		} catch (...) {
+			// Logging must not change the result.
+		}
+	}
+}
+
+/// WmPack::open for everyone who reads packs from disk, from any thread: one shared object for each file (absolute path, size and write
+/// time), for the 8 used last. A refusal is kept the same way, so a refused pack and the unusable entries of an accepted one are logged
+/// once while the file does not change. `read_error` and `out_of_memory` are not kept. Never throws.
+export std::expected<std::shared_ptr<const WmPack>, PackRefusal> open_pack_shared(const fs::path& absolute) {
+	using namespace wmpack_detail;
+	try {
+		if (!absolute.is_absolute()) {
+			return refuse("read_error", "not an absolute path");
+		}
+		std::error_code ec;
+		// One spelling of the separators for each file.
+		const fs::path file = fs::absolute(absolute, ec);
+		if (ec) {
+			return refuse("read_error", "the path cannot be read");
+		}
+		const std::uintmax_t size = fs::file_size(file, ec);
+		fs::file_time_type written {};
+		if (!ec) {
+			written = fs::last_write_time(file, ec);
+		}
+		if (ec) {
+			const PackRefusal refusal { .code = "read_error", .message = "the file does not exist or is not a file" };
+			log_refused(file, refusal);
+			return std::unexpected(refusal);
+		}
+
+		static std::mutex mutex;
+		static std::vector<SharedPack> recent; // the one used last comes first
+		std::shared_ptr<SharedOpen> open;
+		{
+			const std::lock_guard lock(mutex);
+			const auto found = std::find_if(recent.begin(), recent.end(), [&](const SharedPack& pack) {
+				return pack.size == size && pack.written == written && pack.path == file.native();
+			});
+			if (found == recent.end()) {
+				recent.insert(recent.begin(), SharedPack { file.native(), size, written, std::make_shared<SharedOpen>() });
+				if (recent.size() > shared_packs) {
+					recent.pop_back();
+				}
+			} else {
+				std::rotate(recent.begin(), found, found + 1);
+			}
+			open = recent.front().open;
+		}
+
+		// Outside the lock: a slow file holds up only those who want this one.
+		std::call_once(open->once, [&] {
+			auto opened = WmPack::open(file);
+			if (opened) {
+				open->result = std::make_shared<const WmPack>(std::move(*opened));
+			} else {
+				log_refused(file, opened.error());
+				open->result = std::unexpected(std::move(opened.error()));
+			}
+		});
+		if (!open->result && (open->result.error().code == "read_error" || open->result.error().code == "out_of_memory")) {
+			const std::lock_guard lock(mutex);
+			std::erase_if(recent, [&](const SharedPack& pack) { return pack.open == open; });
+		}
+		return open->result;
+	} catch (const std::bad_alloc&) {
+		return refuse("out_of_memory", "not enough memory");
+	} catch (...) {
+		return refuse("read_error", "the file cannot be read");
+	}
 }

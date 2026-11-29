@@ -9,6 +9,7 @@ import BLP;
 import Timer;
 import Utilities;
 import ModelTextureSource;
+import no_init_allocator;
 import <soil2/SOIL2.h>;
 import <glad/glad.h>;
 
@@ -62,8 +63,23 @@ export class GPUTexture : public Resource {
 		upload(reader, path.string(), flags);
 	}
 
-	/// A texture from one model's own source: exactly that file, with no Hierarchy lookup and no other extension.
+	/// A texture from one model's own source: exactly that file or effect pack entry, with no Hierarchy lookup and no other extension.
+	/// A pack entry that cannot be unpacked throws, before anything is created: the caller then looks it up as if the pack had none.
 	GPUTexture(const ModelTexture& texture, int flags) {
+		if (texture.pack) {
+			auto bytes = [&] {
+				ScopedTimer t(profile_casc_ns);
+				return texture.pack->unpack(texture.entry);
+			}();
+			if (!bytes) {
+				throw std::runtime_error("pack entry unusable: " + bytes.error());
+			}
+			source = "pack: " + texture.pack->file_name() + "|" + texture.pack->entries()[texture.entry].name;
+			BinaryReader reader(std::vector<u8, default_init_allocator<u8>>(bytes->begin(), bytes->end()));
+			upload(reader, source, flags);
+			return;
+		}
+
 		const std::u8string utf8 = texture.file.u8string();
 		const std::string label(utf8.begin(), utf8.end());
 		source = "model folder: " + label;

@@ -273,12 +273,18 @@ export class EditableMesh: public Resource {
 						static_cast<int>(texture.flags)
 					).value());
 				}
-			} else if (const auto own = texture_source.find(texture.file_name)) {
-				textures.push_back(
-					resource_manager.load_keyed<GPUTexture>(own->cache_key + std::to_string(texture.flags), *own, static_cast<int>(texture.flags)).value()
-				);
 			} else {
-				textures.push_back(resource_manager.load<GPUTexture>(texture.file_name, std::to_string(texture.flags), static_cast<int>(texture.flags)).value());
+				std::shared_ptr<GPUTexture> loaded;
+				if (const auto own = texture_source.find(texture.file_name)) {
+					// A pack entry that cannot be unpacked is an error here, and counts as absent: the normal lookup follows.
+					loaded = resource_manager
+								 .load_keyed<GPUTexture>(own->cache_key + std::to_string(texture.flags), *own, static_cast<int>(texture.flags))
+								 .value_or(nullptr);
+				}
+				if (!loaded) {
+					loaded = resource_manager.load<GPUTexture>(texture.file_name, std::to_string(texture.flags), static_cast<int>(texture.flags)).value();
+				}
+				textures.push_back(std::move(loaded));
 			}
 		}
 

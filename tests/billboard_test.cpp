@@ -580,7 +580,7 @@ TEST_CASE("billboard: every Storm VFX model in HIVEWE_STORM_VFX_DIR is skinned a
 		CAPTURE(utf8_from_path(entry.path));
 		const auto loaded = load_model_from_disk(fs::path(root) / entry.path);
 		REQUIRE_MESSAGE(loaded.has_value(), loaded.error());
-		const auto& model = loaded.value();
+		const auto& model = loaded->mdx;
 		const std::size_t node_count = skeleton_node_count(*model);
 		largest = std::max(largest, node_count);
 		for (const mdx::Geoset& geoset : model->geosets) {

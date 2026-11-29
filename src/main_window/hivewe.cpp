@@ -3016,7 +3016,12 @@ void HiveWE::open_qa_dialog() {
 			const std::filesystem::path model(qa_model.toStdWString());
 			std::error_code ec;
 			const bool local_file = model.is_absolute() && std::filesystem::is_regular_file(model, ec);
-			if (!editor->show_model(model, local_file, nullptr, &error)) {
+			const bool opened = editor->open_path(model, local_file, &error);
+			if (opened && !error.empty()) {
+				// An effect pack of which only some models opened.
+				std::println(stderr, "--qa-open-dialog model-editor: {}", error);
+			}
+			if (!opened) {
 				std::println(stderr, "--qa-open-dialog model-editor: cannot open {}: {}", qa_model.toStdString(), error);
 				if (!qa_script_out.isEmpty()) {
 					QFile file(qa_script_out);

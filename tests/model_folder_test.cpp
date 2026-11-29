@@ -102,6 +102,170 @@ TEST_CASE("model folder: filtering by folder, subfolders, _ folders and search")
 	CHECK(filtered("water", true, false, "fireball").empty());
 }
 
+// Effect packs in a folder the user picked: one row for each model of a pack.
+TEST_CASE("model folder: a walk that lists packs has a row for each model of each readable pack") {
+	const fs::path root = fs::temp_directory_path() / "hivewe_model_folder_pack_test";
+	const fs::path fixtures = fs::path(WMPACK_FIXTURES_DIR);
+	std::error_code ec;
+	fs::remove_all(root, ec);
+	const auto copy = [&](const char* fixture, const char* to) {
+		fs::create_directories((root / to).parent_path());
+		fs::copy_file(fixtures / fixture, root / to);
+	};
+	copy("full.wmpack", "fire/Full.WmPack");
+	copy("full.wmpack", "fire/_old/hidden.wmpack");
+	copy("full.wmpack", "_build/built.wmpack");
+	copy("bad_magic.wmpack", "fire/refused.wmpack");
+	// Nothing reaches a pack below a folder named like one: a path is split at the first such part.
+	copy("full.wmpack", "y.wmpack/unreachable.wmpack");
+	fs::create_directories(root / "fire");
+	std::ofstream(root / "fire" / "loose.mdx", std::ios::binary) << "x";
+	std::ofstream(root / "y.wmpack" / "Shot.mdx", std::ios::binary) << "x";
+
+	std::atomic<std::size_t> found = 0;
+	const ModelFolderScan scan = scan_model_folder(root, nullptr, &found, true);
+	CHECK(scan.error.empty());
+	CHECK(found == 5);
+	std::vector<std::string> paths;
+	std::vector<std::string> packs;
+	std::vector<std::string> listed_folders;
+	for (const ModelEntry& entry : scan.models) {
+		paths.push_back(utf8_from_path(entry.path));
+		packs.push_back(utf8_from_path(entry.pack));
+		listed_folders.push_back(utf8_from_path(listing_folder(entry)));
+	}
+	CHECK(paths
+		== std::vector<std::string> { "_build/built.wmpack/Shot.mdx", "fire/_old/hidden.wmpack/Shot.mdx", "fire/Full.WmPack/Shot.mdx",
+			"fire/loose.mdx", "y.wmpack/Shot.mdx" });
+	CHECK(packs
+		== std::vector<std::string> { "_build/built.wmpack", "fire/_old/hidden.wmpack", "fire/Full.WmPack", "", "" });
+	CHECK(listed_folders == std::vector<std::string> { "_build", "fire/_old", "fire", "fire", "y.wmpack" });
+	// No folder row stands for a pack.
+	std::vector<std::string> folders;
+	for (const fs::path& folder : scan.folders) {
+		folders.push_back(utf8_from_path(folder));
+	}
+	CHECK(folders == std::vector<std::string> { "_build", "fire", "fire/_old", "y.wmpack" });
+
+	auto counts = folder_model_counts(scan, false);
+	CHECK(counts[""] == 3);
+	CHECK(counts["fire"] == 2);
+	CHECK(counts["y.wmpack"] == 1);
+	CHECK(!counts.contains("fire/Full.WmPack"));
+	CHECK(!counts.contains("_build"));
+	CHECK(folder_model_counts(scan, true)[""] == 5);
+
+	const auto filtered = [&](const fs::path& folder, const bool subfolders, const bool underscore, const std::string_view query) {
+		return listed(scan, filter_folder_models(scan.models, folder, subfolders, underscore, query));
+	};
+	CHECK(filtered("fire", false, false, "") == std::vector<std::string> { "fire/Full.WmPack/Shot.mdx", "fire/loose.mdx" });
+	CHECK(filtered("fire", true, true, "wmpack")
+		== std::vector<std::string> { "fire/_old/hidden.wmpack/Shot.mdx", "fire/Full.WmPack/Shot.mdx" });
+
+	// The row's path is one the loader takes.
+	const auto loaded = load_browser_model(root / scan.models[2].path);
+	CHECK_MESSAGE(loaded.has_value(), (loaded ? std::string() : loaded.error()));
+
+	// Without the flag no pack is listed.
+	found = 0;
+	const ModelFolderScan plain = scan_model_folder(root, nullptr, &found);
+	CHECK(found == 2);
+	REQUIRE(plain.models.size() == 2);
+	CHECK(utf8_from_path(plain.models[0].path) == "fire/loose.mdx");
+	CHECK(plain.models[0].pack.empty());
+
+	fs::remove_all(root, ec);
+}
+
+TEST_CASE("model folder: pack rows are named after pack and entry, found by search, and a damaged pack gets none") {
+	const fs::path root = fs::temp_directory_path() / "hivewe_model_folder_pack_rows_test";
+	const fs::path fixtures = fs::path(WMPACK_FIXTURES_DIR);
+	std::error_code ec;
+	fs::remove_all(root, ec);
+	fs::create_directories(root / "sub");
+	fs::copy_file(fixtures / "full.wmpack", root / "sub" / "One.wmpack");
+	fs::copy_file(fixtures / "full.wmpack", root / "Two.wmpack");
+	std::ofstream(root / "loose.mdx", std::ios::binary) << "x";
+	// Damaged: refused by the tables, cut short, not a pack at all, empty.
+	for (const char* refused : { "bad_magic", "encrypted_opaque", "truncated", "newer_major" }) {
+		fs::copy_file(fixtures / (std::string(refused) + ".wmpack"), root / (std::string(refused) + ".wmpack"));
+	}
+	fs::copy_file(fixtures / "full.wmpack", root / "cut.wmpack");
+	fs::resize_file(root / "cut.wmpack", fs::file_size(root / "cut.wmpack") / 2);
+	std::ofstream(root / "text.wmpack", std::ios::binary) << "not a pack";
+	std::ofstream(root / "empty.wmpack", std::ios::binary);
+
+	const ModelFolderScan scan = scan_model_folder(root, nullptr, nullptr, true);
+	CHECK(scan.error.empty());
+	std::vector<std::string> names;
+	for (const ModelEntry& entry : scan.models) {
+		names.push_back(utf8_from_path(listing_name(entry)));
+	}
+	CHECK(names == std::vector<std::string> { "loose.mdx", "One.wmpack/Shot.mdx", "Two.wmpack/Shot.mdx" });
+
+	const auto found = [&](const std::string_view query) {
+		return listed(scan, filter_folder_models(scan.models, "", true, false, query));
+	};
+	CHECK(found("shot") == std::vector<std::string> { "sub/One.wmpack/Shot.mdx", "Two.wmpack/Shot.mdx" });
+	CHECK(found("two.wmpack shot") == std::vector<std::string> { "Two.wmpack/Shot.mdx" });
+	CHECK(found("sub shot") == std::vector<std::string> { "sub/One.wmpack/Shot.mdx" });
+	CHECK(found("refused").empty());
+
+	// An entry below a folder inside the pack keeps that folder in its name, so equal file names stay apart.
+	const ModelEntry nested { fs::path("sub/Deep.wmpack") / "a/Shot.mdx", ModelCategory::Map, fs::path("sub/Deep.wmpack") };
+	CHECK(utf8_from_path(listing_name(nested)) == "Deep.wmpack/a/Shot.mdx");
+	CHECK(utf8_from_path(listing_folder(nested)) == "sub");
+
+	fs::remove_all(root, ec);
+}
+
+TEST_CASE("model folder: the thumbnail stamp of a pack entry follows the pack file, a loose model keeps its own") {
+	const fs::path root = fs::temp_directory_path() / "hivewe_model_folder_stamp_test";
+	const fs::path fixtures = fs::path(WMPACK_FIXTURES_DIR);
+	std::error_code ec;
+	fs::remove_all(root, ec);
+	fs::create_directories(root / "folder.wmpack");
+	const fs::path pack = root / "shot.wmpack";
+	fs::copy_file(fixtures / "full.wmpack", pack);
+	std::ofstream(root / "loose.mdx", std::ios::binary) << "x";
+	std::ofstream(root / "folder.wmpack" / "Shot.mdx", std::ios::binary) << "x";
+
+	const auto time_of = [](const fs::path& file) { return std::to_string(fs::last_write_time(file).time_since_epoch().count()); };
+
+	const auto first = model_file_stamp(pack / "Shot.mdx", {});
+	REQUIRE(first.has_value());
+	CHECK(*first == std::to_string(fs::file_size(pack)) + "-" + time_of(pack));
+	// An absolute pack path does not depend on the open map.
+	CHECK(model_file_stamp(pack / "Shot.mdx", root / "map") == first);
+
+	// Repacked at the same size: the time changes the stamp.
+	fs::last_write_time(pack, fs::last_write_time(pack) + std::chrono::seconds(5));
+	const auto touched = model_file_stamp(pack / "Shot.mdx", {});
+	REQUIRE(touched.has_value());
+	CHECK(touched != first);
+
+	// Repacked at the same time: the size changes the stamp.
+	const auto kept = fs::last_write_time(pack);
+	std::ofstream(pack, std::ios::binary | std::ios::app) << "more";
+	fs::last_write_time(pack, kept);
+	const auto grown = model_file_stamp(pack / "Shot.mdx", {});
+	REQUIRE(grown.has_value());
+	CHECK(grown != touched);
+
+	// Files keep the stamp they had: their modification time, below the map folder for a relative path.
+	CHECK(model_file_stamp(root / "loose.mdx", {}) == time_of(root / "loose.mdx"));
+	CHECK(model_file_stamp("loose.mdx", root) == time_of(root / "loose.mdx"));
+	CHECK(model_file_stamp(root / "folder.wmpack" / "Shot.mdx", {}) == time_of(root / "folder.wmpack" / "Shot.mdx"));
+
+	// Nothing on disk: no stamp.
+	CHECK(!model_file_stamp(root / "gone.mdx", {}).has_value());
+	CHECK(!model_file_stamp(root / "gone.wmpack" / "Shot.mdx", {}).has_value());
+	CHECK(!model_file_stamp(pack, {}).value_or("").contains('-')); // a bare pack path names no entry: the file's own time
+	CHECK(!model_file_stamp("units/footman.mdx", root).has_value());
+
+	fs::remove_all(root, ec);
+}
+
 TEST_CASE("model folder: a cancelled walk and a missing folder say so, an unreadable model is an error") {
 	const ScratchFolder scratch;
 	const std::atomic<bool> cancel = true;
@@ -429,11 +593,11 @@ TEST_CASE("model folder: every model in HIVEWE_BROWSER_MODEL_DIR is read, checke
 		} catch (const std::exception&) {
 		}
 		parsed += parsed_before;
-		std::expected<std::shared_ptr<mdx::MDX>, std::string> loaded = std::unexpected(std::string());
+		std::expected<LoadedModel, std::string> loaded = std::unexpected(std::string());
 		CHECK_NOTHROW(loaded = load_model_from_disk(path));
 		if (loaded) {
 			++drawable;
-			CHECK_NOTHROW(play_skeleton(loaded.value()));
+			CHECK_NOTHROW(play_skeleton(loaded->mdx));
 		} else if (parsed_before) {
 			MESSAGE("refused, parsed before: " << utf8_from_path(entry.path) << ": " << loaded.error());
 		}

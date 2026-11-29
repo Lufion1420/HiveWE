@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <winioctl.h>
+#include <zlib.h>
 
 import std;
 import Hierarchy;
@@ -14,6 +15,9 @@ import MdxModelPaths;
 import MdxTexturePaths;
 import ModelImport;
 import types;
+import WmPack;
+
+#include "wmpack_builder.h"
 
 namespace fs = std::filesystem;
 
@@ -828,4 +832,332 @@ TEST_CASE("import execute: only a name surrogate reparse point counts as a link"
 		}
 		fs::remove(setup.effect / "cloud" / "x.blp");
 	}
+}
+
+// Effect packs, step 2 brief D: Import to Map of a model inside a .wmpack, into a copy of the shipped test map.
+
+namespace {
+	/// The shipped test map, copied into the setup's map folder. The original is only read.
+	void copy_test_map(const Setup& setup) {
+		const fs::path original = fs::path(__FILE__).parent_path().parent_path() / "data" / "test map";
+		REQUIRE(fs::is_regular_file(original / "war3map.w3i"));
+		fs::copy(original, setup.map, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+	}
+
+	/// The Model Editor's path to a plan: the entry is read, then the production planner runs.
+	std::expected<ImportPlan, std::string> plan_pack(const Setup& setup, const fs::path& path, std::map<std::string, RowAction> actions = {}) {
+		const Hierarchy game;
+		ImportRequest request;
+		request.actions = std::move(actions);
+		const auto read = model_import::read_pack_model(path, request);
+		REQUIRE(read.has_value());
+		if (!*read) {
+			return std::unexpected(read->error());
+		}
+		return model_import::plan_import(request, model_import::hierarchy_lookup(setup.map, game));
+	}
+
+	/// The files an import added to or changed in a folder. Nothing may have gone away.
+	std::set<std::wstring> changed_files(const std::map<std::wstring, std::string>& before, const std::map<std::wstring, std::string>& after) {
+		std::set<std::wstring> changed;
+		for (const auto& [name, content] : after) {
+			const auto found = before.find(name);
+			if (content != "<folder>" && (found == before.end() || found->second != content)) {
+				changed.insert(name);
+			}
+		}
+		for (const auto& [name, content] : before) {
+			CHECK(after.contains(name));
+		}
+		return changed;
+	}
+
+	/// Root model "fx\Shot.mdx" with a stored and a compressed texture and a child model that has its own texture.
+	struct PackedEffect {
+		Bytes child = model_calling({}, { "c.blp" });
+		Bytes root = model_calling({ "Fx\\Child.mdl" }, { "a.blp", "Textures\\Deep\\b.blp", "beside.blp" });
+		Bytes a = blp("packed a");
+		Bytes b = blp(std::string(70000, 'b'));
+		Bytes c = blp("packed c");
+
+		std::vector<wmpack_build::Item> items() const {
+			wmpack_build::Item compressed = wmpack_build::zlib_item(wmpack_build::deflate_bytes(b), b);
+			compressed.name = "textures/deep/B.blp";
+			compressed.format = "BLP1";
+			return { wmpack_build::model_item("fx/Shot.mdx", root), wmpack_build::blp_item("a.blp", a), compressed,
+				wmpack_build::model_item("fx\\child.mdx", child), wmpack_build::blp_item("c.blp", c) };
+		}
+
+		/// The pack, and beside it files of the same names that must never be read.
+		fs::path write(const Setup& setup, const std::vector<wmpack_build::Item>& entries) const {
+			const fs::path file = setup.effect / "effect.wmpack";
+			write_file(file, wmpack_build::build(entries));
+			for (const char* decoy : { "a.blp", "c.blp", "beside.blp", "Textures\\Deep\\b.blp", "fx\\a.blp", "fx\\beside.blp" }) {
+				write_file(setup.effect / decoy, blp("beside the pack"));
+			}
+			write_file(setup.effect / "Fx\\Child.mdx", model_naming({ "beside.blp" }));
+			return file;
+		}
+	};
+
+	/// A rewrite, with a write time the pack did not have before.
+	void rewrite_pack(const fs::path& file, const Bytes& bytes) {
+		const auto written = fs::last_write_time(file);
+		write_file(file, bytes);
+		fs::last_write_time(file, written + std::chrono::seconds(10));
+	}
+}
+
+TEST_CASE("import execute: a model from an effect pack arrives in a map copy with the pack's files byte for byte") {
+	const Setup setup("pack happy");
+	copy_test_map(setup);
+	const PackedEffect effect;
+	const fs::path pack = effect.write(setup, effect.items());
+	const auto beside = snapshot(setup.effect);
+	const auto before = snapshot(setup.map);
+
+	const ImportPlan plan = plan_pack(setup, pack / "fx" / "Shot.mdx").value();
+	CHECK(row_of(plan, "beside.blp").state == RowState::missing);
+	const auto result = model_import::execute_import(plan, setup.map);
+	REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().message));
+	CHECK(result->leftovers.empty());
+	CHECK(changed_files(before, snapshot(setup.map))
+		== std::set<std::wstring> { L"war3mapImported\\Shot.mdx", L"a.blp", L"Textures\\Deep\\b.blp", L"Fx\\Child.mdx", L"c.blp" });
+	CHECK(read_bytes(setup.map / "war3mapImported\\Shot.mdx") == effect.root);
+	CHECK(read_bytes(setup.map / "a.blp") == effect.a);
+	CHECK(read_bytes(setup.map / "Textures\\Deep\\b.blp") == effect.b);
+	CHECK(read_bytes(setup.map / "Fx\\Child.mdx") == effect.child);
+	CHECK(read_bytes(setup.map / "c.blp") == effect.c);
+	CHECK(snapshot(setup.effect) == beside);
+
+	MapFiles saved;
+	{
+		const MapWriteCapture capture(saved);
+		Imports().save(setup.map);
+	}
+	const std::vector<u8>& list = saved.at("war3map.imp");
+	const std::string_view names(reinterpret_cast<const char*>(list.data()), list.size());
+	CHECK(names.contains("war3mapImported\\Shot.mdx"));
+	CHECK(names.contains("Textures\\Deep\\b.blp"));
+
+	// The same model again, with the entry spelled .mdl: everything is there already.
+	const ImportPlan again = plan_pack(setup, pack / "fx" / "SHOT.mdl").value();
+	CHECK(again.files_to_copy == 0);
+	CHECK(row_of(again, "a.blp").state == RowState::same_in_map);
+}
+
+TEST_CASE("import execute: an effect pack's files that collide with the map's follow the picked action") {
+	const PackedEffect effect;
+	for (const std::optional<RowAction> action : { std::optional<RowAction>(), std::optional(RowAction::replace), std::optional(RowAction::skip) }) {
+		const Setup setup("pack collision");
+		copy_test_map(setup);
+		write_file(setup.map / "a.blp", blp("the map's"));
+		const fs::path pack = effect.write(setup, effect.items());
+		const auto before = snapshot(setup.map);
+
+		std::map<std::string, RowAction> actions;
+		if (action) {
+			actions["a.blp"] = *action;
+		}
+		const ImportPlan plan = plan_pack(setup, pack / "fx" / "Shot.mdx", actions).value();
+		const ImportRow& row = row_of(plan, "a.blp");
+		CHECK(row.state == RowState::other_file);
+		REQUIRE(model_import::execute_import(plan, setup.map).has_value());
+		const Bytes model = read_bytes(setup.map / "war3mapImported\\Shot.mdx");
+		if (action == RowAction::replace) {
+			CHECK(read_bytes(setup.map / "a.blp") == effect.a);
+			CHECK(model == effect.root);
+		} else if (action == RowAction::skip) {
+			CHECK(read_bytes(setup.map / "a.blp") == blp("the map's"));
+			CHECK(model == effect.root);
+		} else {
+			CHECK(row.target != row.path);
+			CHECK(read_bytes(setup.map / "a.blp") == blp("the map's"));
+			CHECK(read_bytes(setup.map / row.target) == effect.a);
+			CHECK(model != effect.root);
+		}
+		// Only a replace changes a file the map had.
+		CHECK((snapshot(setup.map).at(L"a.blp") == before.at(L"a.blp")) == (action != RowAction::replace));
+	}
+}
+
+TEST_CASE("import execute: a damaged entry of an effect pack is left out, the same way every time") {
+	const Setup setup("pack damaged entry");
+	copy_test_map(setup);
+	const PackedEffect effect;
+	std::vector<wmpack_build::Item> entries = effect.items();
+	entries[1].crc ^= 1; // a.blp
+	const fs::path pack = effect.write(setup, entries);
+	const auto before = snapshot(setup.map);
+
+	const auto first = plan_pack(setup, pack / "fx" / "Shot.mdx");
+	const auto second = plan_pack(setup, pack / "fx" / "Shot.mdx");
+	CHECK(row_of(first.value(), "a.blp").state == RowState::unreadable);
+	CHECK(row_of(first.value(), "a.blp").note == "The file in the effect pack cannot be used (crc_mismatch).");
+	CHECK_FALSE(row_of(first.value(), "a.blp").copy);
+	CHECK(model_import::same_plan(first, second));
+	REQUIRE(model_import::execute_import(*second, setup.map).has_value());
+	CHECK(changed_files(before, snapshot(setup.map))
+		== std::set<std::wstring> { L"war3mapImported\\Shot.mdx", L"Textures\\Deep\\b.blp", L"Fx\\Child.mdx", L"c.blp" });
+}
+
+TEST_CASE("import execute: an effect pack or entry that cannot be read plans nothing and says why") {
+	const Setup setup("pack refused");
+	copy_test_map(setup);
+	const PackedEffect effect;
+	const fs::path pack = effect.write(setup, effect.items());
+	const auto before = snapshot(setup.map);
+	const auto fails_with = [&](const fs::path& path, const std::string& mentions, const model_import::ImportLimits& limits = {}) {
+		ImportRequest request;
+		request.limits = limits;
+		request.model_bytes = bytes_of("left over");
+		request.model_folder = "kept";
+		request.actions["a.blp"] = RowAction::skip;
+		const auto read = model_import::read_pack_model(path, request);
+		REQUIRE(read.has_value());
+		REQUIRE_FALSE(read->has_value());
+		CAPTURE(read->error());
+		CHECK(read->error().contains(mentions));
+		CHECK(request.model_bytes.empty());
+		CHECK_FALSE(static_cast<bool>(request.source.find));
+		CHECK(request.model_folder == "kept");
+		CHECK(request.actions.size() == 1);
+		return read->error();
+	};
+
+	fails_with(pack / "fx" / "Missing.mdx", "the model is not in the effect pack");
+	fails_with(pack / "a.blp", "the model is not in the effect pack"); // a texture
+	fails_with(pack / "", "bare pack path");
+	fails_with(setup.effect / "gone.wmpack" / "Shot.mdx", "the effect pack cannot be read");
+	const std::uint64_t inflated = wmpack_inflate_count();
+	model_import::ImportLimits small;
+	small.model = 4;
+	fails_with(pack / "fx" / "Shot.mdx", "the model is larger than 4 bytes", small);
+	CHECK(wmpack_inflate_count() == inflated);
+
+	const Bytes whole = wmpack_build::build(effect.items());
+	write_file(setup.effect / "halved.wmpack", Bytes(whole.begin(), whole.begin() + whole.size() / 2));
+	fails_with(setup.effect / "halved.wmpack" / "fx" / "Shot.mdx", "(size_mismatch)");
+	write_file(setup.effect / "short.wmpack", Bytes(whole.begin(), whole.begin() + 10));
+	fails_with(setup.effect / "short.wmpack" / "fx" / "Shot.mdx", "(short_file)");
+	write_file(setup.effect / "text.wmpack", bytes_of(std::string(100, 't')));
+	fails_with(setup.effect / "text.wmpack" / "fx" / "Shot.mdx", "(bad_magic)");
+
+	std::vector<wmpack_build::Item> broken = effect.items();
+	broken[0].crc ^= 1;
+	write_file(setup.effect / "broken.wmpack", wmpack_build::build(broken));
+	const fs::path broken_model = setup.effect / "broken.wmpack" / "fx" / "Shot.mdx";
+	const std::string once = fails_with(broken_model, "the model in the effect pack cannot be used (crc_mismatch)");
+	CHECK(fails_with(broken_model, "crc_mismatch") == once);
+
+	// A model entry cut short inside the model: it is read, and the planner refuses it.
+	for (const std::size_t kept : { std::size_t { 0 }, std::size_t { 3 }, std::size_t { 17 }, effect.root.size() - 5 }) {
+		const std::string name = "cut" + std::to_string(kept) + ".wmpack";
+		write_file(setup.effect / name,
+			wmpack_build::build({ wmpack_build::model_item("Shot.mdx", Bytes(effect.root.begin(), effect.root.begin() + kept)) }));
+		const auto plan = plan_pack(setup, setup.effect / name / "Shot.mdx");
+		CAPTURE(kept);
+		REQUIRE_FALSE(plan.has_value());
+		CAPTURE(plan.error());
+		CHECK(plan.error().contains("the model cannot be read"));
+	}
+	CHECK(snapshot(setup.map) == before);
+
+	// A folder named like a pack holds loose files, and a loose path is no pack path: the request is not touched.
+	write_file(setup.effect / "folder.wmpack" / "Shot.mdx", effect.root);
+	for (const fs::path& loose : { setup.effect / "folder.wmpack" / "Shot.mdx", setup.effect / "Shot.mdx" }) {
+		ImportRequest request;
+		request.model_name = "kept.mdx";
+		request.model_bytes = bytes_of("kept");
+		CHECK_FALSE(model_import::read_pack_model(loose, request).has_value());
+		CHECK(request.model_name == "kept.mdx");
+		CHECK(request.model_bytes == bytes_of("kept"));
+	}
+}
+
+TEST_CASE("import execute: an effect pack that changes or goes away after the plan leaves the map as it was") {
+	const Setup setup("pack changed");
+	copy_test_map(setup);
+	PackedEffect effect;
+	const fs::path pack = effect.write(setup, effect.items());
+	const auto before = snapshot(setup.map);
+	const auto plan = plan_pack(setup, pack / "fx" / "Shot.mdx");
+	REQUIRE(plan.has_value());
+
+	// A failed rename at any point undoes the import.
+	for (int nth = 1; nth <= 5; nth++) {
+		CAPTURE(nth);
+		const auto failed = model_import::execute_import(*plan, setup.map, failing_move(nth));
+		REQUIRE_FALSE(failed.has_value());
+		CHECK(failed.error().not_undone.empty());
+		CHECK(snapshot(setup.map) == before);
+	}
+
+	// A repack with other content of the same size.
+	effect.a = blp("PACKED A");
+	rewrite_pack(pack, wmpack_build::build(effect.items()));
+	const auto result = model_import::execute_import(*plan, setup.map);
+	REQUIRE_FALSE(result.has_value());
+	CHECK(result.error().message.contains("pack_changed"));
+	CHECK(snapshot(setup.map) == before);
+	const auto fresh = plan_pack(setup, pack / "fx" / "Shot.mdx");
+	REQUIRE(fresh.has_value());
+	CHECK_FALSE(model_import::same_plan(plan, fresh));
+
+	// Cut short, then gone.
+	const Bytes whole = wmpack_build::build(effect.items());
+	rewrite_pack(pack, Bytes(whole.begin(), whole.begin() + whole.size() / 2));
+	CHECK_FALSE(model_import::execute_import(*fresh, setup.map).has_value());
+	fs::remove(pack);
+	CHECK_FALSE(model_import::execute_import(*fresh, setup.map).has_value());
+	CHECK_FALSE(plan_pack(setup, pack / "fx" / "Shot.mdx").has_value());
+	CHECK(snapshot(setup.map) == before);
+}
+
+TEST_CASE("import execute: no name inside an effect pack leads a write out of the map folder") {
+	const Setup setup("pack hostile");
+	copy_test_map(setup);
+	const auto outside = snapshot(setup.outside);
+	std::size_t number = 0;
+
+	// Names the pack format itself refuses: the pack is not opened.
+	for (const std::string name :
+		{ "..\\evil.mdx", "fx/../../evil.mdx", "C:\\evil.mdx", "\\\\server\\share\\evil.mdx", "\\evil.mdx", "a.mdx:stream" }) {
+		CAPTURE(name);
+		const fs::path file = setup.effect / ("refused" + std::to_string(number++) + ".wmpack");
+		write_file(file, wmpack_build::build({ wmpack_build::model_item(name, model_naming({})) }));
+		ImportRequest request;
+		const auto read = model_import::read_pack_model(file / "Shot.mdx", request);
+		REQUIRE(read.has_value());
+		REQUIRE_FALSE(read->has_value());
+		CHECK(read->error().contains("(bad_name)"));
+	}
+
+	// Names the format allows but a map must not take as they are.
+	const std::vector<std::string> names { "war3map.mdx", "war3mapUnits.mdx", "CON.mdx", "aux.v2.mdx", "a<b>|c?d*e\"f.mdx",
+		"scripts\\war3map.mdx", " lead.mdx", "...mdx", "x.hivewe-tmp.mdx", std::string(200, 'n') + ".mdx", "\xC3\xBC.mdx" };
+	// Textures the pack holds under names the map keeps for itself, and paths out of the map folder that no entry can have.
+	const std::vector<std::string> textures { "war3mapMap.blp", "CON.blp", "..\\outside\\sentinel.blp", "C:\\evil.blp" };
+	for (const std::string& name : names) {
+		CAPTURE(name);
+		const fs::path file = setup.effect / ("allowed" + std::to_string(number++) + ".wmpack");
+		write_file(file,
+			wmpack_build::build({ wmpack_build::model_item(name, model_naming(textures)),
+				wmpack_build::blp_item("war3mapMap.blp", blp("hostile")), wmpack_build::blp_item("CON.blp", blp("hostile")) }));
+		const auto before = snapshot(setup.map);
+		const std::u8string entry(name.begin(), name.end());
+		const auto plan = plan_pack(setup, fs::path(file.native() + L"\\" + fs::path(entry).native()));
+		REQUIRE_MESSAGE(plan.has_value(), (plan ? std::string() : plan.error()));
+		const auto result = model_import::execute_import(*plan, setup.map);
+		REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().message));
+		const std::set<std::wstring> changed = changed_files(before, snapshot(setup.map));
+		CHECK(changed.size() <= 1);
+		for (const std::wstring& written : changed) {
+			CHECK(written.starts_with(L"war3mapImported\\"));
+			CHECK(written.ends_with(L".mdx"));
+		}
+		CHECK(snapshot(setup.outside) == outside);
+	}
+	CHECK_FALSE(fs::exists(setup.root / "evil.mdx"));
+	CHECK_FALSE(fs::exists(setup.root / "evil.blp"));
 }

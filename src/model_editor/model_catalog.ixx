@@ -37,7 +37,24 @@ export enum class ModelCategory {
 export struct ModelEntry {
 	fs::path path;
 	ModelCategory category;
+	/// For a model inside an effect pack: the pack file, and `path` is `pack` / entry name. Empty for a model that is a file.
+	fs::path pack;
 };
+
+/// The folder a model is listed in: that of its file, for a model inside a pack that of the pack.
+export fs::path listing_folder(const ModelEntry& entry) {
+	return entry.pack.empty() ? entry.path.parent_path() : entry.pack.parent_path();
+}
+
+/// What the browser calls a listed model: its file name, and for a model inside an effect pack the pack's file name followed by the
+/// whole entry name ("X.wmpack/Shot.mdx"), so equal entry names of different packs stay apart.
+export fs::path listing_name(const ModelEntry& entry) {
+	if (entry.pack.empty()) {
+		return entry.path.filename();
+	}
+	// `path` is `pack` / entry name, so the pack's file name starts where `pack` ends minus its length.
+	return fs::path(entry.path.native().substr(entry.pack.native().size() - entry.pack.filename().native().size()));
+}
 
 /// The browser's "Models" and "VFX/SFX" filters. Every entry is exactly one of the two, so their counts add up to the total.
 export enum class ModelKind {

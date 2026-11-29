@@ -84,6 +84,9 @@ class ModelBrowserPanel : public QWidget {
 	/// Rows shown with the failed mark, and the rows whose tile is animated right now.
 	int failed_rows() const;
 	int animated_tiles() const;
+	/// QA: what a listed row shows (empty when there is no such row), and the file name its thumbnail was last stamped with.
+	QString describe_row(int row) const;
+	QString thumbnail_key(int row) const;
 
 	/// The list's menu for a row ("Import to Map...", "Keep Tab"), not shown yet; the caller owns it. Null when there is no such row.
 	QMenu* create_model_menu(int row);

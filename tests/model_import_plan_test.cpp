@@ -1,5 +1,6 @@
 #define DOCTEST_CONFIG_USE_STD_HEADERS
 #include <doctest/doctest.h>
+#include <zlib.h>
 
 import std;
 import BinaryReader;
@@ -11,6 +12,9 @@ import MDX;
 import MdxModelPaths;
 import MdxTexturePaths;
 import ModelImport;
+import WmPack;
+
+#include "wmpack_builder.h"
 
 namespace fs = std::filesystem;
 
@@ -1394,6 +1398,79 @@ namespace {
 		}
 		return rows;
 	}
+}
+
+TEST_CASE("import plan: a model from an effect pack takes its files from that pack only") {
+	const ScratchFolder scratch("pack");
+	const Bytes child = model_calling({}, { "child.blp" });
+	const Bytes root = model_calling({ emits("Fx\\Child.mdl"), attaches("Beside.mdl") },
+		{ "war3mapImported\\fx\\Packed.blp", "game.blp", "beside.blp", "broken.blp" });
+	const auto blp_entry = [](const std::string& name, const Bytes& bytes) {
+		return wmpack_build::blp_item(name, bytes);
+	};
+	wmpack_build::Item broken = blp_entry("broken.blp", blp("broken"));
+	broken.crc ^= 1;
+	wmpack_build::Item compressed = wmpack_build::zlib_item(wmpack_build::deflate_bytes(blp("child")), blp("child"));
+	compressed.name = "child.blp";
+	compressed.format = "BLP1";
+	const fs::path file = scratch.root / "effect.wmpack";
+	scratch.write("effect.wmpack",
+		wmpack_build::build({ wmpack_build::model_item("Shot.mdx", root), wmpack_build::model_item("fx\\child.mdx", child),
+			blp_entry("war3mapImported\\fx\\packed.BLP", blp("packed")), compressed, broken }));
+	// Beside the pack: never read.
+	scratch.write("beside.blp", blp("beside"));
+	scratch.write("game.blp", blp("beside the pack, not the game's"));
+	scratch.write("Beside.mdx", child);
+
+	const std::shared_ptr<const WmPack> pack = open_pack_shared(file).value();
+	World world;
+	world.sd = { { "game.blp", blp("game") } };
+	world.hd = world.sd;
+	ImportRequest request = world.request(root, "Shot.mdx");
+	request.source = model_import::pack_file_source(pack);
+	const ImportPlan plan = world.plan(request);
+
+	const std::vector<std::string> expected_keys = {
+		"war3mapimported\\shot.mdx", "war3mapimported\\fx\\packed.blp", "game.blp", "beside.blp",
+		"broken.blp",                "fx\\child.mdx",                   "child.blp", "beside.mdx",
+	};
+	CHECK(keys_of(plan) == expected_keys);
+	CHECK(row_of(plan, "war3mapimported\\fx\\packed.blp").state == RowState::will_copy);
+	CHECK(written(row_of(plan, "war3mapimported\\fx\\packed.blp")) == blp("packed"));
+	CHECK(row_of(plan, "game.blp").state == RowState::game_file);
+	CHECK_FALSE(row_of(plan, "game.blp").copy);
+	CHECK(row_of(plan, "beside.blp").state == RowState::missing);
+	CHECK(row_of(plan, "broken.blp").state == RowState::unreadable);
+	CHECK(row_of(plan, "broken.blp").note == "The file in the effect pack cannot be used (crc_mismatch).");
+	CHECK(row_of(plan, "fx\\child.mdx").state == RowState::will_copy);
+	CHECK(written(row_of(plan, "fx\\child.mdx")) == child);
+	CHECK(written(row_of(plan, "child.blp")) == blp("child"));
+	CHECK(row_of(plan, "beside.mdx").state == RowState::missing);
+	CHECK(row_of(plan, "beside.blp").note == "Not found in the effect pack, in the map or in the game.");
+	CHECK(row_of(plan, "beside.mdx").note == "Not found in the effect pack, in the map or in the game.");
+	CHECK(request.source.effect_pack);
+	CHECK_FALSE(model_import::folder_file_source(scratch.root).effect_pack);
+	CHECK(plan.files_to_copy == 4);
+	CHECK(written_model(plan) == root);
+
+	// A plan made again says the same: an entry an earlier read found broken does not turn into a missing file.
+	const std::expected<ImportPlan, std::string> again = world.plan(request);
+	CHECK(row_of(again.value(), "broken.blp").state == RowState::unreadable);
+	CHECK(model_import::same_plan(plan, again));
+
+	// The size of an entry is known before it is unpacked.
+	ImportRequest limited = request;
+	limited.limits.texture = 4;
+	const std::uint64_t inflated = wmpack_inflate_count();
+	CHECK(row_of(world.plan(limited), "child.blp").state == RowState::too_large);
+	CHECK(wmpack_inflate_count() == inflated);
+
+	// A pack that changes after the plan gives no other bytes.
+	const ImportRow& packed = row_of(plan, "war3mapimported\\fx\\packed.blp");
+	fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(10));
+	CHECK_FALSE(packed.source->read().has_value());
+
+	CHECK_FALSE(model_import::pack_file_source(nullptr).find({ .display = "child.blp", .key = "child.blp" })->has_value());
 }
 
 TEST_CASE("import plan: the destination a child model path stands for") {

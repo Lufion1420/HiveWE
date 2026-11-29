@@ -228,10 +228,11 @@ class FolderModelListModel : public QAbstractTableModel {
 		rows.reserve(indices.size());
 		for (const std::size_t i : indices) {
 			const fs::path& relative = models[i].path;
-			const fs::path parent = relative.parent_path();
+			// A model inside an effect pack is listed in the folder of its pack.
+			const fs::path parent = listing_folder(models[i]);
 			Row row;
 			row.path = QString::fromStdWString(hierarchy_paths ? relative.generic_wstring() : (new_root / relative).generic_wstring());
-			row.name = QString::fromStdWString(relative.filename().wstring());
+			row.name = native(listing_name(models[i]));
 			row.folder = native(parent);
 			row.top_folder = parent.empty() ? QString() : native(*parent.begin());
 			row_of.insert(row.path, static_cast<int>(rows.size()));
@@ -781,7 +782,8 @@ void ModelBrowserPanel::set_folder(const QString& path) {
 	} else {
 		Listing* running = slot.get();
 		slot->running = std::async(std::launch::async, [running] {
-			return scan_model_folder(running->root, &running->cancel, &running->found);
+			// A folder the user picked also lists the models inside its effect packs.
+			return scan_model_folder(running->root, &running->cancel, &running->found, true);
 		});
 		scan_timer->start();
 	}
@@ -1351,6 +1353,25 @@ int ModelBrowserPanel::failed_rows() const {
 
 int ModelBrowserPanel::animated_tiles() const {
 	return cache ? cache->animated_tiles() : 0;
+}
+
+QString ModelBrowserPanel::describe_row(const int row) const {
+	if (row < 0 || row >= list_model->rowCount()) {
+		return {};
+	}
+	const QModelIndex index = list_model->index(row, 0);
+	const QString path = list_model->path_at(row);
+	return QString("row %1 name '%2' folder '%3' column '%4' failed %5 thumbnail %6 tooltip '%7'")
+		.arg(row)
+		.arg(index.data(Qt::DisplayRole).toString(), index.data(folder_role).toString())
+		.arg(list_model->index(row, 1).data(Qt::DisplayRole).toString())
+		.arg(list_model->is_failed(path) ? 1 : 0)
+		.arg(cache && !cache->pixmap(path).isNull() ? 1 : 0)
+		.arg(index.data(Qt::ToolTipRole).toString());
+}
+
+QString ModelBrowserPanel::thumbnail_key(const int row) const {
+	return cache ? cache->key_of(list_model->path_at(row)) : QString();
 }
 
 void ModelBrowserPanel::mark_failed(const QString& path) {

@@ -191,6 +191,11 @@ namespace {
 			return {};
 		}
 
+		// Before the file is looked at: the path of a pack entry names no file.
+		if (const auto in_pack = model_import::read_pack_model(file, request)) {
+			return *in_pack;
+		}
+
 		request.origin = Origin::folder;
 		request.source = model_import::folder_file_source(file.parent_path());
 		std::error_code ec;
@@ -378,9 +383,9 @@ namespace {
 		return text + ".";
 	}
 
-	ImportFileRow file_row(const ImportPlan& plan, const ImportRow& row) {
+	ImportFileRow file_row(const ImportPlan& plan, const ImportRow& row, const bool effect_pack) {
 		using Icon = ImportFileRow::Icon;
-		const QString own_source = row.kind == RowKind::model ? "Model" : "Model folder";
+		const QString own_source = row.kind == RowKind::model ? "Model" : effect_pack ? "Effect pack" : "Model folder";
 
 		ImportFileRow shown;
 		shown.key = QString::fromStdString(row.key);
@@ -404,6 +409,7 @@ namespace {
 			case RowState::same_as_game:
 				set(own_source, "Same as game", Icon::ok);
 				shown.detail = row.kind == RowKind::model ? "The model is exactly the game's, so the game's is used."
+					: effect_pack                         ? "The file in the effect pack is exactly the game's, so the game's is used."
 														  : "The file in the model's folder is exactly the game's, so the game's is used.";
 				break;
 			case RowState::differs_from_game:
@@ -421,7 +427,7 @@ namespace {
 				break;
 			case RowState::in_map:
 				set("Map files", "Not copied", Icon::ok);
-				shown.detail = "Not beside the model. The model uses the map's file.";
+				shown.detail = effect_pack ? "Not in the pack. The model uses the map's file." : "Not beside the model. The model uses the map's file.";
 				break;
 			case RowState::missing:
 				set({}, "Missing", Icon::error);
@@ -467,7 +473,7 @@ namespace {
 		QList<ImportFileRow> rows;
 		if (session.plan) {
 			for (const ImportRow& row : session.plan->rows) {
-				rows.push_back(file_row(*session.plan, row));
+				rows.push_back(file_row(*session.plan, row, session.request.source.effect_pack));
 			}
 		}
 		return rows;

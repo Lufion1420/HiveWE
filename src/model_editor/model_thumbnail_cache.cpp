@@ -39,16 +39,15 @@ namespace {
 		return QString("hwe-thumb:") + QString::fromStdString(file_key);
 	}
 
-	using ParseResult = std::pair<std::shared_ptr<mdx::MDX>, std::string>;
+	/// A parsed model with where it looks for its textures (both from one read), or why it could not be read.
+	struct ParseResult {
+		LoadedModel model;
+		std::string error;
+	};
 
 	/// A file on disk (the browser's Folder source) is named by an absolute path; map and game models are not.
 	bool is_local_model(const QString& path) {
 		return fs::path(path.toStdWString()).is_absolute();
-	}
-
-	/// Like the Model Editor: a model from disk looks for its textures in its own folder first.
-	ModelTextureSource texture_source_of(const QString& path) {
-		return is_local_model(path) ? ModelTextureSource::beside(fs::path(path.toStdWString())) : ModelTextureSource {};
 	}
 
 	/// Reads and parses a model on a worker. The worker never touches GL or Qt.
@@ -59,13 +58,13 @@ namespace {
 				// Through the Model Editor's loader: a damaged model is refused before it reaches the mesh and skeleton.
 				auto loaded = load_browser_model(fs::path(name));
 				if (!loaded) {
-					return { nullptr, loaded.error() };
+					return { {}, loaded.error() };
 				}
-				return { std::move(loaded.value()), std::string() };
+				return { std::move(*loaded), std::string() };
 			} catch (const std::exception& e) {
-				return { nullptr, e.what() };
+				return { {}, e.what() };
 			} catch (...) {
-				return { nullptr, "unknown error while reading the model" };
+				return { {}, "unknown error while reading the model" };
 			}
 		});
 	}
@@ -155,7 +154,7 @@ struct ModelThumbnailCache::Job {
 struct ModelThumbnailCache::Ready {
 	QString path;
 	std::string norm;
-	std::shared_ptr<mdx::MDX> mdx;
+	LoadedModel model;
 };
 
 /// The private offscreen context and everything created in it: the still renders and the animated tiles. Created on first use, on the
@@ -199,7 +198,8 @@ class ModelThumbnailCache::Renderer {
 	/// Null image with `error` filled in when the model cannot be drawn.
 	/// `evicted` is increased by the number of cached resources (the model's textures) released again after the draw.
 	/// A model from disk is cropped to what was drawn (content_square); `crop` receives that square when given.
-	QImage render(const std::shared_ptr<mdx::MDX>& mdx, const QString& path, std::string& error, std::size_t& evicted, QRect* crop = nullptr) {
+	QImage render(const LoadedModel& model, const QString& path, std::string& error, std::size_t& evicted, QRect* crop = nullptr) {
+		const std::shared_ptr<mdx::MDX>& mdx = model.mdx;
 		if (!usable) {
 			error = "no OpenGL context for thumbnails";
 			return {};
@@ -233,7 +233,7 @@ class ModelThumbnailCache::Renderer {
 
 			{
 				// The mesh and skeleton die at the end of this block, while our context is still current.
-				const auto mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, texture_source_of(path));
+				const auto mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, model.textures);
 				SkeletalModelInstance skeleton(mdx);
 
 				// Same pose rules as the Object Editor grid: "stand", else a sequence that has content.
@@ -325,9 +325,10 @@ class ModelThumbnailCache::Renderer {
 		const void* owner,
 		const QString& path,
 		const std::string& norm,
-		const std::shared_ptr<mdx::MDX>& mdx,
+		const LoadedModel& model,
 		std::size_t& evicted
 	) {
+		const std::shared_ptr<mdx::MDX>& mdx = model.mdx;
 		std::vector<SequenceCandidate> candidates;
 		candidates.reserve(mdx->sequences.size());
 		for (const mdx::Sequence& sequence : mdx->sequences) {
@@ -344,7 +345,7 @@ class ModelThumbnailCache::Renderer {
 		std::string error;
 		// A model from disk plays in the square its still thumbnail was cropped to, so the tile does not jump when it starts.
 		QRect crop;
-		if (is_local_model(path) && render(mdx, path, error, evicted, &crop).isNull()) {
+		if (is_local_model(path) && render(model, path, error, evicted, &crop).isNull()) {
 			crop = QRect();
 		}
 		if (!make_current(error)) {
@@ -362,7 +363,7 @@ class ModelThumbnailCache::Renderer {
 			tile.path = path;
 			tile.norm = norm;
 			tile.mdx = mdx;
-			tile.mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, texture_source_of(path));
+			tile.mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, model.textures);
 			tile.skeleton = std::make_unique<SkeletalModelInstance>(mdx);
 			tile.skeleton->set_sequence(sequence);
 			tile.skeleton->update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
@@ -698,6 +699,11 @@ QPixmap ModelThumbnailCache::pixmap(const QString& path) const {
 	return {};
 }
 
+QString ModelThumbnailCache::key_of(const QString& path) const {
+	const auto key = file_keys.find(model_catalog_key(path.toStdString()));
+	return key == file_keys.end() ? QString() : QString::fromStdString(key->second);
+}
+
 bool ModelThumbnailCache::failed(const QString& path) const {
 	return failed_paths.contains(model_catalog_key(path.toStdString()));
 }
@@ -765,13 +771,11 @@ std::string ModelThumbnailCache::file_key(const QString& path, const std::string
 	if (const auto it = file_keys.find(norm); it != file_keys.end()) {
 		return it->second;
 	}
-	// A model from disk or from the map is stamped with its file's time, a stock one with the game build.
+	// A model from disk or from the map is stamped with its file (its pack, for a model inside one), a stock one with the game build.
 	std::string stamp = game_stamp;
 	if (is_local_model(path) || !hierarchy.map_directory.empty()) {
-		std::error_code ec;
-		const fs::path on_disk = hierarchy.map_directory / fs::path(path.toStdWString()); // an absolute path stays as it is
-		if (fs::is_regular_file(on_disk, ec)) {
-			stamp = std::to_string(fs::last_write_time(on_disk, ec).time_since_epoch().count());
+		if (auto file_stamp = model_file_stamp(fs::path(path.toStdWString()), hierarchy.map_directory)) {
+			stamp = std::move(*file_stamp);
 		}
 	}
 	const std::string key = model_thumbnail_key(
@@ -828,10 +832,10 @@ void ModelThumbnailCache::harvest_jobs() {
 			++it;
 			continue;
 		}
-		auto [mdx, error] = job.result.get();
+		auto [model, error] = job.result.get();
 		if (job.generation == generation) {
-			if (mdx) {
-				ready.push_back(Ready { job.path, job.norm, std::move(mdx) });
+			if (model.mdx) {
+				ready.push_back(Ready { job.path, job.norm, std::move(model) });
 			} else {
 				mark_failed(job.path, job.norm, error);
 			}
@@ -885,9 +889,9 @@ void ModelThumbnailCache::tick() {
 
 		std::string error;
 		std::size_t evicted = 0;
-		const QImage image = ensure_renderer().render(item.mdx, item.path, error, evicted);
+		const QImage image = ensure_renderer().render(item.model, item.path, error, evicted);
 		evicted_count += static_cast<int>(evicted);
-		item.mdx.reset();
+		item.model = {};
 		if (image.isNull()) {
 			mark_failed(item.path, item.norm, error);
 		} else {
@@ -987,16 +991,16 @@ void ModelThumbnailCache::animation_tick() {
 			++it;
 			continue;
 		}
-		auto [mdx, error] = job.result.get();
-		if (mdx && wanted(job.norm) && !gl.has_tile(this, job.norm)) {
-			const Renderer::TileResult result = gl.add_tile(this, job.path, job.norm, mdx, evicted);
+		auto [model, error] = job.result.get();
+		if (model.mdx && wanted(job.norm) && !gl.has_tile(this, job.norm)) {
+			const Renderer::TileResult result = gl.add_tile(this, job.path, job.norm, model, evicted);
 			if (result == Renderer::TileResult::StillOnly) {
 				still_only.insert(job.norm);
 			} else if (result == Renderer::TileResult::Failed) {
 				temporarily_failed.insert(job.norm); // retried after the next stop_animation
 			}
 			++added;
-		} else if (!mdx) {
+		} else if (!model.mdx) {
 			still_only.insert(job.norm);
 		}
 		it = animation_jobs.erase(it);

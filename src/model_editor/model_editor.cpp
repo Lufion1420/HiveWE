@@ -34,6 +34,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTextDocument>
 #include <QUrl>
 
 #include <DockAreaTitleBar.h>
@@ -92,9 +93,10 @@ class CCustomComponentsFactory: public ads::CDockComponentsFactory {
 /// A read the Model Browser asked for, running on a worker (load_browser_model touches neither GL nor Qt).
 struct ModelEditor::PreviewLoad {
 	QString path;
-	std::future<std::expected<std::shared_ptr<mdx::MDX>, std::string>> result;
+	std::future<std::expected<LoadedModel, std::string>> result;
 	QElapsedTimer clock;
 	std::shared_ptr<mdx::MDX> model; // filled when done
+	ModelTextureSource textures; // of that model, from the same read
 	QString error;
 };
 
@@ -276,7 +278,7 @@ void ModelEditor::build_toolbar() {
 		return action;
 	};
 
-	connect(add("Open", "open", "Open a model file (.mdx or .mdl)", true), &QAction::triggered, this, [this] { open_file(); });
+	connect(add("Open", "open", "Open a model file or effect pack (.mdx, .mdl or .wmpack)", true), &QAction::triggered, this, [this] { open_file(); });
 	QAction* browser_action = browser_dock->toggleViewAction();
 	browser_action->setToolTip("Show or hide the Model Browser panel");
 	toolbar->addAction(browser_action);
@@ -622,14 +624,112 @@ void ModelEditor::open_file() {
 		this,
 		"Open Model File",
 		settings.value("openDirectory", QDir::current().path()).toString(),
-		"MDLX (*.mdl *.MDL *.mdx *.MDX)"
+		"Models (*.mdx *.mdl *.wmpack);;MDLX (*.mdl *.MDL *.mdx *.MDX);;Effect packs (*.wmpack)"
 	);
 
-	if (file_name == "") {
+	open_picked_file(file_name);
+}
+
+void ModelEditor::open_picked_file(const QString& file_name) {
+	if (file_name.isEmpty()) {
 		return;
 	}
+	open_path(fs::path(file_name.toStdWString()), true);
+}
 
-	show_model(fs::path(file_name.toStdWString()), true);
+bool ModelEditor::open_path(const fs::path& path, const bool local_file, std::string* error) {
+	// By the name alone: a relative one is no file on disk, and the loader refuses it as a bare pack path where that applies.
+	if (path.is_absolute() && has_pack_extension(path)) {
+		return open_pack_file(path, error);
+	}
+	return show_model(path, local_file, nullptr, error);
+}
+
+/// A message about opening a model. It holds names from files and packs: shown as plain text, with places where a long word may wrap.
+static void show_open_message(QWidget* parent, const QString& title, const QString& text) {
+	QString breakable;
+	int run = 0;
+	for (const QChar c : text) {
+		breakable += c;
+		run = c.isSpace() ? 0 : run + 1;
+		if (c == '\\' || c == '/' || c == '_' || (run >= 40 && !c.isHighSurrogate())) {
+			breakable += QChar(0x200B);
+			run = 0;
+		}
+	}
+	QMessageBox box(QMessageBox::Information, title, breakable, QMessageBox::Ok, parent);
+	box.setTextFormat(Qt::PlainText);
+	box.exec();
+}
+
+bool ModelEditor::open_pack_file(const fs::path& pack, std::string* error) {
+	constexpr std::size_t max_pack_tabs = 16;
+	constexpr qsizetype listed_failures = 5;
+	const QString pack_name = QString::fromStdWString(pack.filename().wstring());
+	const auto report = [&](const QString& title, const QString& text) {
+		if (error) {
+			*error += (error->empty() ? "" : "\n") + text.toStdString();
+		} else {
+			show_open_message(this, title, text);
+		}
+	};
+
+	const auto names = list_pack_models(pack);
+	if (!names) {
+		report("Opening model failed",
+			QString("%1 is not a readable effect pack: %2 (%3)")
+				.arg(pack_name, QString::fromStdString(names.error().message), QString::fromStdString(names.error().code)));
+		return false;
+	}
+	if (names->empty()) {
+		report("Opening model failed", pack_name + " holds no model that can be opened");
+		return false;
+	}
+
+	const std::size_t tried = std::min(names->size(), max_pack_tabs);
+	QStringList failures;
+	for (std::size_t i = 0; i < tried; ++i) {
+		const std::string& name = (*names)[i];
+		std::string why;
+		if (!show_model(pack / fs::path(std::u8string(name.begin(), name.end())), true, nullptr, &why)) {
+			const QString entry = QString::fromStdString(name);
+			const QString reason = QString::fromStdString(why);
+			failures << (reason.contains(entry) ? reason : entry + ": " + reason);
+		}
+	}
+	if (!failures.isEmpty()) {
+		QString text = QString("Some models of %1 could not be opened:\n\n").arg(pack_name) + failures.mid(0, listed_failures).join('\n');
+		if (failures.size() > listed_failures) {
+			text += QString("\nand %1 more").arg(failures.size() - listed_failures);
+		}
+		report("Opening model failed", text);
+	}
+	if (names->size() > tried) {
+		report("Open effect pack",
+			QString("%1 the first %2 of %3 models. Open the others from the Model Browser.")
+				.arg(failures.isEmpty() ? "Opened" : "Tried")
+				.arg(tried)
+				.arg(names->size()));
+	}
+	return static_cast<std::size_t>(failures.size()) < tried;
+}
+
+/// For a model inside an effect pack on disk: the tab's title (the entry name) and tool tip ("<pack>\<entry>"). Nothing for any other path.
+static std::optional<std::pair<QString, QString>> pack_tab_text(const fs::path& path) {
+	if (!path.is_absolute()) {
+		return std::nullopt;
+	}
+	const auto in_pack = resolve_disk_pack_path(path);
+	if (!in_pack || !in_pack->has_value()) {
+		return std::nullopt;
+	}
+	const QString entry = QString::fromStdString((*in_pack)->entry);
+	QString tool_tip = QString::fromStdWString((*in_pack)->pack.filename().wstring()) + "\\" + entry;
+	// A tool tip guesses its format, and the entry name comes from the pack.
+	if (Qt::mightBeRichText(tool_tip)) {
+		tool_tip = "<qt>" + tool_tip.toHtmlEscaped() + "</qt>";
+	}
+	return std::pair { entry, tool_tip };
 }
 
 /// The italic title of the preview tab (see the themes, ads--CDockWidgetTab[preview="true"]).
@@ -719,7 +819,8 @@ void ModelEditor::poll_preview_load() {
 	}
 	auto result = load.result.get();
 	if (result) {
-		load.model = std::move(result.value());
+		load.model = std::move(result->mdx);
+		load.textures = std::move(result->textures);
 	} else {
 		load.error = QString::fromStdString(result.error());
 	}
@@ -771,20 +872,22 @@ void ModelEditor::reload_preview() {
 void ModelEditor::show_preview(PreviewLoad& load) {
 	const fs::path file(load.path.toStdWString());
 	const QString name = QString::fromStdWString(file.filename().wstring());
-	// A model from disk looks for its textures in its own folder first; map and game models resolve through the Hierarchy alone.
-	ModelTextureSource source = file.is_absolute() ? ModelTextureSource::beside(file) : ModelTextureSource {};
+	const auto pack_text = pack_tab_text(file);
+	const QString title = pack_text ? pack_text->first : name;
 
+	// load.textures is the source the model was read with: its folder or its pack, none for map and game models.
 	ModelEditorGLWidget* widget = nullptr;
 	if (preview_tab) {
 		widget = qobject_cast<ModelEditorGLWidget*>(preview_tab->widget());
-		widget->set_model(load.model, std::move(source));
-		preview_tab->setWindowTitle(name);
+		widget->set_model(load.model, load.textures);
+		preview_tab->setWindowTitle(title);
 	} else {
-		widget = new ModelEditorGLWidget(nullptr, load.model, false, std::move(source));
-		preview_tab = create_tab(widget, name);
+		widget = new ModelEditorGLWidget(nullptr, load.model, false, load.textures);
+		preview_tab = create_tab(widget, title);
 		mark_preview(preview_tab, true);
 		dock_manager->addDockWidget(ads::CenterDockWidgetArea, preview_tab, dock_area);
 	}
+	preview_tab->setTabToolTip(pack_text ? pack_text->second : QString());
 	preview_tab->setProperty("modelPath", load.path);
 	preview_path = load.path;
 
@@ -873,7 +976,7 @@ bool ModelEditor::show_model(const fs::path& path, const bool local_file, ads::C
 		if (error) {
 			*error = result.error();
 		} else {
-			QMessageBox::information(this, "Opening model failed", QString::fromStdString(result.error()));
+			show_open_message(this, "Opening model failed", QString::fromStdString(result.error()));
 		}
 		return false;
 	}
@@ -882,7 +985,7 @@ bool ModelEditor::show_model(const fs::path& path, const bool local_file, ads::C
 }
 
 std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::path& path, const bool local_file) {
-	std::shared_ptr<mdx::MDX> mdx;
+	LoadedModel model;
 	// path::string() throws for characters the system code page cannot hold.
 	const QString file_name = QString::fromStdWString(path.filename().wstring());
 	const QString extension = QString::fromStdWString(path.extension().wstring()).toLower();
@@ -892,22 +995,33 @@ std::expected<ads::CDockWidget*, std::string> ModelEditor::open_model(const fs::
 		if (!loaded.has_value()) {
 			return std::unexpected(loaded.error());
 		}
-		mdx = std::move(loaded.value());
+		model = std::move(*loaded);
 	} else {
 		auto loaded = load_browser_model(path); // a Hierarchy path; catches what the reader throws
 		if (!loaded.has_value()) {
 			return std::unexpected(loaded.error());
 		}
-		mdx = std::move(loaded.value());
+		model = std::move(*loaded);
 	}
 
-	// A model from disk looks for its textures in its own folder first; map and game models resolve through the Hierarchy alone.
-	auto* gl_widget = new ModelEditorGLWidget(nullptr, mdx, false, local_file ? ModelTextureSource::beside(path) : ModelTextureSource {});
+	// A model from disk looks for its textures in its own folder or its effect pack first; map and game models resolve through the
+	// Hierarchy alone (also a relative .mdl, which is read from disk without being a model from disk).
+	const bool from_disk = local_file || path.is_absolute();
+	auto* gl_widget = new ModelEditorGLWidget(nullptr, model.mdx, false, from_disk ? std::move(model.textures) : ModelTextureSource {});
 	gl_widget->set_wireframe(wireframe_action->isChecked());
 
-	ads::CDockWidget* dock_tab = create_tab(gl_widget, file_name);
+	// A pack path may spell its entry .mdl, but the .mdx entry is what was read: the tab names that one, and Import to Map takes it.
+	fs::path shown = path;
+	if (extension == ".mdl" && pack_tab_text(path)) {
+		shown.replace_extension(".mdx");
+	}
+	const auto pack_text = pack_tab_text(shown);
+	ads::CDockWidget* dock_tab = create_tab(gl_widget, pack_text ? pack_text->first : file_name);
+	if (pack_text) {
+		dock_tab->setTabToolTip(pack_text->second);
+	}
 	// The Model Browser brings this tab forward instead of reading the model again (see tab_showing).
-	dock_tab->setProperty("modelPath", QString::fromStdWString(local_file ? fs::absolute(path).generic_wstring() : path.generic_wstring()));
+	dock_tab->setProperty("modelPath", QString::fromStdWString(from_disk ? fs::absolute(shown).generic_wstring() : shown.generic_wstring()));
 	return dock_tab;
 }
 
@@ -968,7 +1082,12 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   wait:<ms>  play  pause  restart  loop:on|off  speed:<0.25|0.5|1|1.5|2>  wireframe:on|off  geoset:<n>:on|off
 //   seq-combo:<n>  seq-list:<n>  slider:<0..1000>  mark  state  shot:<png of the window>  viewshot:<png of the viewport>
 //   save-mdx:<name.mdx>  (runs the Save to MDX write path into a plain file name beside the result file, re-parses it, compares counts)  quit
-//   open:<model file>  (opens a second model from disk in a new tab, as File > Open does; follow with wait)
+//   open:<model file>  (opens a second model from disk in a new tab, as File > Open does; follow with wait. A .wmpack file opens a
+//            tab for each of its models, a path into a pack ("<pack>.wmpack\<entry>") that model; messages go to the result file)
+//   dialog-open-model:<file, empty for a cancelled dialog>  (what the accepted Open dialog runs, with its real message boxes: each is
+//            logged, checked for cut off text, saved as <result file>.step<n>-box<m>.png and closed from a timer)
+//   preview:<absolute model path>  (what a Model Browser pick does with that path; follow with preview-wait)
+//   tabs  (one INFO line per model tab: title, model path, tool tip, preview, shown)  tab:<n> (shows tab n of that list)
 //   seq:<sequence name>  (case-insensitive, whole name)
 //   at:<ms>  (pause <ms> into the sequence with a fresh camera, particles and global sequences stepped from its start: repeatable)
 //   textures  (one INFO line per model texture with the file used, then FAIL if any shows a placeholder or did not decode)
@@ -1010,6 +1129,9 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   shown), preview-tab 0 or 1)
 //   browser-click:<row>  browser-dclick:<row> (a left click / double click handed to the list's viewport in-process, no window message)
 //   browser-reload (presses Reload)  browser-combo:<n> (picks entry n of the recent-folders box, as from its drop-down)
+//   browser-rows (INFO: name, folder, failed mark, thumbnail in memory and tooltip of every listed row)
+//   browser-thumb-key:<row>[=changed|same] (logs the thumbnail file name the row was stamped with; with a value it is compared with
+//   the one logged before for that path)  fs-touch:<absolute file below the result file's folder> (moves its modification time on)
 //   preview-close (closes the preview tab, as its close button does)
 //   tab-float  tab-dock (floats the shown model's tab, then docks it back where it was, as a drag out and a drop do)
 //   tab-close (closes the shown model's tab, as its close button does). All three log an INFO with private memory and cached resources.
@@ -1155,6 +1277,44 @@ void ModelEditor::qa_finish() {
 		std::println(stderr, "--qa-script-out: cannot write {}", qa_out.toStdString());
 	}
 	QApplication::quit();
+}
+
+QList<ads::CDockWidget*> ModelEditor::qa_model_tabs() const {
+	QList<ads::CDockWidget*> tabs;
+	for (int i = 0; i < dock_manager->dockAreaCount(); ++i) {
+		for (ads::CDockWidget* tab : dock_manager->dockArea(i)->openedDockWidgets()) {
+			if (qobject_cast<ModelEditorGLWidget*>(tab->widget())) {
+				tabs << tab;
+			}
+		}
+	}
+	return tabs;
+}
+
+void ModelEditor::qa_open_picked_file(const QString& file_name, const std::function<void(const QString&, const QString&)>& log) {
+	const qsizetype before = qa_model_tabs().size();
+	int boxes = 0;
+	// The boxes are modal: this timer runs inside their event loops.
+	QTimer answer;
+	connect(&answer, &QTimer::timeout, this, [&] {
+		auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+		if (!box || !box->isVisible()) {
+			return;
+		}
+		++boxes;
+		log("INFO",
+			QString("box %1 '%2': '%3'").arg(boxes).arg(box->windowTitle(), box->text().remove(QChar(0x200B)).replace('\n', " / ")));
+		const auto* label = box->findChild<QLabel*>("qt_msgbox_label");
+		const bool fits = label && label->minimumSizeHint().width() <= label->width()
+			&& label->heightForWidth(label->width()) <= label->height();
+		log(fits && box->textFormat() == Qt::PlainText ? "PASS" : "FAIL", QString("box %1 shows its whole text as plain text").arg(boxes));
+		box->grab().save(QString("%1.step%2-box%3.png").arg(qa_out).arg(qa_index).arg(boxes));
+		box->button(QMessageBox::Ok)->click();
+	});
+	answer.start(100);
+	open_picked_file(file_name);
+	answer.stop();
+	log("INFO", QString("%1 boxes, %2 tabs opened").arg(boxes).arg(qa_model_tabs().size() - before));
 }
 
 /// --qa-model-editor-script "mouse-check": calls what the view's mouse handlers call, on plain values and without input events.
@@ -1538,6 +1698,50 @@ void ModelEditor::qa_continue() {
 			}
 			continue;
 		}
+		if (command == "browser-rows") {
+			log("INFO", QString("%1 listed").arg(browser->shown_models()));
+			for (int row = 0; row < browser->shown_models(); ++row) {
+				log("INFO", browser->describe_row(row));
+			}
+			continue;
+		}
+		if (command == "browser-thumb-key") {
+			const int row = argument.section('=', 0, 0).toInt();
+			const QString wanted = argument.section('=', 1);
+			const QString description = browser->describe_row(row);
+			const QString key = browser->thumbnail_key(row);
+			if (description.isEmpty() || key.isEmpty()) {
+				log("FAIL", "no such row, or its thumbnail was not requested");
+				continue;
+			}
+			const QString path = description.section("tooltip '", 1);
+			const QString before = qa_thumb_keys.value(path);
+			qa_thumb_keys.insert(path, key);
+			if (wanted.isEmpty()) {
+				log("INFO", QString("key %1 for %2").arg(key, path));
+			} else {
+				check((wanted == "changed" || wanted == "same") && !before.isEmpty() && (before != key) == (wanted == "changed"),
+					QString("key %1 -> %2").arg(before, key));
+			}
+			continue;
+		}
+		if (command == "fs-touch") {
+			// Plants a rewritten file. It must lie below the result file's folder; no exception may leave this slot.
+			std::error_code ec;
+			const fs::path base = fs::weakly_canonical(fs::path(QFileInfo(qa_out).absolutePath().toStdWString()), ec);
+			const fs::path file = fs::weakly_canonical(fs::path(argument.toStdWString()), ec);
+			const auto [end, ignored] = std::mismatch(base.begin(), base.end(), file.begin(), file.end());
+			if (ec || base.empty() || end != base.end() || !fs::is_regular_file(file, ec)) {
+				log("FAIL", "refused: it must be a file below the result file's folder");
+				continue;
+			}
+			const auto time = fs::last_write_time(file, ec);
+			if (!ec) {
+				fs::last_write_time(file, time + std::chrono::seconds(5), ec);
+			}
+			check(!ec, ec ? QString::fromStdString(ec.message()) : QString("touched"));
+			continue;
+		}
 		if (command == "import-shot") {
 			if (const QString path = png_path(argument); !path.isEmpty()) {
 				const QString size = qa_import_shot(path);
@@ -1779,8 +1983,46 @@ void ModelEditor::qa_continue() {
 		}
 		if (command == "open") {
 			std::string error;
-			const bool opened = show_model(fs::path(argument.toStdWString()), true, nullptr, &error);
-			check(opened, opened ? QString("opened in a new tab") : QString::fromStdString(error));
+			const bool opened = open_path(fs::path(argument.toStdWString()), true, &error);
+			const QString message = QString::fromStdString(error).replace('\n', " / ");
+			check(opened, opened ? QString("opened in a new tab") : message);
+			if (opened && !message.isEmpty()) {
+				log("INFO", message);
+			}
+			continue;
+		}
+		if (command == "dialog-open-model") {
+			qa_open_picked_file(argument, log);
+			continue;
+		}
+		if (command == "preview") {
+			preview_model(argument);
+			log("INFO", QString("loading %1").arg(preview_loading ? 1 : 0));
+			continue;
+		}
+		if (command == "tabs") {
+			const QList<ads::CDockWidget*> tabs = qa_model_tabs();
+			for (qsizetype i = 0; i < tabs.size(); ++i) {
+				const ads::CDockWidget* tab = tabs[i];
+				log("INFO",
+					QString("%1 title='%2' path='%3' tooltip='%4'%5%6")
+						.arg(i)
+						.arg(tab->windowTitle(), tab->property("modelPath").toString(), tab->tabWidget()->toolTip(),
+							tab == preview_tab ? " preview" : "", active && tab->widget() == active ? " shown" : ""));
+			}
+			log("INFO", QString("%1 model tabs").arg(tabs.size()));
+			continue;
+		}
+		if (command == "tab") {
+			const QList<ads::CDockWidget*> tabs = qa_model_tabs();
+			bool number = false;
+			const int index = argument.toInt(&number);
+			if (!number || index < 0 || index >= tabs.size()) {
+				log("FAIL", "no such tab");
+				continue;
+			}
+			tabs[index]->setAsCurrentTab();
+			check(active && active == tabs[index]->widget(), "shows '" + tabs[index]->windowTitle() + "'");
 			continue;
 		}
 		if (!active) {

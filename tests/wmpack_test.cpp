@@ -7,15 +7,19 @@ import types;
 import no_init_allocator;
 import BinaryReader;
 import MDX;
+import ModelCatalog;
 import ModelFolder;
+import Utilities;
 import WmPack;
+
+#include "wmpack_builder.h"
 
 namespace fs = std::filesystem;
 
 // Asana 1220963798776370: the .wmpack effect pack reader. Spec: WarMash docs/formats/effect-pack.md.
 
 namespace {
-	using Bytes = std::vector<std::uint8_t>;
+	using namespace wmpack_build;
 
 	const fs::path fixtures = fs::path(WMPACK_FIXTURES_DIR);
 
@@ -36,17 +40,6 @@ namespace {
 		return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 	}
 
-	void write_bytes(const fs::path& path, const Bytes& bytes) {
-		fs::create_directories(path.parent_path());
-		std::ofstream out(path, std::ios::binary | std::ios::trunc);
-		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		REQUIRE(out.good());
-	}
-
-	Bytes bytes_of(const std::string_view text) {
-		return Bytes(text.begin(), text.end());
-	}
-
 	struct ScratchFolder {
 		fs::path root;
 
@@ -63,103 +56,6 @@ namespace {
 		ScratchFolder(const ScratchFolder&) = delete;
 		ScratchFolder& operator=(const ScratchFolder&) = delete;
 	};
-
-	template <typename T>
-	void put(Bytes& bytes, const std::size_t at, const T value) {
-		REQUIRE(at + sizeof(T) <= bytes.size());
-		for (std::size_t i = 0; i < sizeof(T); ++i) {
-			bytes[at + i] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(value) >> (8 * i));
-		}
-	}
-
-	std::uint64_t get(const Bytes& bytes, const std::size_t at, const std::size_t width) {
-		std::uint64_t value = 0;
-		for (std::size_t i = 0; i < width; ++i) {
-			value |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
-		}
-		return value;
-	}
-
-	std::uint32_t crc_of(const std::uint8_t* data, const std::size_t size) {
-		return size == 0 ? 0 : static_cast<std::uint32_t>(crc32_z(0, data, size));
-	}
-
-	/// Writes the table CRC that matches the current header fields, if they describe a table inside the buffer.
-	void fix_table_crc(Bytes& bytes) {
-		if (bytes.size() < 40) {
-			return;
-		}
-		const std::uint64_t header = get(bytes, 8, 4);
-		const std::uint64_t end = header + get(bytes, 16, 4) * get(bytes, 20, 4) + get(bytes, 24, 4);
-		if (header >= 40 && end >= header && end <= bytes.size()) {
-			put<std::uint32_t>(bytes, 28, crc_of(bytes.data() + header, end - header));
-		}
-	}
-
-	struct Item {
-		std::string name = "a.tga";
-		Bytes stored;
-		std::uint64_t raw_size = 0;
-		std::uint32_t crc = 0;
-		std::uint16_t compression = 0;
-		std::string type = "TEXR";
-		std::string format = "TGA ";
-		std::uint16_t flags = 0;
-		std::uint32_t version = 1;
-	};
-
-	Item stored_item(const std::string& name, const Bytes& raw) {
-		return Item { .name = name, .stored = raw, .raw_size = raw.size(), .crc = crc_of(raw.data(), raw.size()) };
-	}
-
-	/// An entry whose stored bytes are `stream` and whose record promises `raw`.
-	Item zlib_item(const Bytes& stream, const Bytes& raw) {
-		Item item = stored_item("a.tga", raw);
-		item.stored = stream;
-		item.compression = 1;
-		return item;
-	}
-
-	/// The canonical layout: header 40, records 72, names, then the blobs at multiples of 16.
-	Bytes build(const std::vector<Item>& items) {
-		std::size_t strings = 0;
-		for (const Item& item : items) {
-			strings += item.name.size();
-		}
-		const std::size_t table_end = 40 + 72 * items.size() + strings;
-
-		Bytes bytes(table_end, 0);
-		std::memcpy(bytes.data(), "WMPK", 4);
-		put<std::uint16_t>(bytes, 4, 1);
-		put<std::uint32_t>(bytes, 8, 40);
-		put<std::uint32_t>(bytes, 16, static_cast<std::uint32_t>(items.size()));
-		put<std::uint32_t>(bytes, 20, 72);
-		put<std::uint32_t>(bytes, 24, static_cast<std::uint32_t>(strings));
-
-		std::size_t name_at = 0;
-		for (std::size_t i = 0; i < items.size(); ++i) {
-			const Item& item = items[i];
-			const std::size_t record = 40 + 72 * i;
-			bytes.resize((bytes.size() + 15) / 16 * 16, 0);
-			std::memcpy(&bytes[record], item.type.data(), 4);
-			put<std::uint32_t>(bytes, record + 4, item.version);
-			std::memcpy(&bytes[record + 8], item.format.data(), 4);
-			put<std::uint16_t>(bytes, record + 12, item.compression);
-			put<std::uint16_t>(bytes, record + 14, item.flags);
-			put<std::uint32_t>(bytes, record + 16, static_cast<std::uint32_t>(name_at));
-			put<std::uint32_t>(bytes, record + 20, static_cast<std::uint32_t>(item.name.size()));
-			put<std::uint64_t>(bytes, record + 24, bytes.size());
-			put<std::uint64_t>(bytes, record + 32, item.stored.size());
-			put<std::uint64_t>(bytes, record + 40, item.raw_size);
-			put<std::uint32_t>(bytes, record + 48, item.crc);
-			std::copy(item.name.begin(), item.name.end(), bytes.begin() + 40 + 72 * items.size() + name_at);
-			name_at += item.name.size();
-			bytes.insert(bytes.end(), item.stored.begin(), item.stored.end());
-		}
-		put<std::uint64_t>(bytes, 32, bytes.size());
-		fix_table_crc(bytes);
-		return bytes;
-	}
 
 	/// "load" or the refusal code.
 	std::string open_code(const Bytes& bytes) {
@@ -178,26 +74,6 @@ namespace {
 		}
 		CHECK(*raw == expected);
 		return "ok";
-	}
-
-	/// window_bits 15: zlib wrapper, 31: gzip wrapper, -15: raw deflate.
-	Bytes deflate_bytes(const Bytes& raw, const int window_bits = 15, const std::string_view dictionary = {}, const int level = 6) {
-		z_stream stream {};
-		REQUIRE(deflateInit2(&stream, level, Z_DEFLATED, window_bits, 8, Z_DEFAULT_STRATEGY) == Z_OK);
-		if (!dictionary.empty()) {
-			const auto* words = reinterpret_cast<const Bytef*>(dictionary.data());
-			REQUIRE(deflateSetDictionary(&stream, words, static_cast<uInt>(dictionary.size())) == Z_OK);
-		}
-		Bytes out(deflateBound(&stream, static_cast<uLong>(raw.size())) + 64);
-		Bytes in = raw;
-		stream.next_in = in.data();
-		stream.avail_in = static_cast<uInt>(in.size());
-		stream.next_out = out.data();
-		stream.avail_out = static_cast<uInt>(out.size());
-		REQUIRE(deflate(&stream, Z_FINISH) == Z_STREAM_END);
-		out.resize(stream.total_out);
-		deflateEnd(&stream);
-		return out;
 	}
 
 	Bytes noise(const std::size_t size) {
@@ -270,6 +146,11 @@ namespace {
 			));
 		}
 		return lines;
+	}
+
+	/// How a wide string appears inside a cache key.
+	std::string code_units(const std::wstring_view text) {
+		return std::string(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
 	}
 
 	std::optional<std::string> env(const char* name) {
@@ -751,49 +632,332 @@ TEST_CASE("wmpack: find") {
 	CHECK(broken->unpack(99).error() == "no_entry");
 }
 
-TEST_CASE("wmpack: split a pack path") {
-	const ScratchFolder scratch(L"split");
-	const auto split = [](const fs::path& path) {
-		const auto result = split_pack_path(path);
+TEST_CASE("wmpack: parse a pack path by its text") {
+	const ScratchFolder scratch(L"parse");
+	const auto parse = [](const fs::path& path) {
+		const auto result = parse_pack_path(path);
 		REQUIRE_MESSAGE(result.has_value(), result.error());
 		return *result;
 	};
 
-	const auto simple = split(scratch.root / "fire" / "Shot.WMPACK" / "Shot.mdx");
+	const auto simple = parse(scratch.root / "fire" / "Shot.WMPACK" / "Shot.mdx");
 	REQUIRE(simple.has_value());
 	CHECK(simple->pack == scratch.root / "fire" / "Shot.WMPACK");
 	CHECK(simple->entry == "Shot.mdx");
 
 	// A later pack segment is part of the entry name, and the separators stay as written.
-	const auto nested = split(L"a.wmpack\\sub/b.wmpack\\c.mdx");
+	const auto nested = parse(L"a.wmpack\\sub/b.wmpack\\c.mdx");
 	REQUIRE(nested.has_value());
 	CHECK(nested->pack == fs::path(L"a.wmpack"));
 	CHECK(nested->entry == "sub/b.wmpack\\c.mdx");
 
-	const auto unicode = split(scratch.root / L"\u6F22" / L"\u00E9.wMpAcK" / L"\u00C9\u6F22.mdx");
+	const auto unicode = parse(scratch.root / L"\u6F22" / L"\u00E9.wMpAcK" / L"\u00C9\u6F22.mdx");
 	REQUIRE(unicode.has_value());
 	CHECK(unicode->pack == scratch.root / L"\u6F22" / L"\u00E9.wMpAcK");
 	CHECK(unicode->entry == "\xC3\x89\xE6\xBC\xA2.mdx");
 
-	for (const wchar_t* bare : { L"x.wmpack", L"x.wmpack\\", L"folder/x.WmPack/", L".wmpack" }) {
-		const auto result = split_pack_path(scratch.root / bare);
+	for (const wchar_t* bare :
+		 { L"x.wmpack", L"x.wmpack\\", L"folder/x.WmPack/", L"X.WMPACK", L".wmpack", L"x.wmpack\\\\", L"x.wmpack//\\" }) {
+		const auto result = parse_pack_path(scratch.root / bare);
 		REQUIRE_FALSE(result.has_value());
-		CHECK(result.error().starts_with("bare pack path"));
+		CHECK(result.error() == bare_pack_path_error);
 	}
 	for (const wchar_t* plain : { L"model.mdx", L"a.wmpackx\\b.mdx", L"a.wmpack.bak/b.mdx", L"wmpack/b.mdx", L"" }) {
-		CHECK_FALSE(split(plain).has_value());
+		CHECK_FALSE(parse(plain).has_value());
 	}
-	// An unpaired surrogate has no UTF-8 form: an error, not a throw.
-	CHECK_FALSE(split_pack_path(std::wstring(L"x.wmpack\\") + static_cast<wchar_t>(0xD800)).has_value());
+	// An unpaired surrogate has no UTF-8 form: an error, not a throw, and not the bare one.
+	const auto surrogate = parse_pack_path(std::wstring(L"x.wmpack\\") + static_cast<wchar_t>(0xD800));
+	REQUIRE_FALSE(surrogate.has_value());
+	CHECK(surrogate.error() != bare_pack_path_error);
 
-	// A file at the exact path wins, in a real folder named like a pack as well.
+	CHECK(has_pack_extension(L"c:\\a\\x.WmPack"));
+	CHECK_FALSE(has_pack_extension(L"c:\\a\\x.wmpack\\"));
+	CHECK_FALSE(has_pack_extension(L"c:\\a\\x.wmpac\u212A")); // the Kelvin sign is no k
+}
+
+TEST_CASE("wmpack: a bare pack path is refused even when the file exists, otherwise what exists wins") {
+	const ScratchFolder scratch(L"resolve");
+	const Bytes pack = build({ stored_item("a.tga", bytes_of("x")) });
+	write_bytes(scratch.root / "x.wmpack", pack);
+	write_bytes(scratch.root / "UPPER.WMPACK", pack);
 	write_bytes(scratch.root / "real.wmpack" / "Shot.mdx", bytes_of("x"));
-	CHECK_FALSE(split(scratch.root / "real.wmpack" / "Shot.mdx").has_value());
-	const auto missing = split(scratch.root / "real.wmpack" / "Other.mdx");
+	fs::create_directories(scratch.root / "a.wmpack");
+
+	for (const wchar_t* bare : { L"x.wmpack", L"x.wmpack\\", L"x.wmpack/", L"UPPER.WMPACK", L"UPPER.WMPACK\\", L"a.wmpack", L"real.wmpack",
+			 L"absent.wmpack" }) {
+		const auto result = resolve_disk_pack_path(scratch.root / bare);
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error() == bare_pack_path_error);
+	}
+
+	// A file at the exact path wins, in a real folder named like a pack.
+	const auto real = resolve_disk_pack_path(scratch.root / "real.wmpack" / "Shot.mdx");
+	REQUIRE(real.has_value());
+	CHECK_FALSE(real->has_value());
+	const auto missing = resolve_disk_pack_path(scratch.root / "real.wmpack" / "Other.mdx");
 	REQUIRE(missing.has_value());
-	CHECK(missing->entry == "Other.mdx");
-	write_bytes(scratch.root / "file.wmpack", bytes_of("x"));
-	CHECK_FALSE(split(scratch.root / "file.wmpack").has_value());
+	REQUIRE(missing->has_value());
+	CHECK((*missing)->entry == "Other.mdx");
+	const auto inside = resolve_disk_pack_path(scratch.root / "x.wmpack" / "Shot.mdx");
+	REQUIRE(inside.has_value());
+	REQUIRE(inside->has_value());
+	CHECK((*inside)->pack == scratch.root / "x.wmpack");
+	// Also for a name that has no UTF-8 form, as long as the file is there.
+	const fs::path odd = scratch.root / "real.wmpack" / (std::wstring(1, static_cast<wchar_t>(0xD800)) + L".mdx");
+	if (std::ofstream(odd, std::ios::binary) << "x") {
+		const auto found = resolve_disk_pack_path(odd);
+		REQUIRE(found.has_value());
+		CHECK_FALSE(found->has_value());
+	}
+
+	// A relative path is never resolved against the working directory, in which both of these exist.
+	const fs::path before = fs::current_path();
+	fs::current_path(scratch.root);
+	const auto relative_file = resolve_disk_pack_path(L"real.wmpack\\Shot.mdx");
+	const auto relative_pack = resolve_disk_pack_path(L"x.wmpack\\a.tga");
+	const auto rooted = resolve_disk_pack_path(L"\\x.wmpack\\a.tga");
+	const auto plain = resolve_disk_pack_path(L"model.mdx");
+	const auto relative_bare = resolve_disk_pack_path(L"x.wmpack");
+	fs::current_path(before);
+	for (const auto* result : { &relative_file, &relative_pack, &rooted }) {
+		REQUIRE_FALSE(result->has_value());
+		CHECK(result->error() == "not an absolute path");
+	}
+	REQUIRE(plain.has_value());
+	CHECK_FALSE(plain->has_value());
+	REQUIRE_FALSE(relative_bare.has_value());
+	CHECK(relative_bare.error() == bare_pack_path_error);
+}
+
+TEST_CASE("wmpack: the cache key of a pack at a path with a lone surrogate") {
+	const ScratchFolder scratch(L"surrogate");
+	// One entry usable, one not: opening logs the second one, which must cope with the name too.
+	Item broken = stored_item("b.tga", bytes_of("x"));
+	broken.version = 2;
+	const Bytes bytes = build({ stored_item("a.tga", bytes_of("x")), broken });
+	std::vector<fs::path> files;
+	for (const wchar_t code : { static_cast<wchar_t>(0xD800), static_cast<wchar_t>(0xD801), L'q' }) {
+		const fs::path file = scratch.root / (std::wstring(L"p") + code + L".wmpack");
+		std::ofstream out(file, std::ios::binary);
+		if (!out) {
+			MESSAGE("skipped: the filesystem refuses a name with a lone surrogate");
+			return;
+		}
+		out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		out.close();
+		files.push_back(file);
+		fs::last_write_time(file, fs::last_write_time(files.front()));
+	}
+	std::set<std::string> keys;
+	for (const fs::path& file : files) {
+		const auto pack = WmPack::open(file);
+		REQUIRE_MESSAGE(pack.has_value(), pack.error().code);
+		std::string key;
+		CHECK_NOTHROW(key = pack_cache_key(*pack, pack->entries()[0]));
+		keys.insert(key);
+		CHECK(open_pack_shared(file).has_value());
+	}
+	CHECK(keys.size() == files.size());
+}
+
+TEST_CASE("wmpack: the output of an entry grows as it arrives") {
+	// A record may promise 256 MiB: a short stream must not cost that.
+	Item lie = zlib_item(deflate_bytes(bytes_of("ab")), bytes_of("ab"));
+	lie.raw_size = 268'435'456;
+	wmpack_reset_largest_allocation();
+	CHECK(unpack_code(lie) == "raw_size_mismatch");
+	CHECK(wmpack_largest_allocation() > 0);
+	CHECK(wmpack_largest_allocation() < 2 * 1024 * 1024);
+
+	constexpr std::size_t mib = 1024 * 1024;
+	for (const std::size_t size : { mib - 1, mib, mib + 1, 2 * mib, 4 * mib, 6 * mib + 17 }) {
+		CAPTURE(size);
+		// Zeros leave zlib with output still pending when its input is used up, noise does not.
+		for (const Bytes& raw : { Bytes(size, 0), noise(size) }) {
+			const Item item = zlib_item(deflate_bytes(raw), raw);
+			wmpack_reset_largest_allocation();
+			CHECK(unpack_code(item, raw) == "ok");
+			CHECK(wmpack_largest_allocation() == size);
+			for (const std::uint64_t promised : { std::uint64_t { size - 1 }, std::uint64_t { size + 1 }, std::uint64_t { 3 * size } }) {
+				CAPTURE(promised);
+				Item wrong = item;
+				wrong.raw_size = promised;
+				wmpack_reset_largest_allocation();
+				CHECK(unpack_code(wrong) == "raw_size_mismatch");
+				// Never more than twice what the stream gave, nor more than promised.
+				CHECK(wmpack_largest_allocation() <= std::min<std::uint64_t>(promised, std::max(2 * size, mib)));
+			}
+		}
+	}
+}
+
+TEST_CASE("wmpack: a failure that says nothing about the entry leaves it findable") {
+	const Bytes raw = bytes_of("content content content");
+	for (const Item& item : { stored_item("a.tga", raw), zlib_item(deflate_bytes(raw), raw) }) {
+		const auto pack = WmPack::open_bytes(build({ item }));
+		REQUIRE(pack.has_value());
+
+		wmpack_fail_next_allocation();
+		CHECK(pack->unpack(0).error() == "out_of_memory");
+		CHECK(pack->find("a.tga").has_value());
+
+		wmpack_fail_next_read();
+		CHECK(pack->unpack(0).error() == "read_error");
+		CHECK(pack->find("a.tga").has_value());
+
+		const auto read = pack->unpack(0);
+		REQUIRE(read.has_value());
+		CHECK(*read == raw);
+	}
+
+	// A broken stream is the entry's own fault. (A changed file: "a pack that changes on disk".)
+	const auto broken = WmPack::open_bytes(build({ zlib_item(bytes_of("not zlib"), raw) }));
+	REQUIRE(broken.has_value());
+	CHECK(broken->find("a.tga").has_value());
+	CHECK(broken->unpack(0).error() == "bad_zlib");
+	CHECK_FALSE(broken->find("a.tga").has_value());
+	CHECK(broken->first_report(0));
+	CHECK_FALSE(broken->first_report(0));
+	CHECK_FALSE(broken->first_report(1));
+}
+
+TEST_CASE("wmpack: shared opens are one object per file version and log once") {
+	const ScratchFolder scratch(L"shared");
+	const fs::path file = scratch.root / "pack.wmpack";
+	const Item item = stored_item("a.tga", bytes_of("same"));
+	Item unusable = stored_item("b.tga", bytes_of("x"));
+	unusable.version = 2;
+	write_bytes(file, build({ item, unusable }));
+	const auto time = fs::last_write_time(file);
+
+	std::uint64_t logged = wmpack_log_count();
+	const auto first = open_pack_shared(file);
+	REQUIRE(first.has_value());
+	const auto again = open_pack_shared(file);
+	const auto slashes = open_pack_shared(fs::path(file.generic_wstring()));
+	REQUIRE(again.has_value());
+	REQUIRE(slashes.has_value());
+	CHECK(*first == *again);
+	CHECK(*first == *slashes);
+	CHECK(wmpack_log_count() == logged + 1); // the unusable entry, once
+
+	fs::last_write_time(file, time + std::chrono::seconds(10));
+	const auto touched = open_pack_shared(file);
+	REQUIRE(touched.has_value());
+	CHECK(*touched != *first);
+
+	write_bytes(file, build({ item }));
+	fs::last_write_time(file, time);
+	const auto smaller = open_pack_shared(file);
+	REQUIRE(smaller.has_value());
+	CHECK(*smaller != *first);
+	CHECK((*smaller)->entries().size() == 1);
+
+	const fs::path refused = scratch.root / "refused.wmpack";
+	write_bytes(refused, read_bytes(fixtures / "bad_magic.wmpack"));
+	logged = wmpack_log_count();
+	for (int i = 0; i < 3; ++i) {
+		const auto result = open_pack_shared(refused);
+		REQUIRE_FALSE(result.has_value());
+		CHECK(result.error().code == "bad_magic");
+	}
+	CHECK(wmpack_log_count() == logged + 1);
+	// A repaired file is read again.
+	write_bytes(refused, build({ item }));
+	CHECK(open_pack_shared(refused).has_value());
+
+	// A file that is not there now is not remembered, and neither is a failed read.
+	const fs::path late = scratch.root / "late.wmpack";
+	const auto absent = open_pack_shared(late);
+	REQUIRE_FALSE(absent.has_value());
+	CHECK(absent.error().code == "read_error");
+	write_bytes(late, build({ item }));
+	wmpack_fail_next_read();
+	const auto unreadable = open_pack_shared(late);
+	REQUIRE_FALSE(unreadable.has_value());
+	CHECK(unreadable.error().code == "read_error");
+	CHECK(open_pack_shared(late).has_value());
+
+	CHECK(open_pack_shared(L"pack.wmpack").error().code == "read_error");
+	CHECK(open_pack_shared(scratch.root).error().code == "read_error");
+}
+
+TEST_CASE("wmpack: shared opens keep the 8 files used last") {
+	const ScratchFolder scratch(L"lru");
+	const Bytes bytes = build({ stored_item("a.tga", bytes_of("x")) });
+	std::vector<fs::path> files;
+	std::vector<std::shared_ptr<const WmPack>> opened;
+	for (int i = 0; i < 9; ++i) {
+		files.push_back(scratch.root / std::format("p{}.wmpack", i));
+		write_bytes(files.back(), bytes);
+	}
+	for (int i = 0; i < 8; ++i) {
+		opened.push_back(open_pack_shared(files[i]).value());
+	}
+	// Used again, so the second file is now the one used longest ago.
+	CHECK(open_pack_shared(files[0]).value() == opened[0]);
+	opened.push_back(open_pack_shared(files[8]).value());
+	CHECK(open_pack_shared(files[0]).value() == opened[0]);
+	CHECK(open_pack_shared(files[8]).value() == opened[8]);
+	CHECK(open_pack_shared(files[1]).value() != opened[1]);
+}
+
+TEST_CASE("wmpack: shared opens from several threads") {
+	const ScratchFolder scratch(L"threads");
+	const fs::path file = scratch.root / "refused.wmpack";
+	write_bytes(file, read_bytes(fixtures / "bad_magic.wmpack"));
+	const fs::path good = scratch.root / "good.wmpack";
+	write_bytes(good, build({ stored_item("a.tga", bytes_of("x")) }));
+
+	const std::uint64_t logged = wmpack_log_count();
+	std::array<std::shared_ptr<const WmPack>, 8> packs;
+	std::array<std::string, 8> codes;
+	{
+		std::vector<std::jthread> threads;
+		for (std::size_t i = 0; i < packs.size(); ++i) {
+			threads.emplace_back([&, i] {
+				packs[i] = open_pack_shared(good).value_or(nullptr);
+				const auto refused = open_pack_shared(file);
+				codes[i] = refused ? "load" : refused.error().code;
+			});
+		}
+	}
+	for (std::size_t i = 0; i < packs.size(); ++i) {
+		CHECK(packs[i] != nullptr);
+		CHECK(packs[i] == packs[0]);
+		CHECK(codes[i] == "bad_magic");
+	}
+	CHECK(wmpack_log_count() == logged + 1);
+}
+
+TEST_CASE("wmpack: large entries are unpacked one at a time") {
+	const Bytes small = bytes_of("small");
+	const Bytes large(33 * 1024 * 1024, 7);
+	Item second = zlib_item(deflate_bytes(large), large);
+	second.name = "b.tga";
+	const auto pack = WmPack::open_bytes(build({ stored_item("a.tga", small), second }));
+	REQUIRE(pack.has_value());
+	const int before = wmpack_most_concurrent_large_unpacks();
+	CHECK(pack->unpack(0).has_value());
+	// A small entry is not counted.
+	CHECK(wmpack_most_concurrent_large_unpacks() == before);
+
+	std::atomic<int> good = 0;
+	{
+		std::latch start(4);
+		std::vector<std::jthread> threads;
+		for (int i = 0; i < 4; ++i) {
+			threads.emplace_back([&] {
+				start.arrive_and_wait();
+				for (int round = 0; round < 3; ++round) {
+					const auto raw = pack->unpack(1);
+					good += raw && *raw == large;
+				}
+			});
+		}
+	}
+	CHECK(good == 12);
+	CHECK(wmpack_most_concurrent_large_unpacks() == 1);
 }
 
 TEST_CASE("wmpack: cache keys separate packs, entries and rewrites") {
@@ -811,7 +975,7 @@ TEST_CASE("wmpack: cache keys separate packs, entries and rewrites") {
 	CHECK(shared_a != key(*a, "Shot.mdx"));
 	CHECK(shared_a == key(*a, "WAR3MAPIMPORTED/shared.BLP"));
 	CHECK(shared_a.starts_with(std::string_view("\0wmpack:", 8)));
-	CHECK(shared_a.contains("same_name_a.wmpack"));
+	CHECK(shared_a.contains(code_units(L"same_name_a.wmpack")));
 
 	const ScratchFolder scratch(L"cache");
 	const fs::path file = scratch.root / "pack.wmpack";
@@ -885,7 +1049,7 @@ TEST_CASE("wmpack: files that cannot be read and unusual paths") {
 	const auto pack = WmPack::open(unicode);
 	REQUIRE(pack.has_value());
 	CHECK(pack->unpack(0).has_value());
-	CHECK(pack_cache_key(*pack, pack->entries()[0]).contains("\xC3\xA9.wmpack"));
+	CHECK(pack_cache_key(*pack, pack->entries()[0]).contains(code_units(L"\u00E9.wmpack")));
 }
 
 TEST_CASE("wmpack: every prefix of a pack") {
@@ -991,6 +1155,178 @@ TEST_CASE("wmpack: extreme values in every numeric field") {
 	}
 }
 
+namespace {
+	/// A model with one geoset and these texture strings, as MDX version 800 bytes.
+	Bytes mdx_bytes(const std::vector<std::string>& textures = {}, const std::function<void(mdx::MDX&)>& change = {}) {
+		auto parsed = mdx::MDX::from_mdl(read_text_file(fs::path(MDL_FIXTURES_DIR) / "minimal_v800.mdl"));
+		REQUIRE(parsed.has_value());
+		mdx::MDX& model = parsed.value();
+		for (const std::string& name : textures) {
+			model.textures.push_back(mdx::Texture { .replaceable_id = 0, .file_name = name, .flags = 0 });
+		}
+		if (change) {
+			change(model);
+		}
+		const auto buffer = model.to_mdx(800).buffer;
+		return Bytes(buffer.begin(), buffer.end());
+	}
+
+	std::string error_of(const std::expected<LoadedModel, std::string>& loaded) {
+		return loaded ? std::string("loaded") : loaded.error();
+	}
+}
+
+TEST_CASE("wmpack: a model that failed to unpack still says it cannot be used when it is loaded again") {
+	const ScratchFolder scratch(L"again");
+	Item damaged = model_item("Shot.mdx", mdx_bytes());
+	damaged.crc ^= 1;
+	const fs::path file = scratch.root / "x.wmpack";
+	write_bytes(file, build({ damaged }));
+
+	const std::uint64_t logged = wmpack_log_count();
+	for (int attempt = 0; attempt < 3; ++attempt) {
+		CAPTURE(attempt);
+		CHECK(error_of(load_model_from_disk(file / "Shot.mdx")) == "Shot.mdx in x.wmpack cannot be used (crc_mismatch)");
+		CHECK(error_of(load_model_from_disk(file / "SHOT.mdl")) == "SHOT.mdx in x.wmpack cannot be used (crc_mismatch)");
+	}
+	CHECK(wmpack_log_count() == logged + 1);
+}
+
+TEST_CASE("wmpack: a model loads from a pack entry path with the textures of that pack") {
+	const ScratchFolder scratch(L"load");
+	const Bytes model = mdx_bytes({ "a.blp", "b.blp" });
+	const fs::path file = scratch.root / "x.wmpack";
+	write_bytes(file, build({ model_item("Shot.mdx", model), blp_item("a.blp", bytes_of("BLP1 packed")) }));
+	write_bytes(scratch.root / "b.blp", bytes_of("BLP1 beside"));
+
+	const fs::path generic = file.generic_wstring() + L"/Shot.mdx";
+	for (const fs::path& path : { file / "Shot.mdx", file / "SHOT.MDX", file / "Shot.mdl", file / "shot.MDL", generic }) {
+		CAPTURE(utf8_from_path(path));
+		for (const auto& loaded : { load_model_from_disk(path), load_browser_model(path) }) {
+			REQUIRE_MESSAGE(loaded.has_value(), error_of(loaded));
+			CHECK(loaded->mdx->textures.back().file_name == fs::path("b.blp"));
+			const auto packed = loaded->textures.find("a.blp");
+			REQUIRE(packed.has_value());
+			CHECK(packed->pack != nullptr);
+			CHECK(packed->file.empty());
+			// Never the folder beside the pack.
+			CHECK_FALSE(loaded->textures.find("b.blp").has_value());
+		}
+	}
+
+	const auto direct = load_pack_model(PackPath { .pack = file, .entry = "Shot.mdl" });
+	CHECK_MESSAGE(direct.has_value(), error_of(direct));
+	CHECK(error_of(load_model_from_disk(file / "Other.mdx")) == "Other.mdx is not in x.wmpack");
+	CHECK(error_of(load_model_from_disk(file / "Other.mdl")) == "Other.mdx is not in x.wmpack");
+	CHECK(error_of(load_model_from_disk(file / "a.blp")) == "a.blp in x.wmpack is not a model");
+	CHECK(list_pack_models(file).value() == std::vector<std::string> { "Shot.mdx" });
+
+	// A loose model in a real folder named like a pack is still a loose model, with its own folder for textures.
+	const fs::path loose = scratch.root / "folder.wmpack" / "Loose.mdx";
+	write_bytes(loose, model);
+	write_bytes(loose.parent_path() / "b.blp", bytes_of("BLP1 beside"));
+	const auto from_folder = load_model_from_disk(loose);
+	REQUIRE_MESSAGE(from_folder.has_value(), error_of(from_folder));
+	const auto beside = from_folder->textures.find("b.blp");
+	REQUIRE(beside.has_value());
+	CHECK(beside->pack == nullptr);
+}
+
+TEST_CASE("wmpack: bare and unreadable pack paths load no model") {
+	const ScratchFolder scratch(L"bare_load");
+	const fs::path file = scratch.root / "x.wmpack";
+	write_bytes(file, build({ model_item("Shot.mdx", mdx_bytes()) }));
+	const std::string wanted = "x.wmpack names no model inside the pack";
+	for (const fs::path& path : { file, fs::path(file.wstring() + L"\\"), fs::path(file.generic_wstring() + L"//") }) {
+		CHECK(error_of(load_model_from_disk(path)) == wanted);
+		CHECK(error_of(load_browser_model(path)) == wanted);
+	}
+	// A map or game path as well.
+	CHECK(error_of(load_browser_model(L"war3mapImported\\x.wmpack")) == wanted);
+	CHECK(error_of(load_browser_model(L"x.wmpack/")) == wanted);
+
+	// A pack file reached through a real folder named like a pack names no model either.
+	const fs::path nested = scratch.root / "outer.wmpack" / "inner.wmpack";
+	write_bytes(nested, build({}));
+	CHECK(error_of(load_model_from_disk(nested)) == "inner.wmpack names no model inside the pack");
+
+	const fs::path refused = scratch.root / "bad.wmpack";
+	write_bytes(refused, read_bytes(fixtures / "bad_magic.wmpack"));
+	CHECK(error_of(load_model_from_disk(refused / "Shot.mdx"))
+		== "bad.wmpack is not a readable effect pack: the file does not start with WMPK (bad_magic)");
+	CHECK(list_pack_models(refused).error().code == "bad_magic");
+	CHECK(error_of(load_model_from_disk(scratch.root / "absent.wmpack" / "Shot.mdx"))
+			  .starts_with("absent.wmpack is not a readable effect pack: "));
+	CHECK_FALSE(load_model_from_disk(scratch.root / "real" / "Shot.mdx").has_value());
+}
+
+TEST_CASE("wmpack: damaged models in a pack are errors, never a crash") {
+	const ScratchFolder scratch(L"damaged_models");
+	const Bytes good = mdx_bytes({ "a.blp" });
+	int packs = 0;
+	// Loads `item` as the only model of a new pack.
+	const auto load = [&](const Item& item) {
+		const fs::path file = scratch.root / std::format("p{}.wmpack", packs++);
+		write_bytes(file, build({ item }));
+		std::expected<LoadedModel, std::string> loaded = std::unexpected(std::string("not run"));
+		CHECK_NOTHROW(loaded = load_model_from_disk(file / "Shot.mdx"));
+		return loaded;
+	};
+	REQUIRE(load(model_item("Shot.mdx", good)).has_value());
+
+	CHECK(error_of(load(model_item("Shot.mdx", bytes_of("this is not a model")))) == "This is not an MDX file.");
+	CHECK(error_of(load(model_item("Shot.mdx", {}))) == "This is not an MDX file.");
+
+	// Cut short: what the same bytes give as a loose file, and an error text whenever that is no model.
+	std::size_t refused = 0;
+	for (std::size_t i = 1; i <= 10; ++i) {
+		const std::size_t length = good.size() * i / 11;
+		CAPTURE(length);
+		const Bytes cut(good.begin(), good.begin() + length);
+		const fs::path loose = scratch.root / "cut.mdx";
+		write_bytes(loose, cut);
+		const auto from_pack = load(model_item("Shot.mdx", cut));
+		CHECK(from_pack.has_value() == load_model_from_disk(loose).has_value());
+		if (!from_pack) {
+			CHECK_FALSE(from_pack.error().empty());
+			++refused;
+		}
+	}
+	CHECK(refused > 0);
+
+	// A vertex count far past the chunk.
+	Bytes forged = good;
+	constexpr std::string_view tag = "VRTX";
+	const auto vertices = std::search(forged.begin(), forged.end(), tag.begin(), tag.end());
+	REQUIRE(vertices != forged.end());
+	put<std::uint32_t>(forged, static_cast<std::size_t>(vertices - forged.begin()) + 4, 0x7FFFFFFF);
+	const auto past = load(model_item("Shot.mdx", forged));
+	REQUIRE_FALSE(past.has_value());
+	CHECK(past.error().starts_with("Shot.mdx in "));
+	CHECK(past.error().contains("is not a readable model"));
+
+	const auto undrawable = load(model_item("Shot.mdx", mdx_bytes({}, [](mdx::MDX& m) { m.geosets[0].faces[2] = 9; })));
+	REQUIRE_FALSE(undrawable.has_value());
+	CHECK(undrawable.error().contains("damaged"));
+
+	Item bad_zlib = model_item("Shot.mdx", good);
+	bad_zlib.compression = 1;
+	CHECK(error_of(load(bad_zlib)).ends_with("cannot be used (bad_zlib)"));
+	Item bad_crc = model_item("Shot.mdx", good);
+	bad_crc.crc ^= 1;
+	CHECK(error_of(load(bad_crc)).ends_with("cannot be used (crc_mismatch)"));
+	// The same pack says the same of it the next time.
+	const fs::path last = scratch.root / std::format("p{}.wmpack", packs - 1);
+	CHECK(error_of(load_model_from_disk(last / "Shot.mdx")).ends_with("cannot be used (crc_mismatch)"));
+
+	// A lack of memory is reported and the next try works.
+	const fs::path file = scratch.root / "memory.wmpack";
+	write_bytes(file, build({ model_item("Shot.mdx", good) }));
+	wmpack_fail_next_allocation();
+	CHECK(error_of(load_model_from_disk(file / "Shot.mdx")) == "Shot.mdx in memory.wmpack cannot be used (out_of_memory)");
+	CHECK(load_model_from_disk(file / "Shot.mdx").has_value());
+}
+
 TEST_CASE("wmpack: real packs under HIVEWE_WMPACK_DIR") {
 	const auto root = env("HIVEWE_WMPACK_DIR");
 	if (!root) {
@@ -1000,11 +1336,12 @@ TEST_CASE("wmpack: real packs under HIVEWE_WMPACK_DIR") {
 	std::size_t packs = 0;
 	std::size_t entries = 0;
 	std::size_t models = 0;
+	std::size_t loaded_models = 0;
 	std::size_t texture_strings = 0;
+	std::size_t source_hits = 0;
 	std::map<std::string, std::size_t> kinds;
 	for (const auto& file : fs::recursive_directory_iterator(fs::path(*root))) {
-		const std::u8string extension = file.path().extension().u8string();
-		if (!file.is_regular_file() || name_key(std::string(extension.begin(), extension.end())) != ".wmpack") {
+		if (!file.is_regular_file() || !has_pack_extension(file.path())) {
 			continue;
 		}
 		const std::u8string text = file.path().u8string();
@@ -1028,33 +1365,79 @@ TEST_CASE("wmpack: real packs under HIVEWE_WMPACK_DIR") {
 			if (!raw || type != "MODL") {
 				continue;
 			}
-			BinaryReader reader(std::vector<u8, default_init_allocator<u8>>(raw->begin(), raw->end()));
-			std::expected<std::shared_ptr<mdx::MDX>, std::string> model = std::unexpected("not parsed");
-			CHECK_NOTHROW(model = parse_drawable_mdx(reader));
+			++models;
+			const auto model = load_pack_model(PackPath { .pack = fs::absolute(file.path()), .entry = entry.name });
 			CHECK_MESSAGE(model.has_value(), model.error());
 			if (!model) {
 				continue;
 			}
-			++models;
-			for (const mdx::Texture& texture : (*model)->textures) {
+			++loaded_models;
+			for (const mdx::Texture& texture : model->mdx->textures) {
 				if (texture.replaceable_id != 0 || texture.file_name.empty()) {
 					continue;
 				}
 				const std::string name = texture.file_name.string();
 				CAPTURE(name);
-				const auto found = pack->find(name);
+				++texture_strings;
+				const auto found = model->textures.find(texture.file_name);
 				CHECK(found.has_value());
-				if (found) {
-					CHECK(std::string_view(pack->entries()[*found].type.data(), 4) == "TEXR");
-					++texture_strings;
-				}
+				source_hits += found.has_value();
 			}
 		}
 	}
-	MESSAGE("real packs checked: " << packs << ", entries: " << entries << ", models parsed: " << models
-								   << ", texture strings resolved: " << texture_strings);
+	MESSAGE("real packs checked: " << packs << ", entries: " << entries << ", models: " << models << ", loaded: " << loaded_models
+								   << ", texture strings: " << texture_strings << ", found in their pack: " << source_hits);
 	for (const auto& [kind, count] : kinds) {
 		MESSAGE("  type/format/compression " << kind << ": " << count);
 	}
 	CHECK(packs > 0);
+}
+
+// Nothing that loads without packs is refused: set HIVEWE_WMPACK_LOOSE_DIR to a folder of loose models (read only).
+TEST_CASE("wmpack: loose models under HIVEWE_WMPACK_LOOSE_DIR load as before") {
+	const auto root = env("HIVEWE_WMPACK_LOOSE_DIR");
+	if (!root) {
+		MESSAGE("HIVEWE_WMPACK_LOOSE_DIR is not set: no loose models checked");
+		return;
+	}
+	std::size_t files = 0;
+	std::size_t parsed = 0;
+	std::size_t loaded_models = 0;
+	std::size_t texture_strings = 0;
+	std::size_t beside = 0;
+	for (const auto& file : fs::recursive_directory_iterator(fs::absolute(fs::path(*root)))) {
+		if (!file.is_regular_file() || name_key(utf8_from_path(file.path().extension())) != ".mdx") {
+			continue;
+		}
+		CAPTURE(utf8_from_path(file.path()));
+		++files;
+		bool reads = false;
+		try {
+			if (auto reader = read_file(file.path())) {
+				reads = parse_drawable_mdx(*reader).has_value();
+			}
+		} catch (const std::exception&) {
+		}
+		parsed += reads;
+		const auto model = load_model_from_disk(file.path());
+		CHECK_MESSAGE(model.has_value() == reads, error_of(model));
+		if (!model) {
+			continue;
+		}
+		++loaded_models;
+		for (const mdx::Texture& texture : model->mdx->textures) {
+			if (texture.replaceable_id != 0 || texture.file_name.empty()) {
+				continue;
+			}
+			++texture_strings;
+			const auto found = model->textures.find(texture.file_name);
+			if (found) {
+				CHECK(found->pack == nullptr);
+				++beside;
+			}
+		}
+	}
+	MESSAGE("loose models checked: " << files << ", drawable: " << parsed << ", loaded: " << loaded_models
+									 << ", texture strings: " << texture_strings << ", found beside: " << beside);
+	CHECK(files > 0);
 }

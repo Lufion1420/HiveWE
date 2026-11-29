@@ -43,6 +43,8 @@ class ModelThumbnailCache : public QObject {
 	/// The thumbnail for a model path as listed by the catalog, or a null pixmap while it is not (or no longer) in memory.
 	QPixmap pixmap(const QString& path) const;
 	bool failed(const QString& path) const;
+	/// The thumbnail file name `path` was last stamped with, empty before it was requested (for the QA result file).
+	QString key_of(const QString& path) const;
 	/// A plain tile for a model that is still being drawn, or one with an exclamation mark for a model that could not be drawn.
 	static QPixmap placeholder(bool failed);
 
