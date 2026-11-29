@@ -222,6 +222,27 @@ ads--CDockWidgetTab[preview="true"] QLabel {
 	font-style: italic;
 }
 
+/* Model Editor: Import to Map. */
+QDialog#importToMapDialog QLabel#importFileName {
+	font-size: 16px;
+	font-weight: bold;
+}
+
+QFrame#modelImportBar {
+	background: palette(base);
+	border: none;
+	border-left: 3px solid #2e8b3d;
+}
+
+QFrame#modelImportBar QLabel {
+	background: transparent;
+}
+
+QFrame#modelImportBar QPushButton {
+	border: 1px solid rgb(100, 100, 100);
+	padding: 3px 8px;
+}
+
 ads--CDockWidgetTab[focused="true"]>#tabCloseButton:hover {
 	background: rgba(255, 255, 255, 48);
 }

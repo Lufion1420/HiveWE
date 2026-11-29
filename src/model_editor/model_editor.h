@@ -4,12 +4,16 @@
 #include <QElapsedTimer>
 namespace fs = std::filesystem;
 #include <expected>
+#include <functional>
 
 #include "global_search.h"
+#include "import_to_map_dialog.h"
 #include "model_view_bar.h"
 
 #include <QMainWindow>
 #include <QKeyEvent>
+#include <QList>
+#include <QPixmap>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -24,12 +28,17 @@ namespace fs = std::filesystem;
 class AnimationTimeline;
 class ModelBrowserPanel;
 class ModelEditorGLWidget;
+class ModelImportBar;
 class ModelInspector;
 class QAction;
 class QComboBox;
 class QDockWidget;
 class QLabel;
+class QMessageBox;
+class QSettings;
 class QTimer;
+/// The model, the map and the plan of an open import dialog (model_editor_import.cpp).
+struct ModelImportSession;
 
 class ModelEditor : public QMainWindow {
 	Q_OBJECT
@@ -51,6 +60,12 @@ public:
 	void keep_selected_preview();
 	/// Reload in the Model Browser: reads the previewed model again (after a running read, if any).
 	void reload_preview();
+
+	/// "Import to Map..." (toolbar, Ctrl+I) for the shown .mdx model: copies the model and its textures into the open map's folder and can
+	/// make a doodad or destructible of it (see model_editor_import.cpp). Without a map saved in its own folder it asks to save first.
+	void import_to_map();
+	/// "Import to Map..." in the Model Browser's list menu: shows the model, then imports it once it is shown.
+	void import_listed_model(const QString& path);
 
 	/// Loads a model and builds its dock tab without adding it anywhere. The tab is owned by the caller until it is added.
 	[[nodiscard]] std::expected<ads::CDockWidget*, std::string> open_model(const fs::path& path, bool local_file);
@@ -89,6 +104,12 @@ protected:
 
 private:
 	struct PreviewLoad;
+	/// The object the last import made, for Show in Object Editor.
+	struct ImportedObject {
+		bool destructible = false;
+		QString id;
+		const void* map = nullptr;
+	};
 
 	void build_browser();
 	/// QA: replaces the panel with a new one that reads its remembered state again (the Model Editor reopened).
@@ -130,6 +151,33 @@ private:
 	void save_as_mdx();
 	QString write_active_mdx(const fs::path& path);
 
+	/// The shown tab's model: a file on disk (absolute) or a Hierarchy path. Empty without a model tab.
+	QString shown_model_path() const;
+	/// Import to Map is enabled for a shown .mdx model; its tooltip says why it is not.
+	void refresh_import_action();
+	/// Plans the import of the model at `path` and opens the dialog for it.
+	void open_import_dialog(const QString& path);
+	/// Plans the session's import again with the dialog's folder and shows the files.
+	void replan_import();
+	/// Decides notes, footer, ID mark and the Import button from the plan and the dialog's values.
+	void refresh_import_status();
+	/// Import was pressed: checks the map and the plan again, then writes the files and makes the object.
+	void accept_import();
+	void run_import();
+	/// Deletes the import dialog and box. Called before the window closes or dies, as their handlers use this editor.
+	void discard_import();
+	void open_save_first_box();
+	/// Shows a message of Import to Map. A --qa-offscreen run opens no message box: it prints the text and keeps the box for the script.
+	void show_import_box(QMessageBox* box);
+	void show_imported_object();
+	/// Where the last used kind and base objects are kept: the user's settings, in a --qa-offscreen run only the browser-settings file.
+	/// Null: nothing is remembered.
+	std::unique_ptr<QSettings> import_settings() const;
+	/// The --qa-model-editor-script steps that start with "import". Returns how long to wait before the next step, in ms.
+	int qa_import_step(const QString& command, const QString& argument, const std::function<void(const QString&, const QString&)>& log);
+	/// Saves the import box, else the import dialog, else the window, with the menu or tool tip over it. Returns the size, empty on failure.
+	QString qa_import_shot(const QString& png);
+
 	ads::CDockManager* dock_manager;
 	ads::CDockAreaWidget* dock_area = nullptr;
 
@@ -154,6 +202,17 @@ private:
 	QAction* reset_camera_action = nullptr;
 	QAction* edit_mdl_action = nullptr;
 	QAction* save_mdx_action = nullptr;
+	QAction* import_action = nullptr;
+	ModelImportBar* import_bar = nullptr;
+	QPointer<ImportToMapDialog> import_dialog;
+	QPointer<QMessageBox> import_box;
+	std::shared_ptr<ModelImportSession> import_session; // set while import_dialog can still be accepted
+	ImportedObject imported_object;
+	bool import_when_shown = false; // Import to Map was picked while preview_wanted was being read
+	/// QA pictures: a menu or tool tip and where it lies.
+	QList<std::pair<QPixmap, QPoint>> qa_overlays;
+	QString qa_import_fault; // import-fail: which file call of the next import fails
+	QString qa_clipboard; // what Copy Script Path copied in a --qa-offscreen run
 	QLabel* status_name = nullptr;
 	QLabel* status_vertices = nullptr;
 	QLabel* status_triangles = nullptr;

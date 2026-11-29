@@ -1247,6 +1247,43 @@ QLabel#modelBrowserStatus {
 }
 
 /******************************************************/
+/* Model Editor: Import to Map (designs/proposals/model-import) */
+
+QDialog#importToMapDialog QLabel#importFileName {
+	font-size: @{font-size-heading}px;
+	font-weight: @{font-weight-strong};
+}
+
+QDialog#importToMapDialog QLineEdit#importObjectId {
+	font-family: "Consolas", monospace;
+}
+
+/* The choice in a file row is as high as the row less its margins. */
+QDialog#importToMapDialog QTreeWidget#importFiles QComboBox {
+	min-height: 20px;
+}
+
+/* The Model Browser's list menu: its icons sit in the padding other menus keep free for them. */
+QMenu#modelBrowserMenu::item {
+	padding-left: @{space-3}px;
+}
+
+QFrame#modelImportBar {
+	background-color: @{color-base};
+	border: none;
+	border-bottom: 1px solid @{color-border};
+	border-left: 3px solid @{color-ok};
+}
+
+QFrame#modelImportBar QLabel {
+	background: transparent;
+}
+
+QFrame#modelImportBar QToolButton#modelImportBarClose {
+	color: @{color-text-muted};
+}
+
+/******************************************************/
 /* Model Editor: Browse Models dialog */
 
 QDialog#browseModelsDialog QLabel#browseSectionHeader {

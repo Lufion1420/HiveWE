@@ -82,6 +82,8 @@ public:
 	static inline QString qa_script_out;
 	/// Set by --qa-model: the model the model-editor hook opens (default units/human/footman/footman.mdx).
 	static inline QString qa_model = "units/human/footman/footman.mdx";
+	/// Set by the model-editor script step editor-map-change: load_map leaves the user's recent-maps list alone.
+	static inline bool qa_skip_recent_maps = false;
 	/// Set by --qa-object <category>:<id>: the object the object-editor hook selects (default unit:hfoo). With --qa-script-out the hook
 	/// writes the field rows the details panel shows to that file and quits.
 	static inline QString qa_object = "unit:hfoo";

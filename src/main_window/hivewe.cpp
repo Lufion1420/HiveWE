@@ -983,7 +983,7 @@ void HiveWE::load_map(const fs::path& directory) {
 		return;
 	}
 	// The QA hooks open sandbox maps through here and must leave the user's recent-maps list alone.
-	if (!qa_kept_script_check && !qa_asset_delete_check) {
+	if (!qa_kept_script_check && !qa_asset_delete_check && !qa_skip_recent_maps) {
 		add_recent_map(directory);
 	}
 

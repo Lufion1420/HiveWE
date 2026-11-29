@@ -41,6 +41,15 @@ const Doodad& as_doodad(const Doodad& t) {
 	return t;
 }
 
+/// The model file a doodad or destructible loads for one variation, from its `file` and `numvar` fields. Whatever extension `file`
+/// carries (object data usually says .mdl), the game's models are .mdx.
+export fs::path variation_model_path(fs::path file, const std::string& variations, const int variation) {
+	const std::string stem = file.stem().string();
+	// The extension is part of the new name: replace_extension would cut a dotted name such as "Fire.v2" at its own dot.
+	file.replace_filename(stem + (variations == "1" ? "" : std::to_string(variation)) + ".mdx");
+	return file;
+}
+
 /// A class for that contains doodad and takes care of loading/saving war3map.doo files
 export class Doodads {
 	// TODO: this shouldn't be holding these (forever) as the resources will never be released, NOR does it clear cache right now due to object editor usage
@@ -618,8 +627,7 @@ export class Doodads {
 		}
 
 		const std::string stem = mesh_path.stem().string();
-		mesh_path.replace_filename(stem + (variations == "1" ? "" : std::to_string(variation)));
-		mesh_path.replace_extension(".mdx");
+		mesh_path = variation_model_path(mesh_path, variations, variation);
 
 		if (doodads_slk.row_headers.contains(id)) {
 			// Use base model when variation doesn't exist, only for doodads (WE/game behaviour)

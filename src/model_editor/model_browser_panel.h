@@ -14,6 +14,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QProgressBar;
 class QPushButton;
 class QSettings;
@@ -84,6 +85,11 @@ class ModelBrowserPanel : public QWidget {
 	int failed_rows() const;
 	int animated_tiles() const;
 
+	/// The list's menu for a row ("Import to Map...", "Keep Tab"), not shown yet; the caller owns it. Null when there is no such row.
+	QMenu* create_model_menu(int row);
+	/// A listed row's rectangle in `relative_to`, which must be an ancestor of the panel.
+	QRect row_rect(int row, const QWidget* relative_to) const;
+
 	/// The Model Editor could not read `path`: its row gets the failed mark.
 	void mark_failed(const QString& path);
 	/// Stops the folder walks and the thumbnail work and waits for their workers. Called when the Model Editor closes, before the map can
@@ -97,6 +103,8 @@ class ModelBrowserPanel : public QWidget {
 	void reload_requested();
 	/// Enter or a double click on the selected model.
 	void keep_requested();
+	/// "Import to Map..." in the list's menu.
+	void import_requested(const QString& path);
 	/// Space in the tree or the list (they would otherwise use it themselves).
 	void play_pause_requested();
 

@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
@@ -620,6 +621,18 @@ ModelBrowserPanel::ModelBrowserPanel(QWidget* parent) : QWidget(parent) {
 			emit model_selected(path);
 		}
 		emit keep_requested();
+	});
+	list->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(list, &QWidget::customContextMenuRequested, this, [this](const QPoint& position) {
+		const QModelIndex index = list->indexAt(position);
+		if (!index.isValid()) {
+			return;
+		}
+		list->setCurrentIndex(index); // selects, and so previews, the row the menu is for
+		if (QMenu* menu = create_model_menu(index.row())) {
+			menu->setAttribute(Qt::WA_DeleteOnClose);
+			menu->popup(list->viewport()->mapToGlobal(position));
+		}
 	});
 
 	thumbnail_timer = new QTimer(this);
@@ -1372,6 +1385,28 @@ bool ModelBrowserPanel::click_row(const int row, const bool double_click) {
 		send(QEvent::MouseButtonRelease, Qt::NoButton);
 	}
 	return true;
+}
+
+QMenu* ModelBrowserPanel::create_model_menu(const int row) {
+	const QString path = list_model->path_at(row);
+	if (path.isEmpty()) {
+		return nullptr;
+	}
+	auto* menu = new QMenu(this);
+	menu->setObjectName("modelBrowserMenu");
+	const bool flat = theme::current_is_flat();
+	// The text after the tab is drawn as the shortcut. Both keys belong to the Model Editor, not to these entries.
+	QAction* import_entry = menu->addAction(flat ? theme::icon("import-objects") : QIcon(), "Import to Map...\tCtrl+I");
+	import_entry->setEnabled(path.endsWith(".mdx", Qt::CaseInsensitive) && !list_model->is_failed(path));
+	connect(import_entry, &QAction::triggered, this, [this, path] { emit import_requested(path); });
+	QAction* keep_entry = menu->addAction(flat ? theme::icon("keep-tab") : QIcon(), "Keep Tab\tEnter");
+	connect(keep_entry, &QAction::triggered, this, [this] { emit keep_requested(); });
+	return menu;
+}
+
+QRect ModelBrowserPanel::row_rect(const int row, const QWidget* relative_to) const {
+	const QRect rect = list->visualRect(list_model->index(row, 0));
+	return { list->viewport()->mapTo(relative_to, rect.topLeft()), rect.size() };
 }
 
 bool ModelBrowserPanel::choose_recent_folder(const int index) {

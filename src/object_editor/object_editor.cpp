@@ -48,6 +48,7 @@ import Globals;
 import Units;
 import ResourceManager;
 import SlkConversions;
+import ObjectIds;
 import "single_model.h";
 
 namespace {
@@ -181,60 +182,6 @@ QString field_type_group(const QString& type) {
 
 bool field_types_compatible(const QString& source_type, const QString& target_type) {
 	return field_type_group(source_type) == field_type_group(target_type);
-}
-
-bool is_sequential_custom_id(const std::string_view id) {
-	return id.size() == 4 && std::isalpha(static_cast<unsigned char>(id[0])) && std::isdigit(static_cast<unsigned char>(id[1]))
-		&& std::isdigit(static_cast<unsigned char>(id[2])) && std::isdigit(static_cast<unsigned char>(id[3]));
-}
-
-std::string next_sequential_custom_id(TableModel* table, const std::optional<std::string_view> source_id = std::nullopt) {
-	char prefix = 0;
-	if (source_id && is_sequential_custom_id(*source_id)) {
-		prefix = static_cast<char>((*source_id)[0]);
-	}
-
-	if (!prefix) {
-		std::string best_custom_id;
-		for (const auto& [id, values] : table->slk->shadow_data) {
-			if (!values.contains("oldid") || !is_sequential_custom_id(id)) {
-				continue;
-			}
-
-			if (best_custom_id.empty() || id < best_custom_id) {
-				best_custom_id = id;
-			}
-		}
-
-		if (!best_custom_id.empty()) {
-			prefix = best_custom_id.front();
-		}
-	}
-
-	if (!prefix && source_id && !source_id->empty()) {
-		prefix = static_cast<char>((*source_id)[0]);
-	}
-
-	if (!prefix) {
-		prefix = 'A';
-	}
-
-	std::array<bool, 1000> used {};
-	for (const auto& [id, index] : table->slk->row_headers) {
-		if (!is_sequential_custom_id(id) || id.front() != prefix) {
-			continue;
-		}
-
-		used[std::stoi(id.substr(1))] = true;
-	}
-
-	for (int number = 0; number < static_cast<int>(used.size()); ++number) {
-		if (!used[number]) {
-			return std::format("{}{:03d}", prefix, number);
-		}
-	}
-
-	return {};
 }
 
 QString copied_name_with_suffix(QString name) {
@@ -1199,7 +1146,7 @@ void ObjectEditor::duplicate_object_entry(
 
 	QLineEdit* id = new QLineEdit;
 	id->setPlaceholderText("Free ID");
-	id->setText(QString::fromStdString(next_sequential_custom_id(table, source_id)));
+	id->setText(QString::fromStdString(next_sequential_custom_id(*table->slk, source_id)));
 	id->setFont(QFont("consolas"));
 
 	QAction* id_error_icon = id->addAction(dialog.style()->standardIcon(QStyle::SP_MessageBoxCritical), QLineEdit::TrailingPosition);
@@ -2199,7 +2146,7 @@ QDialog* ObjectEditor::build_new_object_dialog(QTreeView* view, BaseFilter* filt
 
 	QLineEdit* id = new QLineEdit;
 	id->setPlaceholderText("Free ID");
-	id->setText(QString::fromStdString(next_sequential_custom_id(table)));
+	id->setText(QString::fromStdString(next_sequential_custom_id(*table->slk)));
 	id->setFont(QFont("consolas"));
 
 	// error icon inside the id field, hidden by default
@@ -2290,7 +2237,7 @@ QDialog* ObjectEditor::build_new_object_dialog(QTreeView* view, BaseFilter* filt
 			nameEdit->setText(sub_filter->data(current).toString());
 			const BaseTreeItem* treeItem = static_cast<BaseTreeItem*>(sub_filter->mapToSource(current).internalPointer());
 			if (!(treeItem->baseCategory || treeItem->subCategory)) {
-				id->setText(QString::fromStdString(next_sequential_custom_id(table, treeItem->id)));
+				id->setText(QString::fromStdString(next_sequential_custom_id(*table->slk, treeItem->id)));
 			}
 			is_valid();
 		}

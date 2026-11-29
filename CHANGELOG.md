@@ -102,6 +102,7 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **Models with damaged light data fail to load with an error** — A light entry that is too small or runs past its chunk is now refused instead of being misread.
 - **MDL text: negative static light attenuation round-trips correctly** — A value such as -5 is no longer exported as 4294967291.
 - **Ctrl+Z after deleting or cutting doodads restores them again** — Undo restored nothing before, a regression from an earlier refactor.
+- **Doodads and destructibles with a dot in their model file name now load that model** — A name such as `Fire.v2.mdl` was cut off at the first of its own dots when HiveWE looked for the file.
 
 #### Triggers
 - **Saving a map no longer moves custom script text from one trigger to another** — This hit maps with script triggers in several categories, including some World Editor maps resaved without any edit, and commented-out GUI triggers now keep their text too. Maps already saved by an older HiveWE load with each text on the trigger it was saved with, but a map saved that way twice may stay mixed up, so compare it with a backup.
@@ -166,6 +167,13 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **The Test Map button's hover text now says "Save and test the map"** — The old text named only Warcraft III, but the button can also start another program.
 - **Test Map runs a VS Code project through WarMash, with its Lua code and imports** — With "Another program" set to WarMash, a map folder that a `warcraft.json` in its parent folder names as `mapdir` is now saved and run through the installed WarMash VS Code extension (0.2.0 or newer, with Node.js 22 or newer); other maps and the Warcraft III choice are unchanged. HiveWE shows why a project cannot run or why its run failed (Lua build errors with file and line; in-game Lua errors open no window), and Test Map will not start a second run of that map while one is open.
 - **Model Editor has Game, Front, Side and Top views with direction and size guides** — These views are flat, without perspective (dragging to orbit returns to perspective), and a bar under the 3D view toggles a ground grid, a forward arrow and a 184-unit size figure and picks a Grey-green (default), Dark grey or Grey background. The view and these choices are remembered between sessions (Game view until you pick another), and Reset Camera now also undoes panning.
+
+#### Model Import
+- **Import to Map copies a previewed model and its textures into the open map at once** — Use it from the Model Editor (Ctrl+I) or the Model Browser's right-click menu to check a file table first, then create a new doodad or destructible for the model or import the files only. The map must be saved in its own folder (not the bundled starting map), and for a model already in the game or the map nothing is copied.
+- **Import to Map does not silently overwrite or guess** — Name clashes with map files are renamed by default (you can choose Replace or Skip), and a model that differs from a game model at the same path is copied under a new name, never over the game model. A texture identical to a game file (even one stored under another extension) uses the game file, a different one is copied under a new name only this model uses, and missing or unsafe texture names are warned about and not copied.
+- **Import to Map checks again before it writes** — If files were edited since the list was shown, nothing is imported until you check the updated list and press Import again. A failed copy is undone and creates no object, and anything that cannot be undone is listed.
+- **Copy Script Path after an import** — It copies the model's path with doubled backslashes, ready to paste into a script string.
+- **Current limits of Import to Map** — Only `.mdx` models are imported, models that an effect loads itself (particle emitter models, attachments) are not imported yet, and the map changes cannot be undone.
 
 ---
 

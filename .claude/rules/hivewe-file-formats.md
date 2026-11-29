@@ -37,6 +37,7 @@ WC3 compatibility is fragile — tiny ordering or field-size mistakes break save
 - Any per-object side data on `slk::SLK` must follow both copy paths: `TableModel::copyRow` (Object Editor new object, binary import when the category has a table) copies shadow and raw data, while `copy_row(..., false)` (load, text import, binary import without a table) copies neither.
 - Which type byte the World Editor writes for `equipmentType`, `itemTag` and `occlusionType` is unknown (`modification_write_type`): a value read with another byte keeps its raw bytes while unchanged.
 - Meta rows in `data/overrides` need a `field` name that is unique after lowercasing, because the meta map is a hash map from field to id. Stock `umd1`/`umd2` reuse `file`; ours are `file1`/`file2`.
+- Stock object data stores model paths as `.mdl` (loaders read the `.mdx`). Stock maps write a destructible's "no replaceable texture" as `btxi`=0 with `btxf`="" (2 values each seen, 2026-11-29). Set both: in HiveWE a numeric `texid` with an empty `texfile` overrides the texture with nothing.
 - `hive::unordered_map` (ankerl dense) iterates in insertion order until an erase, which moves the last entry into the gap.
 - A custom object's useSpecific fields resolve only through its row's `code`, so a row lost while copying shows up as a save failure, not a load failure.
 - To force a refused save in a test: `anam` with data_pointer=1 gives column `namea`, which has no meta id (`tests/fixtures/resave/unwritable_field.w3a`).
@@ -80,6 +81,8 @@ WC3 compatibility is fragile — tiny ordering or field-size mistakes break save
 - StormLib (verified 2026-11-24): `SFileCreateArchive` always forces `dwFileFlags1 = MPQ_FILE_DEFAULT_INTERNAL` (`SFileCreateArchive.cpp:102`) and so writes a `(listfile)` regardless of `MPQ_CREATE_LISTFILE`; only `SFileCreateArchive2` with `dwFileFlags1 = 0` omits it (`run_async_pack` in `src/map_protector/protection_pipeline.ixx` does this). `SFileCompactArchive` still works without a listfile because the names stay in memory in the same session. `MPQ_OPEN_READ_ONLY` does not change the read and extract paths.
 - StormLib 9.30 write failures (verified 2026-11-26): `SFileCompactArchive` ignores the result of its own flush and `SListFileSaveToMpq` clears the listfile flag even when the write fails, so any pack must call and check `SFileFlushArchive` before compacting (`run_async_pack` does not yet). Compact writes `<archive>.tmp` through a `MAX_PATH+1` buffer and cuts a longer name silently (`map_archive::max_path_length`). `SFileCreateArchive` on an existing non-MPQ file appends the archive to it. `SFileCloseArchive` frees the handle even when it returns false.
 - `fs::rename` over a file held open with `GENERIC_READ`/`FILE_SHARE_READ` fails with Windows error 5.
+- On MSVC `fs::rename` overwrites an existing target. A create-only commit uses `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+- A "plan, then write" flow carries a content hash from the plan to the write, not only a size (`model_import::content_hash`).
 - The live game install on this machine is found through `find_warcraft_directory` at `C:/Program Files (x86)/Warcraft III`. The registry's Blizzard GamePath/Program/InstallPath values under `F:\` are stale.
 
 ## Generated map script must match the World Editor (verified 2026-11-09)
@@ -128,6 +131,8 @@ Checks: `.claude/tools/script-check/`.
 ## MDX reader (2026-11-23)
 
 - All shipped 3.0.1 CASC models are v1800 and `MDX::load` accepts any VERS, so v1800 models load, SD and HD.
+- `MDX::load` ignores the declared size of some chunks (VERS, MODL), so on a damaged file it can disagree with a chunk walk. Import to Map takes texture names from `mdx::scan_textures`, the bytes it patches.
+- Texture names in 3.0.1 SD models are `.blp` while CASC mostly holds only `.dds`, and some stock `.blp` files (`Textures\Clouds8x8.blp`) are DDS data: a "does the game have it" probe tries other extensions, and an extension says nothing about the content.
 - GEOS SKIN at v1400+: the count is the number of u16 elements, 8 per vertex (4 bone indices into MATS, then 4 weights summing 255); measured on 10 HD stock models. Below 1400 it is u8. The 1400 boundary is cited from upstream HiveWE, Needs verification (no stock v1300-v1700 files).
 - `Geoset::skin` is `std::vector<uint16_t>` in memory. GPU upload packs to u8 via `MDX::skin_as_u8_weights`, which refuses indices >255 and non-8-per-vertex. The writer for versions <1400 throws on entries >255. `MDX::merge_with` resets skin to zeros+255, so the doodad merge export cannot exceed u8.
 - Model Editor Save MDX writes at the model's own version. `to_mdx()` callers without a version get `LATEST_MDX_VERSION` (1200).
@@ -163,6 +168,8 @@ Checks: `.claude/tools/script-check/`.
 - `Doodads::load` and `Units::load` can be tested without GL if the `Terrain` is heap-allocated and never destroyed (its destructor calls GL). Both readers refuse unknown versions before using it. `new Terrain()` has a 0 offset because `Terrain` has no user-provided constructor, so it is value-initialized.
 - Script-generator tests: `world_edit_data.data()` throws when a section is missing, so a `generate_main` test must add the TerrainLights, SoundEnvironment, DayAmbience and NightAmbience sections. The seams `generate_main_script` and `generate_map_configuration_script` exist for script tests. `generate_map_configuration_script` contains no `InitCustomTeams` or alliance calls; those come from `generate_custom_teams`, tested via `generate_custom_teams_script`.
 - `ctest` runs each doctest case in its own process. Stock tests report pass with 0 assertions when their root variable is unset, so check the printed counts, not the pass status.
+- For CASC-backed assertions, including `tests/model_import_plan_test.cpp` and `tests/import_object_test.cpp`, set `HIVEWE_BODY_CHECK_CASC` to the installed game folder.
+- Synthetic doodad meta rows need `repeat` "0": otherwise the reader numbers the column.
 - `stock_object_data::load()` needs `world_edit_strings` and `world_edit_game_strings` loaded, and reads `data/overrides` relative to the working directory, which under ctest is not the repository root.
 - Trigger round-trip sweep: set `HIVEWE_TRIGGER_ROUNDTRIP_ROOT` (it also checks cut wct files). wtg/wct round-trip checks must compare custom text per trigger id on maps with non-empty text (stock 0239, 0104, 0136; human05 and undead02 have none).
 - doctest `-tc` filters split on commas.

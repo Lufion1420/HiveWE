@@ -57,6 +57,10 @@ add_executable(HiveWE_tests
 	vscode_project_test.cpp
 	preview_view_test.cpp
 	wmpack_test.cpp
+	model_import_paths_test.cpp
+	model_import_plan_test.cpp
+	model_import_execute_test.cpp
+	import_object_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE

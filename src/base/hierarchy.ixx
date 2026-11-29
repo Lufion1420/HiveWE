@@ -51,6 +51,48 @@ export std::vector<std::string> alias_candidates(const std::string& target) {
 	return candidates;
 }
 
+/// The CASC names the game itself tries for `path` in its SD or HD view, first to last: Hierarchy::open_file's order without
+/// data/overrides, local files, the map and the teen layers.
+export std::vector<std::string>
+game_layer_names(const std::string& path, const char tileset, const std::string_view locale, const bool hd_view) {
+	std::vector<std::string> names;
+	if (hd_view) {
+		names.push_back(std::format("war3.w3mod:_hd.w3mod:_tilesets/{}.w3mod:{}", tileset, path));
+		names.push_back("war3.w3mod:_hd.w3mod:" + path);
+	}
+	names.push_back(std::format("war3.w3mod:_tilesets/{}.w3mod:{}", tileset, path));
+	names.push_back(std::format("war3.w3mod:_locales/{}.w3mod:{}", locale, path));
+	names.push_back("war3.w3mod:" + path);
+	names.push_back("war3.w3mod:_deprecated.w3mod:" + path);
+	return names;
+}
+
+/// The first of game_layer_names that `open` can read, else the same for the filealiases.json target. `open` reads one CASC name.
+export std::expected<BinaryReader, std::string> find_game_file(
+	const std::string& path,
+	const char tileset,
+	const std::string_view locale,
+	const bool hd_view,
+	const json::JSON& aliases,
+	const std::function<std::expected<BinaryReader, std::string>(const std::string&)>& open,
+	const int alias_depth = 0
+) {
+	for (const std::string& name : game_layer_names(path, tileset, locale, hd_view)) {
+		if (auto file = open(name); file) {
+			return file;
+		}
+	}
+	// The limit ends aliases that lead back to each other.
+	if (alias_depth < 4 && aliases.exists(path)) {
+		for (const std::string& candidate : alias_candidates(aliases.alias(path))) {
+			if (auto file = find_game_file(candidate, tileset, locale, hd_view, aliases, open, alias_depth + 1); file) {
+				return file;
+			}
+		}
+	}
+	return std::unexpected(path + " could not be found in the game data");
+}
+
 /// Map file contents keyed by file name relative to the map folder.
 export using MapFiles = std::map<fs::path, std::vector<u8>>;
 
@@ -160,6 +202,15 @@ export class Hierarchy {
 		}
 
 		return std::unexpected(path_str + " could not be found in the hierarchy");
+	}
+
+	/// The game's own bytes for `path` in its SD or HD view, whatever the hd and teen settings are: stock CASC data with the current
+	/// tileset and locale, never data/overrides, local files or the map. No other extension is tried.
+	[[nodiscard]]
+	auto open_game_file(const fs::path& path, const bool hd_view) const -> std::expected<BinaryReader, std::string> {
+		return find_game_file(path.string(), tileset, locale, hd_view, aliases, [this](const std::string& name) {
+			return game_data.open_file(name);
+		});
 	}
 
 	/// True if `path` exists as a stock asset in the base game data, ignoring the map's own files and

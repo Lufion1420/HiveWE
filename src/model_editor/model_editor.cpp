@@ -4,6 +4,7 @@
 #include "animation_timeline.h"
 #include "model_inspector.h"
 #include "model_browser_panel.h"
+#include "model_import_bar.h"
 
 #include <QDockWidget>
 #include <QStyle>
@@ -97,7 +98,10 @@ struct ModelEditor::PreviewLoad {
 	QString error;
 };
 
-ModelEditor::~ModelEditor() = default; // a running read is waited for by its future
+ModelEditor::~ModelEditor() {
+	// The import dialog's handlers use members: it goes while they are still there. A running read is waited for by its future.
+	discard_import();
+}
 
 ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	setWindowTitle("Model Editor");
@@ -125,6 +129,12 @@ ModelEditor::ModelEditor(QWidget* parent) : QMainWindow(parent) {
 	auto* central_layout = new QVBoxLayout(central);
 	central_layout->setContentsMargins(0, 0, 0, 0);
 	central_layout->setSpacing(0);
+	import_bar = new ModelImportBar;
+	connect(import_bar, &ModelImportBar::show_object_requested, this, [this] { show_imported_object(); });
+	if (HiveWE::qa_offscreen) {
+		import_bar->copy_to = [this](const QString& text) { qa_clipboard = text; };
+	}
+	central_layout->addWidget(import_bar);
 	central_layout->addWidget(dock_manager, 1);
 	central_layout->addWidget(view_bar);
 	central_layout->addWidget(timeline);
@@ -233,6 +243,7 @@ void ModelEditor::build_browser() {
 	connect(browser, &ModelBrowserPanel::keep_requested, this, &ModelEditor::keep_selected_preview);
 	connect(browser, &ModelBrowserPanel::reload_requested, this, &ModelEditor::reload_preview);
 	connect(browser, &ModelBrowserPanel::play_pause_requested, this, &ModelEditor::toggle_playback);
+	connect(browser, &ModelBrowserPanel::import_requested, this, &ModelEditor::import_listed_model);
 	browser->restore_settings();
 }
 
@@ -245,6 +256,7 @@ void ModelEditor::recreate_browser() {
 	connect(browser, &ModelBrowserPanel::keep_requested, this, &ModelEditor::keep_selected_preview);
 	connect(browser, &ModelBrowserPanel::reload_requested, this, &ModelEditor::reload_preview);
 	connect(browser, &ModelBrowserPanel::play_pause_requested, this, &ModelEditor::toggle_playback);
+	connect(browser, &ModelBrowserPanel::import_requested, this, &ModelEditor::import_listed_model);
 	browser_dock->setWidget(browser);
 	old->deleteLater();
 	browser->restore_settings();
@@ -295,6 +307,10 @@ void ModelEditor::build_toolbar() {
 	connect(edit_mdl_action, &QAction::triggered, this, [this] { edit_as_mdl(); });
 	save_mdx_action = add("Save to MDX", "save", "Save a copy of the model as MDX", true);
 	connect(save_mdx_action, &QAction::triggered, this, [this] { save_as_mdx(); });
+	import_action = add("Import to Map...", "import-objects", {}, true);
+	import_action->setIconText(import_action->text()); // a tool button drops the "..." otherwise
+	import_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
+	connect(import_action, &QAction::triggered, this, [this] { import_to_map(); });
 	toolbar->addSeparator();
 
 	auto* label = new QLabel("Sequence", toolbar);
@@ -414,6 +430,8 @@ void ModelEditor::changeEvent(QEvent* event) {
 }
 
 void ModelEditor::closeEvent(QCloseEvent* event) {
+	// The window dies later: an import dialog left until then could write into the next map.
+	discard_import();
 	// Workers read through the Hierarchy: they must be done before a map change, which closes this window first.
 	browser->stop_work();
 	preview_timer->stop();
@@ -441,6 +459,7 @@ void ModelEditor::set_active(ModelEditorGLWidget* widget) {
 	for (QAction* action : { wireframe_action, reset_camera_action, edit_mdl_action, save_mdx_action }) {
 		action->setEnabled(has_model);
 	}
+	refresh_import_action();
 
 	{
 		const QSignalBlocker blocker(sequence_box);
@@ -655,6 +674,7 @@ void ModelEditor::preview_model(const QString& path) {
 	}
 	if (path != preview_wanted) {
 		keep_when_shown = false; // Enter was meant for the model picked before
+		import_when_shown = false;
 	}
 	preview_wanted = path;
 	// A model already kept in a tab is shown there; nothing is read again.
@@ -799,6 +819,9 @@ void ModelEditor::show_preview(PreviewLoad& load) {
 	}
 	if (std::exchange(keep_when_shown, false) && load.model) {
 		keep_preview_tab(); // Enter was pressed while this model was read
+	}
+	if (std::exchange(import_when_shown, false) && load.model) {
+		import_to_map();
 	}
 }
 
@@ -993,7 +1016,31 @@ ads::CDockWidget* ModelEditor::create_tab(ModelEditorGLWidget* gl_widget, const 
 //   fs-rename:<absolute from>|<absolute to> (both below the result file's folder: plants a folder that goes missing and comes back)
 //   editor-reopen (closes this Model Editor, reads running or not, and goes on in a new one; the result lines carry over)
 //   editor-map-change (loads the open map again through the main window, which closes this Model Editor first; goes on in a new one)
+//   editor-map-change:<absolute map folder below the result file's folder> (the same, but opens that map copy; recent maps are not written)
 //   A new Model Editor has no model open, and reads browser-settings back when that was set.
+// Import to Map (writes into the open map's folder: only on a map copy below the result file's folder; see model_editor_import.cpp):
+//   import-map:<folder> (the same as editor-map-change:<folder>)
+//   import-open or import (the toolbar action: the dialog, or "Save the map first" without a map saved in its own folder)
+//   import-kind:files|doodad|destructible  import-field:name|base|category|id|folder=<value> (the widgets' setters; base is an object
+//   id, category its key)  import-action:<row>=rename|replace|skip  import-accept  import-accept-twice  import-cancel
+//   import-box:<button text> (clicks that button of the message, which is never shown)
+//   import-dump or import-info (INFO lines: action, dialog, box, strip, status)  import-expect:<key>=<value> (dialog, box-open, enabled
+//   0|1; footer, note, row, id-error, box, strip, status substrings; empty id-error: none)
+//   import-copy (clicks Copy Script Path)  import-clipboard (what it copied; the user's clipboard is not touched)
+//   import-show-object (clicks Show in Object Editor, logs the shown fields, closes the Object Editor)
+//   import-object:<id> (the object's fields)  import-unsaved[:0|1] (both unsaved checks; with a value the unsaved mark must have it)
+//   import-place:<id> (places one in the middle of the map and checks its viewport mesh)
+//   import-placed:<id> (the same checks for placed ones)  import-save (the main window's Save)
+//   import-new-map (the open map copy forgets its folder, as a new map has none)
+//   import-save-folder:<empty or absent folder below the result file's folder> (what Save As picks)  import-save-as:<folder> (that, then
+//   Save As)  import-fail:move=<n>[,delete]|delete-old|object|throw|none (a file call or the object step of the next import fails, or
+//   an exception follows the copied files)
+//   import-hd:0|1 (the HD setting in memory, then plans again)  import-extract:<game path>|<file below the result file's folder>
+//   (writes the game's SD file, logs both views)  import-shortcuts (who takes Ctrl+I)  import-quit (closes the main window, ends the run)
+//   import-menu:<row> (the model list's menu for the next picture, never shown)  import-menu-pick:<row> (runs its Import to Map entry)
+//   import-tip:toolbar|copy|id (that tool tip for the next picture)
+//   import-shot:<png> (the box, else the dialog, else the window with opaque viewports, plus the menu or tool tip)
+//   editor-delete (destroys this Model Editor without closing it, goes on in a new one)
 
 void ModelEditor::run_qa_script(const QString& steps, const QString& out_file) {
 	if (out_file.isEmpty()) {
@@ -1491,10 +1538,60 @@ void ModelEditor::qa_continue() {
 			}
 			continue;
 		}
-		if (command == "editor-reopen" || command == "editor-map-change") {
+		if (command == "import-shot") {
+			if (const QString path = png_path(argument); !path.isEmpty()) {
+				const QString size = qa_import_shot(path);
+				check(!size.isEmpty(), "picture saved " + size);
+			}
+			continue;
+		}
+		if (command == "import-quit") {
+			// The result is written first: closing the main window closes this editor, with whatever is open, and ends the run.
+			qa_log << QString("INFO [%1] dialog open %2, box open %3, closing the main window")
+						  .arg(step)
+						  .arg(!import_dialog.isNull())
+						  .arg(!import_box.isNull())
+				   << "DONE";
+			QFile file(qa_out);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+				QTextStream(&file) << qa_log.join('\n') << '\n';
+			}
+			qa_steps.clear();
+			for (QWidget* widget : QApplication::topLevelWidgets()) {
+				if (auto* main_window = qobject_cast<HiveWE*>(widget)) {
+					QTimer::singleShot(0, main_window, [main_window] { main_window->close(); });
+				}
+			}
+			return;
+		}
+		if (command == "import" || (command.startsWith("import-") && command != "import-map")) {
+			if (const int delay = qa_import_step(command, argument, log); delay > 0) {
+				QTimer::singleShot(delay, this, &ModelEditor::qa_continue);
+				return;
+			}
+			continue;
+		}
+		if (command == "editor-reopen" || command == "editor-delete" || command == "editor-map-change" || command == "import-map") {
 			// The Model Editor closes while reads may run (and, for editor-map-change, the map is loaded again, as Open Map does); a new
 			// Model Editor goes on with the remaining steps once this one is gone.
-			log("INFO", QString("closing with preview loading %1, browser idle %2").arg(preview_loading ? 1 : 0).arg(browser->idle()));
+			const bool changes_map = command == "editor-map-change" || command == "import-map";
+			fs::path other_map;
+			if (changes_map && !argument.isEmpty()) {
+				std::error_code ec;
+				const fs::path base = fs::weakly_canonical(fs::path(QFileInfo(qa_out).absolutePath().toStdWString()), ec);
+				const fs::path wanted = fs::weakly_canonical(fs::path(argument.toStdWString()), ec);
+				const auto [end, ignored] = std::mismatch(base.begin(), base.end(), wanted.begin(), wanted.end());
+				if (ec || base.empty() || end != base.end() || wanted == base || !fs::is_directory(wanted, ec)) {
+					log("FAIL", "refused: the map must be a folder below the result file's folder");
+					continue;
+				}
+				other_map = wanted;
+			}
+			log("INFO", QString("closing with preview loading %1, browser idle %2, import dialog %3, box %4")
+							.arg(preview_loading ? 1 : 0)
+							.arg(browser->idle())
+							.arg(!import_dialog.isNull())
+							.arg(!import_box.isNull()));
 			const QStringList rest = qa_steps.mid(qa_index);
 			const QStringList carried = qa_log;
 			const QString out = qa_out;
@@ -1505,7 +1602,10 @@ void ModelEditor::qa_continue() {
 				auto* editor = window_handler.create_or_raise<ModelEditor>(nullptr, created);
 				QTimer::singleShot(0, editor, [editor, rest, carried, out, settings_file] { editor->resume_qa_script(rest, carried, out, settings_file); });
 			});
-			if (command == "editor-map-change") {
+			if (command == "editor-delete") {
+				// Destroyed without closeEvent, as when its owner goes away.
+				deleteLater();
+			} else if (changes_map) {
 				HiveWE* main_window = nullptr;
 				for (QWidget* widget : QApplication::topLevelWidgets()) {
 					main_window = main_window ? main_window : qobject_cast<HiveWE*>(widget);
@@ -1516,7 +1616,8 @@ void ModelEditor::qa_continue() {
 					return;
 				}
 				// From the event loop, as a menu command: load_map closes every tool window (this one) before the map changes.
-				const fs::path map_folder = hierarchy.map_directory;
+				const fs::path map_folder = other_map.empty() ? hierarchy.map_directory : other_map;
+				HiveWE::qa_skip_recent_maps = true; // the user's recent-maps list stays as it is
 				QTimer::singleShot(0, main_window, [main_window, map_folder] { main_window->load_map(map_folder); });
 			} else {
 				close();
@@ -1676,6 +1777,12 @@ void ModelEditor::qa_continue() {
 			log("INFO", view_state());
 			continue;
 		}
+		if (command == "open") {
+			std::string error;
+			const bool opened = show_model(fs::path(argument.toStdWString()), true, nullptr, &error);
+			check(opened, opened ? QString("opened in a new tab") : QString::fromStdString(error));
+			continue;
+		}
 		if (!active) {
 			log("FAIL", "no model is open");
 			continue;
@@ -1738,10 +1845,6 @@ void ModelEditor::qa_continue() {
 			auto* table = inspector->sequence_table();
 			table->setCurrentIndex(table->model()->index(argument.toInt(), 0));
 			log("INFO", state);
-		} else if (command == "open") {
-			std::string error;
-			const bool opened = show_model(fs::path(argument.toStdWString()), true, nullptr, &error);
-			check(opened, opened ? QString("opened in a new tab") : QString::fromStdString(error));
 		} else if (command == "seq") {
 			const auto& sequences = active->mdx->sequences;
 			const auto found = std::ranges::find_if(sequences, [&](const auto& sequence) {
