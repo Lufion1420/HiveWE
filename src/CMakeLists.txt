@@ -211,6 +211,8 @@ target_sources(HiveWE_lib PRIVATE
 	"menus/test_launch_dialogs.h"
 	"menus/test_launch_process.cpp"
 	"menus/test_launch_process.h"
+	"menus/warmash_build_dialog.cpp"
+	"menus/warmash_build_dialog.h"
 	"main_window/test_program_qa.cpp"
 	"main_window/test_program_qa.h"
 	"main_window/map_instances_qa.cpp"

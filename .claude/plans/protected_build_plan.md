@@ -4,7 +4,7 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-03)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1). No implementation is approved yet; next is gate 2 (a real Qt prototype screenshot) in a later session. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed; the other implementation steps are not started. Asana 1220968666340981.
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -254,6 +254,12 @@ Acceptance:
 3. The staging folder holds no root dot entries and no `*.hivewe-tmp`; a `.wmdevkey` in the map folder refuses before saving.
 4. Startup test map, New Map without folder, project map (per D1) refused before any save.
 5. A modal box from `Map::save` (Lua syntax) still leaves the build refused cleanly.
+
+Carry-over from the review of the prototype (`WarMashBuildDialog`, 2026-12-03), to fix in the real implementation:
+- Long unbroken paths clip the form (its horizontal scrollbar is off): elide them and show the full path in a tooltip.
+- Esc and the title-bar close must not leave a pack running behind a hidden window: override `reject`.
+- There is no `WA_DeleteOnClose` or clear-on-close yet, so typed passwords would survive in a hidden instance (against 1.5).
+- Do not enforce the 1024-byte password limit with `setMaxLength`; validate it (1.5).
 
 ### Step 7 (Sonnet): setting, version check, project id, keygen
 Brief: Settings > Testing row; auto-detect (1.2); version check on a worker thread with a 10 s timeout (kill after); "Create Project Id" runs `project-init` and re-reads the file; "New Key..." dialog runs `keygen` (never killed by HiveWE; on failure checks whether a file now exists and says so); key path remembered; `fingerprint` shown.

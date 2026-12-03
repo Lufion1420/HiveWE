@@ -171,6 +171,8 @@ int main(int argc, char* argv[]) {
 				"                       asset-manager with --qa-script-out <file> writes each listed file's state and users to <file> and quits.\n"
 				"                       test-map-a1 to test-map-a4 (Settings, Testing), test-map-a5 to test-map-a7 (Set Up WarMash) and test-map-f1,\n"
 				"                       test-map-f1-empty, test-map-f2 to test-map-f4 (Test Map failure windows) show sample states; nothing is started.\n"
+				"                       warmash-build-b1, -b4, -b8, -b10 and -b1-short (Build Protected WarMash Map: ready, no project id, packing,\n"
+				"                       done, ready on a short screen) show sample states; nothing is built.\n"
 				"  --qa-object <category>:<id>  With --qa-open-dialog object-editor: select this object (default unit:hfoo; categories unit, item,\n"
 				"                       doodad, destructible, ability, upgrade, buff). With --qa-script-out <file> the field rows the details panel\n"
 				"                       shows are written to <file> as \"name | meta | value\" lines, then HiveWE quits (exit 3 if the object is not found).\n"
@@ -367,7 +369,8 @@ int main(int argc, char* argv[]) {
 			static const QStringList names = { "settings", "unit-properties", "item-drop", "map-settings", "scenario", "gameplay-constants", "new-map",
 				"object-editor", "asset-manager", "map-protector", "import-object-data", "item-tables", "config", "tile-setter", "tile-setter-changes", "tile-setter-limits", "tile-pather", "model-editor", "browse-models",
 				"test-map-a1", "test-map-a2", "test-map-a3", "test-map-a4", "test-map-a5", "test-map-a6", "test-map-a7", "test-map-f1", "test-map-f1-empty",
-				"test-map-f2", "test-map-f3", "test-map-f4" };
+				"test-map-f2", "test-map-f3", "test-map-f4", "warmash-build-b1", "warmash-build-b4", "warmash-build-b8", "warmash-build-b10",
+				"warmash-build-b1-short" };
 			if (i + 1 >= arguments.size() || !names.contains(arguments[i + 1])) {
 				std::println(stderr, "--qa-open-dialog needs one of: {}. See HiveWE --help.", names.join(", ").toStdString());
 				return 2;

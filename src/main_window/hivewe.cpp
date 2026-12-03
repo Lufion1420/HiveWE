@@ -5,6 +5,7 @@
 #include "unit_properties_dialog.h"
 #include "item_drop_editor.h"
 #include "test_launch_dialogs.h"
+#include "warmash_build_dialog.h"
 #include "test_launch_process.h"
 #include "test_program_qa.h"
 #include "theme.h"
@@ -2898,6 +2899,18 @@ void HiveWE::open_qa_dialog() {
 	const QString& name = qa_open_dialog;
 	if (name == "settings") {
 		shown = new SettingsEditor(this);
+	} else if (name.startsWith("warmash-build-")) {
+		// The mockup states of designs/proposals/protected-build with sample content.
+		auto* dialog = new WarMashBuildDialog(this);
+		shown = dialog;
+		dialog->qa_show_state(name.section('-', 2, 2));
+		// "-short": the height limit of a short screen instead of this screen's.
+		if (name.endsWith("-short")) {
+			dialog->fit_height(480);
+		} else {
+			dialog->fit_height();
+		}
+		dialog->show();
 	} else if (name.startsWith("test-map-a") || name.startsWith("test-map-f")) {
 		// The mockup states of designs/proposals/test-map-launch with sample content. Nothing is started, checked or saved.
 		const QString state = name.mid(9);
