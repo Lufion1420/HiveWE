@@ -499,6 +499,7 @@ namespace mdx {
 				}
 			}
 			TRY(r.consume("}"));
+			seq.file_index = static_cast<uint32_t>(mdx.sequences.size());
 			mdx.sequences.push_back(std::move(seq));
 		}
 		TRY(r.consume("}"));

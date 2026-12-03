@@ -468,7 +468,8 @@ void ModelEditor::set_active(ModelEditorGLWidget* widget) {
 		sequence_box->clear();
 		if (has_model) {
 			for (const auto& sequence : widget->mdx->sequences) {
-				sequence_box->addItem(QString::fromStdString(sequence.name));
+				// The file index is what SetUnitAnimationByIndex takes; the combo's own row can differ (see Sequence::file_index).
+				sequence_box->addItem(QString("%1: %2").arg(sequence.file_index).arg(QString::fromStdString(sequence.name)));
 			}
 		}
 	}
@@ -2095,6 +2096,26 @@ void ModelEditor::qa_continue() {
 			sequence_box->setCurrentIndex(argument.toInt());
 			emit sequence_box->activated(argument.toInt());
 			log("INFO", state);
+		} else if (command == "seq-index") {
+			// What the Sequences panel and the toolbar combo show per row, against the indices the reader recorded.
+			const auto& sequences = active->mdx->sequences;
+			const auto* model = inspector->sequence_table()->model();
+			bool ok = model->headerData(0, Qt::Horizontal).toString() == "#" && model->rowCount() == static_cast<int>(sequences.size())
+				&& sequence_box->count() == static_cast<int>(sequences.size());
+			std::vector<bool> seen(sequences.size(), false);
+			for (int row = 0; ok && row < model->rowCount(); ++row) {
+				const uint32_t index = sequences[row].file_index;
+				const QString name = QString::fromStdString(sequences[row].name);
+				const QString cell = model->index(row, 0).data().toString();
+				const QString entry = sequence_box->itemText(row);
+				log("INFO", QString("row %1: # '%2' name '%3' combo '%4'").arg(row).arg(cell, model->index(row, 1).data().toString(), entry));
+				ok = index < seen.size() && !seen[index] && cell == QString::number(index) && model->index(row, 1).data().toString() == name
+					&& entry == QString("%1: %2").arg(index).arg(name);
+				if (ok) {
+					seen[index] = true;
+				}
+			}
+			check(ok, QString("%1 sequences show their file index").arg(sequences.size()));
 		} else if (command == "seq-list") {
 			auto* table = inspector->sequence_table();
 			table->setCurrentIndex(table->model()->index(argument.toInt(), 0));

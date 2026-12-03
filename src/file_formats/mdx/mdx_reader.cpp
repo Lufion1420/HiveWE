@@ -299,6 +299,7 @@ namespace mdx {
 				.rarity = reader.read<float>(),
 				.sync_point = reader.read<uint32_t>(),
 				.extent = Extent(reader),
+				.file_index = static_cast<uint32_t>(mdx.sequences.size()),
 			});
 		}
 	}

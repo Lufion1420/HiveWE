@@ -251,7 +251,8 @@ namespace mdx {
 
 		writer.write(ChunkTag::SEQS);
 		writer.write<uint32_t>(mdx.sequences.size() * 132);
-		for (const auto& i : mdx.sequences) {
+		for (const Sequence* sequence : in_file_order(mdx.sequences)) {
+			const Sequence& i = *sequence;
 			writer.write_c_string_padded(i.name, 80);
 			writer.write<uint32_t>(i.start_frame);
 			writer.write<uint32_t>(i.end_frame);

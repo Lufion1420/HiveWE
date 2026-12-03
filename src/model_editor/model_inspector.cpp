@@ -70,7 +70,7 @@ int SequenceTableModel::rowCount(const QModelIndex& parent) const {
 }
 
 int SequenceTableModel::columnCount(const QModelIndex& parent) const {
-	return parent.isValid() ? 0 : 2;
+	return parent.isValid() ? 0 : 3;
 }
 
 QVariant SequenceTableModel::data(const QModelIndex& index, const int role) const {
@@ -82,9 +82,13 @@ QVariant SequenceTableModel::data(const QModelIndex& index, const int role) cons
 	const long long length = static_cast<long long>(sequence.end_frame) - static_cast<long long>(sequence.start_frame);
 
 	if (role == Qt::DisplayRole) {
-		return index.column() == 0 ? QVariant(QString::fromStdString(sequence.name)) : QVariant(QLocale().toString(length));
+		switch (index.column()) {
+			case 0: return sequence.file_index;
+			case 1: return QString::fromStdString(sequence.name);
+			case 2: return QLocale().toString(length);
+		}
 	}
-	if (role == Qt::TextAlignmentRole && index.column() == 1) {
+	if (role == Qt::TextAlignmentRole && index.column() == 2) {
 		return static_cast<int>(Qt::AlignRight | Qt::AlignVCenter);
 	}
 	if (role == Qt::ToolTipRole) {
@@ -100,9 +104,10 @@ QVariant SequenceTableModel::data(const QModelIndex& index, const int role) cons
 
 QVariant SequenceTableModel::headerData(const int section, const Qt::Orientation orientation, const int role) const {
 	if (orientation == Qt::Horizontal && role == Qt::DisplayRole) {
-		return section == 0 ? QStringLiteral("Name") : QStringLiteral("Length (ms)");
+		static const char* names[] = { "#", "Name", "Length (ms)" };
+		return section >= 0 && section < 3 ? QString::fromLatin1(names[section]) : QString();
 	}
-	if (orientation == Qt::Horizontal && role == Qt::TextAlignmentRole && section == 1) {
+	if (orientation == Qt::Horizontal && role == Qt::TextAlignmentRole && section == 2) {
 		return static_cast<int>(Qt::AlignRight | Qt::AlignVCenter);
 	}
 	return {};
@@ -342,8 +347,9 @@ ModelInspector::ModelInspector(QMainWindow* window) : QObject(window) {
 	info_model = new InfoTableModel(this);
 
 	sequence_view = make_table(sequence_model, window, "sequenceTable");
-	sequence_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-	sequence_view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+	sequence_view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+	sequence_view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+	sequence_view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
 	sequences_dock = make_dock(window, "Sequences", "dockSequences", sequence_view);
 
 	geoset_view = make_table(geoset_model, window, "geosetTable");

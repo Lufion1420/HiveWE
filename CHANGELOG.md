@@ -6,7 +6,11 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 
 ## [Unreleased]
 
+### New Features
+- **Model Editor shows each animation's index** — The Sequences panel has a new `#` column and the Sequence box puts the number before each name, starting at 0, so you can read off the value to pass to `SetUnitAnimationByIndex`.
+
 ### Bug Fixes
+- **Saving a model keeps its animation order** — Saving from HiveWE (MDX or MDL) used to sort animations by start time, which could change the indices your scripts rely on; the file's order is now kept. Copies already saved in the changed order need to be exported again from the original.
 - **Classic models keep their texture flipbooks** — HiveWE dropped them when loading standard-definition models older than version 1100 (including version 800), so copies written by Save to MDX, Edit MDL, the Doodad palette's merge export, or Map Protector (when it rewrote a model's attachment or particle paths) no longer animated. This is fixed, but copies already written that way must be exported again from the original.
 - **The Doodad palette's merge export keeps flipbook frames and texture animations on the right textures** — Before, every merged layer pointed at a first texture animation that was not even written into the merged model, and flipbook frames could point at another model's textures.
 - **A damaged or truncated texture no longer blanks a whole model or risks a crash** — It now shows a placeholder and writes a log line, whether the texture comes from the model's folder, your map or the game data.

@@ -334,12 +334,26 @@ namespace mdx {
 		float rarity;
 		uint32_t sync_point;
 		Extent extent;
+		/// 0-based position in the file the model was read from (what SetUnitAnimationByIndex takes). validate() reorders sequences by
+		/// start_frame, so the position in the vector can differ. Not stored in files: the writers emit sequences in this order.
+		uint32_t file_index = 0;
 
 		enum Flags {
 			looping,
 			non_looping
 		};
 	};
+
+	/// The order both writers use. Sequences with equal file_index (built in memory, not read) keep their vector order.
+	std::vector<const Sequence*> in_file_order(const std::vector<Sequence>& sequences) {
+		std::vector<const Sequence*> result;
+		result.reserve(sequences.size());
+		for (const Sequence& sequence : sequences) {
+			result.push_back(&sequence);
+		}
+		std::ranges::stable_sort(result, {}, &Sequence::file_index);
+		return result;
+	}
 
 	export struct Geoset {
 		std::vector<glm::vec3> vertices;

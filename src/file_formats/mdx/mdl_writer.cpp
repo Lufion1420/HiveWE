@@ -321,7 +321,8 @@ namespace mdx {
 
 		if (!sequences.empty()) {
 			mdl.start_group(std::format("Sequences {}", sequences.size()), [&]() {
-				for (const auto& i : sequences) {
+				for (const Sequence* sequence : in_file_order(sequences)) {
+					const Sequence& i = *sequence;
 					mdl.start_group(std::format("Anim \"{}\"", i.name), [&]() {
 						mdl.write_line("Interval {{ {}, {} }},", i.start_frame, i.end_frame);
 						if (i.movespeed != 0.f) {
