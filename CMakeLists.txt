@@ -131,6 +131,12 @@ target_compile_features(HiveWE_lib PUBLIC cxx_std_23)
 
 target_link_libraries(HiveWE PRIVATE HiveWE_lib)
 
+# With IPO on, Visual Studio links with /LTCG:incremental, which reuses code from the previous link. After a module
+# class layout change that gave an exe with a wrong view and crashes; plain /LTCG regenerates everything.
+if(MSVC AND CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+	target_link_options(HiveWE PRIVATE /LTCG)
+endif()
+
 if(HIVEWE_BUILD_TESTS)
 	enable_testing()
 	add_subdirectory(tests)
