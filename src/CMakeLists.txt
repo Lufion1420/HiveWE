@@ -144,6 +144,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"base/tileset_change.ixx"
 	"base/test_launch.ixx"
 	"base/vscode_project.ixx"
+	"base/wmprotect_client.ixx"
 
 	"test.ixx"
 	"object_editor/ability_list_editor.ixx"
