@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Build Protected WarMash Map / Errors and refusals</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1504px"></div>
+<script>
+const off = () => btn("Build", "disabled") + btn("Close");
+put("s", frame("B6. Build / Inline errors", build({
+	key: MAPDIR + "\\Lufion.wmdevkey", out: MAPDIR + "\\NCOW_Spell_Dev.wmmap", invalid: ["key", "out", "bakPw2"],
+	keyState: ["error", "The key file is inside the map folder. Move it somewhere else."],
+	outState: ["error", "The output file cannot be inside the map folder."],
+	bakState: "The backup passwords are not the same.",
+	status: `<div class="muted">Fix the marked fields to build.</div>`, buttons: off()
+}), "Three errors shown together so they can be reviewed at once."));
+put("s", frame("B11. Build / Wrong key password", build({
+	keyPwEmpty: true, invalid: ["keyPw"], focus: "keyPw", keyPwState: "The key password is wrong.", pwEmpty: true,
+	status: `${line("error", "Not built. Nothing was written.")}<div class="muted">Type the passwords again.</div>`, buttons: off()
+}), "Passwords are emptied after every run. Build turns on again once they are typed."));
+put("s", frame("B3a. Build / The chosen file is not wmprotect", build({
+	packer: "D:\\Tools\\other\\wmprotect.exe", invalid: ["packer"], packerState: ["error", "This file is not wmprotect."], keyState: ["", ""],
+	status: `<div class="muted">Choose wmprotect.exe to build.</div>`, buttons: off()
+})));
+put("s", frame("B3b. Build / wmprotect too new", build({
+	invalid: ["packer"], packerState: ["error", "This wmprotect is newer than HiveWE supports (interface 2)."], keyState: ["", ""],
+	status: `<div class="muted">Choose an older wmprotect.exe, or update HiveWE.</div>`, buttons: off()
+})));
+put("s", frame("B16a. Build / VS Code project map (decision 1)", build({ disabled: true, pwEmpty: true,
+	refusal: "This map belongs to a VS Code project. Build the protected map from VS Code.",
+	status: "&nbsp;", buttons: off() }), "The VS Code extension does not have this command yet."));
+put("s", `<div style="display:flex;flex-direction:column;gap:20px">`
+	+ frame("B16b. Build / Map not saved to its own folder (New Map or the startup test map)", build({ topOnly: true, mapName: "New map", mapPath: "not saved yet",
+		refusal: "Save the map to its own folder first." }))
+	+ frame("B16c. Build / Map folder holds files that must not be packed (decision 2)", build({ topOnly: true,
+		refusal: "These files in the map folder must not be packed:<br>Lufion.wmdevkey<br>old\\NCOW_Spell_Dev.wmbak<br>Move them out of the map folder, then try again." }))
+	+ `</div>`);
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Build Protected WarMash Map / Failure boxes</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1024px"></div>
+<script>
+const T = "Build Protected WarMash Map", close = btn("Close", "default");
+put("s", frame("B12. Build / Map file in use", msg(T, "error", `The map file is in use, for example by WarMash. Close it and build again. Nothing was replaced.
+
+${OUT}`, close)));
+put("s", frame("B13. Build / Backup written, map not replaced", msg(T, "warning", `The backup was written, but the map file was not replaced because it is in use.
+Close whatever uses it (for example WarMash) and build again.
+
+New backup:
+${BAK}
+
+Old map file, unchanged:
+${OUT}`, close)));
+put("s", frame("B14. Build / No release key", msg(T, "error", `Not built. This wmprotect has no release engine key yet. Build with the test key.`, close)));
+put("s", frame("B15a. Build / wmprotect did not start", msg(T, "error", `Not built. wmprotect did not start.
+Check that the wmprotect folder is complete, with its app and runtime folders.`, btn("Hide Details...") + close,
+`Error: could not find or load the Java runtime in
+D:\\Games\\WarMash\\wmprotect\\build\\jpackage\\wmprotect\\runtime`)));
+put("s", frame("B15b. Build / Internal error", msg(T, "error", `Not built. wmprotect had an internal error. Nothing was replaced.`, btn("Hide Details...") + close,
+`error internal: java.lang.OutOfMemoryError: Java heap space`), "Details hold the last lines wmprotect printed, never a password."));
+</script>
+</body>
+</html>

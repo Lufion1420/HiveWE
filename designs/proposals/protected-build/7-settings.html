@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Settings / Testing: wmprotect row</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1488px"></div>
+<script>
+function settings(found) {
+	const another = found;
+	const top = `<div class="row"><div class="lbl">Test with</div><div class="radios"><div class="radio ${another ? "" : "on"}"><span class="dot"></span>Warcraft III (default)</div><div class="radio ${another ? "on" : ""}"><span class="dot"></span>Another program</div></div></div><div class="hline"></div>`;
+	const program = `<div class="row"><div class="lbl"></div>${btn("Set Up WarMash...")}<div class="muted">Fills in the three fields below.</div></div>
+${row("Program", edit("C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.12.101-hotspot\\bin\\javaw.exe") + btn("Browse..."))}
+<div class="row top"><div class="lbl" style="line-height:24px">Arguments</div><div class="plain grow">-Xmx6g
+-cp
+D:\\Games\\WarMash\\desktop\\build\\install\\warsmash\\lib\\*
+com.etheller.warsmash.desktop.DesktopLauncher
+-window
+-loadfile
+{map}</div></div>
+<div class="row"><div class="lbl"></div><div class="muted grow">One argument per line, without quotes. {map} becomes the full path of the saved map.</div>${btn("Insert {map}")}</div>
+${row("Working folder", edit("D:\\Games\\WarMash\\core\\assets") + btn("Browse..."))}`;
+	const wc3 = row("Arguments:", edit("")) + ["Difficulty|Hard", "Window Mode|Default", "Asset Mode|SD"].map(x => x.split("|")).map(([l, v]) => row(l, `<div class="edit" style="width:200px">${v}<span style="margin-left:auto">&#9662;</span></div>`)).join("")
+		+ row("Profile Name", edit("HiveWE")) + `<div class="indent"><div class="chk on"><span class="box"></span>Fixed random Seed</div></div>`;
+	const wm = `<div class="hline"></div>
+${row("wmprotect", edit(found ? PACKER : "Path to wmprotect.exe", found ? "" : "ph") + btn("Browse..."))}
+${found ? state("ok", "wmprotect 0.0.0, interface 1") : state("error", "wmprotect not found. Choose wmprotect.exe or set up WarMash first.")}
+<div class="indent muted">Used by Build Protected WarMash Map and Restore Source Backup.</div>`;
+	return win("settings", "Settings", `<div class="client"><div class="tabbar"><div class="tab">General</div><div class="tab selected">Testing</div><div class="tab">Script</div></div>
+<div class="pane">${top}${another ? program : wc3}${wm}<div class="spacer"></div>${another ? `<div class="muted">Difficulty, Window Mode and the other Warcraft III options are not passed to this program. They are kept.</div>` : ""}</div>
+<div class="dlgbtns">${btn("OK", "default")}${btn("Cancel")}</div></div>`);
+}
+put("s", frame("S1a. Settings / Testing: wmprotect found", settings(true)));
+put("s", frame("S1b. Settings / Testing: wmprotect not found", settings(false), "The row stays usable with either Test with choice."));
+</script>
+</body>
+</html>

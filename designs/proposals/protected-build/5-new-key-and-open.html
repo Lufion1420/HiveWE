@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>New Developer Key and opening a protected file</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1264px"></div>
+<script>
+const kg = (inner, buttons) => win("keygen", "New Developer Key", `<div class="client" style="height:270px">${inner}<div class="spacer"></div><div class="dlgbtns">${buttons}</div></div>`);
+const KEYNEW = "C:\\Users\\Lufion\\Documents\\WarMash Keys\\developer.wmdevkey";
+put("s", frame("K1. New Developer Key / Empty (decision 5)", kg(`
+<div class="muted">The developer key marks your maps as yours. You need the file and its password for every build.</div>
+${row("Key file", edit(KEYNEW) + btn("Browse..."))}
+<div class="indent muted">Keep it outside your map and project folders.</div>
+${row("Name shown", edit("Optional, for example your author name", "ph focus"))}
+${row("Password", edit("", ""))}
+${row("Repeat password", edit("", ""))}
+<div class="muted">HiveWE cannot recover a lost key or password. Keep two copies of the key file offline.</div>`,
+	btn("Create Key", "disabled") + btn("Cancel"))));
+put("s", frame("K2. New Developer Key / Done", kg(`
+${line("ok", "<b>Developer key created.</b>")}
+<div class="muted wrap">${KEY}</div>
+<div class="hline"></div>
+<div>Fingerprint</div>
+<div class="fp">${FP}</div>
+<div>Write this down, keep two offline copies of the key file, and remember the password.</div>
+<div class="muted">The fingerprint lets you check later that a file was built with your key.</div>`,
+	btn("Close", "default")), "The fingerprint can be selected and copied."));
+put("s", frame("O1. Open Map / Protected map (decision 3: no key choice here)", msg("Open Map", "warning", `This is a protected WarMash map. HiveWE cannot open protected maps; open the map's source folder instead.
+
+${OUT}`, btn("Close", "default"))));
+put("s", frame("O2. Open Map / Source backup", msg("Open Map", "warning", `This is a source backup of a protected WarMash map. HiveWE cannot open it as a map. Restore it to get the map's source files back.
+
+${BAK}`, btn("Restore...", "default") + btn("Close"))));
+</script>
+</body>
+</html>

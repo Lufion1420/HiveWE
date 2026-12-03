@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Build Protected WarMash Map / Ready and setup states</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1504px"></div>
+<script>
+put("s", frame("B1. Build / Ready (test key, backup on)", build()));
+put("s", frame("B2. Build / wmprotect not found", build({
+	packer: "", packerState: ["error", "wmprotect not found. Choose wmprotect.exe or set up WarMash first."],
+	keyState: ["", ""],
+	status: `<div class="muted">Choose wmprotect.exe to build.</div>`, buttons: btn("Build", "disabled") + btn("Close")
+}), "Without wmprotect the fingerprint cannot be read, so its line stays empty."));
+put("s", frame("B4. Build / No project id yet", build({
+	createId: true, projState: ["warning", "No project id yet. One is created once and kept next to your map folder."],
+	status: `<div class="muted">Create the project id to build.</div>`, buttons: btn("Build", "disabled") + btn("Close")
+})));
+put("s", frame("B5. Build / No developer key", build({
+	key: "", keyState: ["warning", "No developer key yet. Choose your key file, or make one with New Key."], keyPwEmpty: true, newKeyDefault: true,
+	status: `<div class="muted">Choose a developer key to build.</div>`, buttons: btn("Build", "disabled") + btn("Close")
+}), "New Key is the default button until a key is chosen."));
+</script>
+</body>
+</html>

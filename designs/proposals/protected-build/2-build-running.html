@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Build Protected WarMash Map / Running and result</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1504px"></div>
+<script>
+const run = (cancel) => btn("Cancel", cancel) + btn("Close", "disabled");
+put("s", frame("B7. Build / Saving", build({ disabled: true, status: `<div>Saving map to a temporary folder...</div>${busy(30)}`, buttons: run("disabled") }),
+	"Cancel is off here: HiveWE saves on the window's own thread and cannot react until the save ends."));
+put("s", frame("B8. Build / Packing", build({ disabled: true, status: `<div>Building the protected map...</div>${bar(42, "42%")}${line("warning", "Test key: only WarMash development builds will open this file.")}`, buttons: run("default") })));
+put("s", frame("B9. Build / Cancelling", build({ disabled: true, status: `<div>Stopping wmprotect...</div>${busy(55)}`, buttons: run("disabled") })));
+put("s", frame("B10. Build / Done", build({ pwEmpty: true,
+	status: `${line("ok", "<b>Protected map built.</b>")}<div class="wrap">${OUT} (412.6 MB)</div><div class="wrap">Backup: ${BAK}</div><div>Signed by Lufion (fingerprint ${FP})</div>${line("warning", "Test key: only WarMash development builds open this file.")}`,
+	buttons: btn("Show in Explorer", "default") + btn("Close") }),
+	"All password fields are emptied after every run."));
+</script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+/* Values from data/themes/Flat.tokens (Flat Dark and Flat Light, the themes in designs/current). Dark is the default.
+   --wtitle-* is the Windows title bar as seen in designs/current/settings-testing-flat-*.png, not an app token. */
+
+@font-face { font-family: "Inter"; font-weight: 400; src: url("../../../data/fonts/Inter-Regular.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("../../../data/fonts/Inter-SemiBold.ttf"); }
+
+:root, [data-theme="dark"] {
+	--color-window: #2b2d30;
+	--color-base: #1e1f22;
+	--color-menu-bg: #2b2d30;
+	--color-border: #393b40;
+	--color-border-strong: #4e5157;
+	--color-text: #dfe1e5;
+	--color-text-muted: #9da0a8;
+	--color-text-disabled: #5c5f66;
+	--color-accent: #3574f0;
+	--color-accent-text: #ffffff;
+	--color-button-top: #393b40;
+	--color-tab-selected: #1e1f22;
+	--color-input-bg: #1e1f22;
+	--color-focus: #3574f0;
+	--color-warn: #e0a030;
+	--color-error: #e5534b;
+	--wtitle-bg: #202020;
+	--wtitle-text: #9b9b9b;
+	--page-bg: #111214;
+}
+
+[data-theme="light"] {
+	--color-window: #f2f3f5;
+	--color-base: #ffffff;
+	--color-menu-bg: #ffffff;
+	--color-border: #d1d3d9;
+	--color-border-strong: #b4b8bf;
+	--color-text: #1e1f22;
+	--color-text-muted: #6c707e;
+	--color-text-disabled: #a8adb8;
+	--color-accent: #3574f0;
+	--color-accent-text: #ffffff;
+	--color-button-top: #e6e8ec;
+	--color-tab-selected: #ffffff;
+	--color-input-bg: #ffffff;
+	--color-focus: #3574f0;
+	--color-warn: #b87500;
+	--color-error: #c9372c;
+	--wtitle-bg: #f3f3f3;
+	--wtitle-text: #6a6a6a;
+	--page-bg: #c9ccd3;
+}
+
+:root {
+	--font-family: "Inter", "Segoe UI", sans-serif;
+	--font-size-base: 12px;
+	--font-size-small: 11px;
+	--space-2: 4px;
+	--space-3: 8px;
+	--space-4: 12px;
+	--radius: 3px;
+	--control-height: 24px;
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Restore Source Backup / All states</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="widgets.css">
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="sheet" id="s" style="width:1264px"></div>
+<script>
+const DEST = "D:\\Maps\\Restored\\NCOW_Spell_Dev.w3x";
+function restore(o) {
+	const d = o.disabled ? "disabled" : "";
+	return win("restore", "Restore Source Backup", `<div class="client">
+<div class="${d ? "off" : ""}" style="display:flex;flex-direction:column;gap:6px">
+${row("Backup file", edit(BAK, d) + btn("Browse...", d))}
+${state("ok", "Source backup")}
+${row("Restore into", edit(DEST, d + " " + (o.destErr ? "invalid" : "")) + btn("Browse...", d))}
+${o.destErr ? state("error", o.destErr) : state("", "A new or empty folder.")}
+${row("Backup password", edit(o.pw ? PW : "", "dots " + d + " " + (o.pwErr ? "invalid focus" : "")))}
+${o.pwErr ? state("error", o.pwErr) : state("", "")}
+</div>
+<div class="muted">This writes the map's source files into the folder. Only your own backups can be restored.</div>
+<div class="hline"></div>
+<div class="status" style="min-height:44px">${o.status || ""}</div>
+<div class="dlgbtns">${o.buttons}</div></div>`);
+}
+const no = () => btn("Restore", "disabled") + btn("Close");
+put("s", frame("R1. Restore / Filled", restore({ pw: true, buttons: btn("Restore", "default") + btn("Close") })));
+put("s", frame("R2. Restore / Running", restore({ disabled: true, status: `<div>Restoring...</div>${busy(38)}`, buttons: btn("Cancel", "default") + btn("Close", "disabled") }),
+	"No percentage: wmprotect reports none while restoring."));
+put("s", frame("R3. Restore / Done", restore({ disabled: true, status: line("ok", "Restored 4080 files."), buttons: btn("Open Restored Map", "default") + btn("Close") }),
+	"Open Restored Map is shown only when the folder holds war3map.w3i."));
+put("s", frame("R4a. Restore / Wrong password", restore({ pwErr: "The backup password is wrong.", status: line("error", "Not restored. Nothing was written."), buttons: no() })));
+put("s", frame("R4b. Restore / Folder not empty", restore({ pw: true, destErr: "This folder is not empty. Choose a new or empty folder.", buttons: no() }),
+	"Also shown after a cancelled restore that left files behind."));
+</script>
+</body>
+</html>

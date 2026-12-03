@@ -1,0 +1,93 @@
+/* Widget shapes follow data/themes/Flat.qss.in. Everything here maps to a Qt widget, a layout or a QSS rule. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--page-bg); color: var(--color-text); font: var(--font-size-base)/16px var(--font-family); padding: 16px; overflow: hidden; }
+
+/* Mockup sheet: not part of the app */
+.sheet { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.frame { display: flex; flex-direction: column; gap: 6px; }
+.cap { font-weight: 600; font-size: 13px; line-height: 18px; }
+.capnote { font-size: 11px; line-height: 15px; }
+
+/* Native window frame */
+.win { border: 1px solid var(--color-border-strong); background: var(--color-window); }
+.wtitle { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--wtitle-bg); color: var(--wtitle-text); }
+.wtitle .appicon { width: 14px; height: 14px; background: #3a9bb5; border-radius: 2px; }
+.wtitle .close { margin-left: auto; font-size: 14px; }
+.client { padding: 11px; display: flex; flex-direction: column; gap: 6px; }
+
+/* Layout rows (QFormLayout / QHBoxLayout) */
+.row { display: flex; align-items: center; gap: 6px; min-height: var(--control-height); }
+.row.top { align-items: flex-start; }
+.lbl { width: 110px; flex: none; white-space: nowrap; }
+.indent { padding-left: 116px; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.hline { height: 1px; flex: none; background: var(--color-border); margin: 2px 0; }
+.spacer { flex: 1 1 auto; }
+.strong { font-weight: 600; }
+.wrap { overflow-wrap: anywhere; }
+
+.edit { height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-input-bg); display: flex; align-items: center; white-space: pre; overflow: hidden; padding: 0 var(--space-3); }
+.ph { color: var(--color-text-muted); }
+.edit.invalid { border-color: var(--color-error); }
+.edit.focus { border-color: var(--color-focus); }
+.edit.disabled { color: var(--color-text-disabled); background: var(--color-window); border-color: var(--color-border); }
+.dots { letter-spacing: 1px; }
+
+.btn { height: var(--control-height); min-width: 88px; padding: 0 var(--space-4); border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-button-top); display: flex; align-items: center; justify-content: center; white-space: nowrap; flex: none; }
+.btn.default { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-text); }
+.btn.disabled { background: var(--color-window); border-color: var(--color-border); color: var(--color-text-disabled); }
+
+.chk, .radio { display: flex; align-items: center; gap: 6px; height: 18px; white-space: nowrap; }
+.box { width: 14px; height: 14px; border: 1px solid var(--color-border-strong); border-radius: 2px; background: var(--color-input-bg); }
+.chk.on .box { background: var(--color-accent) url("icons/check.svg") center / 12px no-repeat; border-color: var(--color-accent); }
+.dot { width: 14px; height: 14px; border: 1px solid var(--color-border-strong); border-radius: 7px; background: var(--color-input-bg); display: flex; align-items: center; justify-content: center; }
+.radio.on .dot { border-color: var(--color-accent); }
+.radio.on .dot::after { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--color-accent); }
+.radios { display: flex; gap: 20px; }
+.off, .off .lbl, .off .muted, .off .chk, .off .radio, .off .state { color: var(--color-text-disabled); }
+.off .box, .off .dot { border-color: var(--color-border); background-color: var(--color-window); }
+.off .chk.on .box { background-color: var(--color-border); border-color: var(--color-border); }
+.off .radio.on .dot { border-color: var(--color-border); }
+.off .radio.on .dot::after { background: var(--color-text-disabled); }
+.off .state img { opacity: 0.4; } /* QIcon disabled pixmap */
+
+/* QLabel[mutedLabel="true"] */
+.muted { color: var(--color-text-muted); font-size: var(--font-size-small); line-height: 15px; }
+/* Field state: 14 px icon label plus a normal text label; the slot keeps its height when empty */
+.state { display: flex; align-items: flex-start; gap: 6px; font-size: var(--font-size-small); line-height: 15px; min-height: 15px; }
+.state img { width: 14px; height: 14px; flex: none; }
+
+/* QProgressBar (Flat.qss.in); "busy" is range 0..0 */
+.progress { height: 16px; border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-input-bg); position: relative; text-align: center; line-height: 14px; }
+.progress i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--color-accent); border-radius: 2px; }
+.progress span { position: relative; }
+
+/* Status area of the build and restore dialogs: fixed minimum height so the dialog does not jump */
+.status { min-height: 92px; display: flex; flex-direction: column; gap: 4px; }
+.status .state { font-size: var(--font-size-base); line-height: 16px; }
+.dlgbtns { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Build dialog: 740 logical client width */
+.build { width: 742px; }
+.keygen, .restore { width: 622px; }
+.fp { font-size: 16px; font-weight: 600; line-height: 22px; }
+
+/* QMessageBox */
+.msg { width: 500px; }
+.msg .body { display: flex; gap: 14px; padding: 16px 16px 14px; }
+.msg .body > img { width: 32px; height: 32px; flex: none; }
+.msg .text { line-height: 17px; white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }
+.msg .dlgbtns { padding: 0 11px 11px; }
+.msg .details { margin: 0 11px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-input-bg); padding: 4px var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 16px; }
+
+/* Settings dialog: 732 x 536 logical client area */
+.settings { width: 734px; }
+.settings .client { width: 732px; height: 536px; gap: 0; }
+.tabbar { display: flex; height: 24px; gap: 1px; position: relative; z-index: 1; }
+.tab { height: 24px; padding: 0 12px; line-height: 21px; color: var(--color-text-muted); border: 1px solid transparent; border-top-width: 2px; border-bottom: 0; }
+.tab.selected { color: var(--color-text); background: var(--color-tab-selected); border-color: var(--color-border); border-top-color: var(--color-accent); }
+.pane { height: 460px; margin-top: -1px; border: 1px solid var(--color-border); padding: 11px; display: flex; flex-direction: column; gap: 8px; }
+.settings .lbl { width: 95px; }
+.settings .indent { padding-left: 101px; }
+.settings .client > .dlgbtns { margin-top: auto; }
+.plain { height: 134px; border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-input-bg); padding: 4px var(--space-3); white-space: pre; overflow: hidden; line-height: 16px; }
