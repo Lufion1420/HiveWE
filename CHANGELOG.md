@@ -8,6 +8,7 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 
 ### New Features
 - **Model Editor shows each animation's index** — The Sequences panel has a new `#` column and the Sequence box puts the number before each name, starting at 0, so you can read off the value to pass to `SetUnitAnimationByIndex`.
+- **Protected WarMash files are recognised** — Opening a protected WarMash map or source backup (Open Map (MPQ) or Map Protector) now says what the file is instead of reporting a failed archive.
 
 ### Bug Fixes
 - **Models placed on the map now draw their layers like the Model Editor preview**, including scrolling textures and texture flipbooks.

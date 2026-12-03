@@ -154,6 +154,11 @@ public:
 	/// map folder, a folder, a path too long). Writes PASS/FAIL lines. Exit code 0 only when all pass.
 	static inline bool qa_export_mpq_check = false;
 	void run_qa_export_mpq_check();
+	/// Set by --qa-protected-open-check (needs --qa-offscreen; --qa-script-out <file> optional): on sandbox copies of data/test map, checks that
+	/// Open Map (MPQ) and Map Protector refuse protected WarMash files without touching the open map or writing a file, that damaged files
+	/// still get the archive error, and that a plain archive still opens and packs. Writes PASS/FAIL lines. Exit code 0 only when all pass.
+	static inline bool qa_protected_open_check = false;
+	void run_qa_protected_open_check();
 	/// Set by --qa-lua-script-check (needs --qa-offscreen; --qa-script-out <file> optional): on a sandbox copy of data/test map switched to
 	/// Lua, checks the syntax check of the generated war3map.lua through Save, Save As and Export MPQ, clicking their real dialogs in-process:
 	/// a valid script, a broken map header, an unclosed header function, a broken custom-text trigger, a write failure and the fixed script.

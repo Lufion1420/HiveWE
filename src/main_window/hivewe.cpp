@@ -73,6 +73,7 @@ import "trigger_editor.h";
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QStyle>
 #include <QFileInfo>
 #include <QMenu>
@@ -113,6 +114,7 @@ import MapBackup;
 import MapArchiveExport;
 import TestLaunch;
 import VscodeProject;
+import WmProtected;
 
 namespace fs = std::filesystem;
 
@@ -126,6 +128,21 @@ std::string utf8_path(const fs::path& path) {
 /// A path for Qt display or settings. Never use QString::fromStdString(path.string()) on a map path.
 QString display_path(const fs::path& path) {
 	return QString::fromStdWString(path.wstring());
+}
+
+/// A path for a message box, with places where a long word may wrap: QMessageBox cuts off what is wider than its label.
+QString wrappable_path(const fs::path& path) {
+	QString result;
+	int run = 0;
+	for (const QChar c : display_path(fs::path(path).make_preferred())) {
+		result += c;
+		run = c.isSpace() ? 0 : run + 1;
+		if (c == '\\' || c == '_' || (run >= 40 && !c.isHighSurrogate())) {
+			result += QChar(0x200B);
+			run = 0;
+		}
+	}
+	return result;
 }
 
 /// The system's text for a Windows error code, without the trailing line break.
@@ -1134,7 +1151,7 @@ void HiveWE::load_mpq() {
 	// Choose an MPQ
 	QString file_name = QFileDialog::getOpenFileName(this, "Open File",
 													 settings.value("openDirectory", QDir::current().path()).toString(),
-													 "Warcraft III Scenario (*.w3m *.w3x)");
+													 "Warcraft III Scenario (*.w3m *.w3x);;Protected WarMash files (*.wmmap *.wmbak)");
 
 	if (file_name.isEmpty()) {
 		return;
@@ -1146,6 +1163,20 @@ void HiveWE::load_mpq() {
 }
 
 void HiveWE::open_mpq(const fs::path& mpq_path, const fs::path& unpack_location_override) {
+	// A protected WarMash file, whatever its name: refused before StormLib, which would only report a failed open. An unreadable
+	// file falls through to that report.
+	if (const auto sniff = sniff_protected(mpq_path); sniff && sniff->is_protected) {
+		const QString text = QString::fromStdString(protected_refusal_text(*sniff));
+		if (qa_dialog_log) {
+			*qa_dialog_log << text;
+		} else {
+			QMessageBox box(QMessageBox::Warning, "Open Map", text + "\n\n" + wrappable_path(mpq_path), QMessageBox::Close, this);
+			box.setTextFormat(Qt::PlainText);
+			box.exec();
+		}
+		return;
+	}
+
 	QSettings settings;
 	mpq::MPQ mpq;
 	bool opened = mpq.open(mpq_path, MPQ_OPEN_READ_ONLY);
@@ -7200,4 +7231,248 @@ void HiveWE::position_transient_notice() {
 	const int x = (width() - transient_notice->width()) / 2;
 	const int y = (height() - transient_notice->height()) / 2;
 	transient_notice->move(std::max(0, x), std::max(0, y));
+}
+
+void HiveWE::run_qa_protected_open_check() {
+	if (!qa_offscreen || !qa_protected_open_check) {
+		return;
+	}
+
+	// A refusal that stops working can leave a box or a folder picker nobody can close offscreen: end the run instead of hanging.
+	// Everything below works on copies in a temporary folder.
+	const auto temp = std::make_shared<QTemporaryDir>();
+	QTimer::singleShot(120000, this, [temp]() {
+		std::println("FAIL the protected open check did not finish within 120 s (sandbox was {})", temp->path().toStdString());
+		std::fflush(stdout);
+		temp->remove(); // _Exit runs no destructors
+		std::_Exit(3);
+	});
+
+	QTimer::singleShot(0, this, [this, temp]() {
+		QStringList lines;
+		bool all_passed = true;
+		const auto check = [&](const bool passed, const QString& text) {
+			lines << (passed ? "PASS " : "FAIL ") + text;
+			all_passed = all_passed && passed;
+			return passed;
+		};
+		const auto finish = [&]() {
+			for (const QString& line : lines) {
+				std::println("{}", line.toUtf8().toStdString());
+			}
+			if (!qa_script_out.isEmpty()) {
+				QFile file(qa_script_out);
+				if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+					file.write(lines.join(QChar('\n')).toUtf8() + "\nDONE\n");
+				}
+			}
+			QApplication::exit(all_passed ? 0 : 1);
+		};
+
+		if (!check(temp->isValid(), "a temporary folder was created")) {
+			return finish();
+		}
+		const fs::path root = temp->path().toStdWString();
+		std::error_code ec;
+		if (!check(QAccessible::installUpdateHandler(qa_silent_accessibility_update) == qa_silent_accessibility_update,
+				   "the silent accessibility handler is installed (no system sounds)")) {
+			return finish();
+		}
+		// Map Protector saves its options and load_map its recent list: both stay in the sandbox. Deliberately not undone.
+		QSettings::setDefaultFormat(QSettings::IniFormat);
+		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdWString((root / "settings").wstring()));
+		if (!check(QDir::fromNativeSeparators(QSettings().fileName()).startsWith(QString::fromStdWString(root.generic_wstring())),
+				   "the settings of this run are in the sandbox")) {
+			return finish();
+		}
+		qa_skip_recent_maps = true;
+
+		// Records every modal box (title, text, whether a word is cut off, whether it was on a screen) and closes it.
+		struct Seen {
+			QStringList titles;
+			QStringList texts;
+			bool fits = true;
+			bool off_screen = true;
+		};
+		Seen seen;
+		int boxes = 0;
+		QTimer watcher;
+		connect(&watcher, &QTimer::timeout, this, [&seen, &boxes, this]() {
+			auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+			if (!box || !box->isVisible()) {
+				return;
+			}
+			seen.titles << box->windowTitle();
+			seen.texts << box->text().remove(QChar(0x200B));
+			if (const auto* label = box->findChild<QLabel*>("qt_msgbox_label")) {
+				seen.fits = seen.fits && label->minimumSizeHint().width() <= label->width() && label->heightForWidth(label->width()) <= label->height();
+			} else {
+				seen.fits = false;
+			}
+			seen.off_screen = seen.off_screen && std::ranges::none_of(QGuiApplication::screens(), [&](const QScreen* screen) {
+				return screen->geometry().intersects(box->frameGeometry());
+			});
+			if (!qa_script_out.isEmpty()) {
+				box->grab().save(qa_script_out + QString(".box%1.png").arg(++boxes));
+			}
+			box->done(QMessageBox::Close);
+		});
+		watcher.start(50);
+
+		const fs::path good = root / "good map";
+		// A long non-ANSI folder name without spaces: the box must wrap it.
+		const fs::path files = root / (std::wstring(L"защищённые_日本_\U0001F9EA_") + std::wstring(80, L'x'));
+		fs::copy(fs::path("data") / "test map", good, fs::copy_options::recursive, ec);
+		check(!ec, "data/test map copied to the sandbox");
+		fs::create_directories(files, ec);
+		check(!ec, "the non-ANSI folder was created");
+		const fs::path plain = files / L"plain_🧪.w3x";
+		const map_archive::Result packed = map_archive::write(good, root / "plain.w3x");
+		fs::copy_file(root / "plain.w3x", plain, ec);
+		if (!check(packed.ok && !ec, "a plain archive of the sandbox map was made")) {
+			return finish();
+		}
+
+		const auto bytes_of = [](const fs::path& path) {
+			std::ifstream in(path, std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		};
+		const auto write = [](const fs::path& path, const std::string& bytes) {
+			std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+		};
+		// WMPK, major 1, minor 0, header size 0, flags 1.
+		const std::string envelope("WMPK\x01\0\0\0\0\0\0\0\x01\0\0\0", 16);
+		write(files / "map.wmmap", envelope + std::string(200, 'x'));
+		write(files / "backup.wmbak", envelope + std::string(200, 'x'));
+		write(files / "renamed.w3x", envelope);
+		// A real archive behind the envelope: StormLib would find and open it, so only the check before it refuses.
+		write(files / "archive_inside.w3x", envelope + std::string(512 - envelope.size(), '\0') + bytes_of(root / "plain.w3x"));
+
+		load_map(good);
+		if (!check(map->loaded && fs::equivalent(map->filesystem_path, good, ec), "the sandbox map is the open map")) {
+			return finish();
+		}
+		map->units.add_unit("hfoo", glm::vec3(64.f, 64.f, 0.f));
+		const std::size_t units = map->units.units.size();
+		const Map* const map_before = map;
+		const fs::path path_before = map->filesystem_path;
+		const fs::path hierarchy_before = hierarchy.map_directory;
+		const auto entries = [](const fs::path& folder) {
+			std::error_code error;
+			return std::ranges::distance(fs::recursive_directory_iterator(folder, error), fs::recursive_directory_iterator());
+		};
+		const auto entries_before = entries(root);
+		// Should a refusal break, the unsaved prompt is answered Cancel, which ends open_mpq before the folder picker.
+		qa_prompt_answer = QMessageBox::Cancel;
+		qa_prompt_count = 0;
+
+		const auto untouched = [&](const QString& what) {
+			check(map == map_before && map->filesystem_path == path_before && hierarchy.map_directory == hierarchy_before
+					  && map->units.units.size() == units,
+				  what + ": the open map and its unsaved edit are unchanged");
+			check(qa_prompt_count == 0, what + ": no unsaved changes prompt");
+		};
+
+		for (const std::wstring name : { L"map.wmmap", L"backup.wmbak", L"renamed.w3x", L"archive_inside.w3x" }) {
+			const QString what = "Open Map (MPQ) " + QString::fromStdWString(name);
+			const QString expected = name == L"backup.wmbak" ? "source backup of a protected WarMash map" : "This is a protected WarMash map";
+			QStringList dialogs;
+			seen = {};
+			qa_dialog_log = &dialogs;
+			open_mpq(files / name, {});
+			qa_dialog_log = nullptr;
+			check(dialogs.size() == 1 && dialogs.front().contains(expected), what + ": one refusal: " + dialogs.join(" / "));
+			check(seen.titles.isEmpty(), what + ": no other box: " + seen.titles.join(", "));
+			untouched(what);
+		}
+		check(entries(root) == entries_before, "the refusals created no file or folder");
+
+		// The real box, with an unpack location given: it must not be created.
+		seen = {};
+		open_mpq(files / "map.wmmap", root / "unpack");
+		check(seen.titles == QStringList { "Open Map" } && seen.texts.value(0).contains("This is a protected WarMash map")
+				  && seen.texts.value(0).contains("map.wmmap"),
+			  "the real refusal box names the file: " + seen.texts.join(" / "));
+		check(seen.fits, "the long path is not cut off in the box");
+		check(seen.off_screen, "the box was outside every screen");
+		check(!fs::exists(root / "unpack"), "no unpack folder was created");
+		untouched("real box");
+
+		// Damaged or unreadable input is not "protected": the archive error as before.
+		write(files / "empty.w3x", "");
+		write(files / "short.wmmap", envelope.substr(0, 15));
+		std::string major_two = envelope;
+		major_two[4] = 2;
+		write(files / "major2.wmmap", major_two);
+		write(files / "locked.wmmap", envelope);
+		const HANDLE lock = CreateFileW((files / "locked.wmmap").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		check(lock != INVALID_HANDLE_VALUE, "a file is locked");
+		for (const std::wstring name : { L"empty.w3x", L"short.wmmap", L"major2.wmmap", L"locked.wmmap", L"missing.wmmap" }) {
+			const QString what = "Open Map (MPQ) " + QString::fromStdWString(name);
+			seen = {};
+			open_mpq(files / name, root / "unpack");
+			check(seen.titles.size() == 1 && seen.texts.value(0).startsWith("Opening the map archive failed"),
+				  what + ": the archive error: " + seen.texts.join(" / "));
+			untouched(what);
+		}
+		if (lock != INVALID_HANDLE_VALUE) {
+			CloseHandle(lock);
+		}
+		check(!fs::exists(root / "unpack"), "the damaged files created no unpack folder");
+
+		// Map Protector, external source file, through its real Export button.
+		{
+			MapProtector protector(nullptr);
+			auto* external = protector.findChild<QRadioButton*>("sourceExternalRadio");
+			auto* source = protector.findChild<QLineEdit*>("sourcePathEdit");
+			auto* output = protector.findChild<QLineEdit*>("outputPathEdit");
+			auto* status = protector.findChild<QLabel*>("statusLabel");
+			auto* button = protector.findChild<QPushButton*>("exportButton");
+			if (!check(external && source && output && status && button, "Map Protector's widgets were found")) {
+				return finish();
+			}
+			protector.show();
+			external->setChecked(true);
+			const int width = protector.width();
+			const fs::path out = root / "protected out.w3x";
+			for (const std::wstring name : { L"map.wmmap", L"backup.wmbak", L"archive_inside.w3x" }) {
+				source->setText(QString::fromStdWString((files / name).wstring()));
+				output->setText(QString::fromStdWString(out.wstring()));
+				seen = {};
+				button->click();
+				const QString what = "Map Protector " + QString::fromStdWString(name);
+				check(status->text().startsWith("Error: This is ") && status->text().contains("protected WarMash map"), what + ": " + status->text());
+				check(!fs::exists(out) && button->isEnabled() && seen.titles.isEmpty(), what + ": nothing written, ready again, no box");
+			}
+			QApplication::processEvents();
+			check(protector.width() == width, QString("the refusal wraps and does not widen the window (%1, was %2)").arg(protector.width()).arg(width));
+			if (!qa_script_out.isEmpty()) {
+				protector.grab().save(qa_script_out + ".protector.png");
+			}
+
+			// Control: a plain archive packs.
+			source->setText(QString::fromStdWString(plain.wstring()));
+			output->setText(QString::fromStdWString(out.wstring()));
+			button->click();
+			QElapsedTimer waited;
+			waited.start();
+			while (!button->isEnabled() && waited.elapsed() < 30000) {
+				QApplication::processEvents(QEventLoop::AllEvents, 50);
+			}
+			check(status->text().startsWith("Done") && fs::exists(out), "Map Protector control: a plain archive is packed: " + status->text());
+			protector.close();
+		}
+
+		// Control: a plain archive opens.
+		qa_prompt_answer = QMessageBox::Discard;
+		const fs::path unpack_here = root / "unpack here"; // as the folder dialog would give: it exists
+		fs::create_directory(unpack_here, ec);
+		seen = {};
+		open_mpq(plain, unpack_here);
+		check(seen.titles.isEmpty(), "plain archive: no box: " + seen.texts.join(" / "));
+		check(qa_prompt_count == 1, "plain archive: the unsaved changes prompt was asked");
+		check(map->loaded && fs::equivalent(map->filesystem_path, unpack_here / plain.stem(), ec), "plain archive: unpacked and opened");
+
+		finish();
+	});
 }

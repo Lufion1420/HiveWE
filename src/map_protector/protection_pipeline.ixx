@@ -17,6 +17,7 @@ import BinaryReader;
 import MPQ;
 import AssetObfuscation;
 import LuaSyntax;
+import WmProtected;
 
 namespace fs = std::filesystem;
 
@@ -397,6 +398,13 @@ SyncSaveResult sanitize_metadata(const fs::path& temp_dir, const ProtectionOptio
 export SyncSaveResult prepare_source_path(const fs::path& source, const fs::path& temp_dir, const ProtectionOptions& options) {
 	std::error_code ec;
 	const bool is_dir = fs::is_directory(source, ec);
+
+	// Before StormLib. An unreadable file falls through to the archive error.
+	if (!is_dir) {
+		if (const auto sniff = sniff_protected(source); sniff && sniff->is_protected) {
+			return { false, protected_refusal_text(*sniff) };
+		}
+	}
 
 	SyncSaveResult result = is_dir ? copy_source_folder(source, temp_dir) : unpack_source_archive(source, temp_dir);
 	if (!result.success) {

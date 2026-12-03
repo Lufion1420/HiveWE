@@ -43,7 +43,9 @@ MapProtector::MapProtector(QWidget* parent) : QMainWindow(parent) {
 
 	auto* source_path_row = new QHBoxLayout;
 	source_path_row->addSpacing(20);
+	source_external_radio->setObjectName("sourceExternalRadio");
 	source_path_edit = new QLineEdit(source_group);
+	source_path_edit->setObjectName("sourcePathEdit");
 	source_browse_file_button = new QPushButton("Browse File...", source_group);
 	source_browse_folder_button = new QPushButton("Browse Folder...", source_group);
 	source_path_row->addWidget(source_path_edit, 1);
@@ -61,6 +63,7 @@ MapProtector::MapProtector(QWidget* parent) : QMainWindow(parent) {
 	auto* output_row = new QHBoxLayout;
 	output_row->addWidget(new QLabel("Output file:", central));
 	output_path_edit = new QLineEdit(central);
+	output_path_edit->setObjectName("outputPathEdit");
 	browse_button = new QPushButton("Browse...", central);
 	output_row->addWidget(output_path_edit, 1);
 	output_row->addWidget(browse_button);
@@ -129,11 +132,14 @@ MapProtector::MapProtector(QWidget* parent) : QMainWindow(parent) {
 	// Status / action bar
 	auto* action_row = new QHBoxLayout;
 	status_label = new QLabel("Ready", central);
+	status_label->setObjectName("statusLabel");
+	status_label->setWordWrap(true); // a refusal is two sentences: wrap instead of widening the window
 	progress_bar = new QProgressBar(central);
 	progress_bar->setRange(0, 0);
 	progress_bar->setVisible(false);
 	progress_bar->setMaximumWidth(160);
 	export_button = new QPushButton("Export Protected Map", central);
+	export_button->setObjectName("exportButton");
 	action_row->addWidget(status_label, 1);
 	action_row->addWidget(progress_bar);
 	action_row->addWidget(export_button);

@@ -200,6 +200,9 @@ int main(int argc, char* argv[]) {
 				"                       a map failing inside Map::load gives one message and leaves a blank map open.\n"
 				"                       Writes PASS/FAIL lines and quits. Run it from a sandbox working directory (the control Save writes data/tools/war3map.j).\n"
 				"                       Exit code 0 only when all pass.\n"
+				"  --qa-protected-open-check  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map, checks that Open Map (MPQ)\n"
+				"                       and Map Protector refuse protected WarMash files, and that plain archives still open and pack.\n"
+				"                       Writes PASS/FAIL lines and quits. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
 				"  --qa-object-new-check  Needs --qa-offscreen (--qa-script-out <file> optional): drives the Object Editor's Add dialog for units without clicks: a typed\n"
 				"                       non-ASCII id (hfo+o-umlaut) must keep OK disabled and a double-click on a base unit must create nothing; a valid id is the control.\n"
 				"                       Adds one custom unit in memory, never saves. Writes PASS/FAIL lines and quits. Exit code 0 only when all pass.\n"
@@ -345,6 +348,13 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			HiveWE::qa_export_mpq_check = true;
+		} else if (arguments[i] == "--qa-protected-open-check") {
+			// The hook edits and replaces the loaded map and shows real dialogs, so it must never run in a window the user works in.
+			if (!arguments.contains("--qa-offscreen")) {
+				std::println(stderr, "--qa-protected-open-check needs --qa-offscreen. See HiveWE --help.");
+				return 2;
+			}
+			HiveWE::qa_protected_open_check = true;
 		} else if (arguments[i] == "--qa-lua-script-check") {
 			// The hook opens and saves a sandbox map and shows real dialogs, so it must never run in a window the user works in.
 			if (!arguments.contains("--qa-offscreen")) {
@@ -588,6 +598,7 @@ int main(int argc, char* argv[]) {
 	w.run_qa_save_safety_check();
 	w.run_qa_export_mpq_check();
 	w.run_qa_lua_script_check();
+	w.run_qa_protected_open_check();
 	w.run_qa_trigger_tree_check();
 	w.run_qa_test_map_check();
 	if (HiveWE::qa_offscreen && !qa_map_instances.isEmpty()) {
