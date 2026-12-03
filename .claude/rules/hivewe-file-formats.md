@@ -129,7 +129,8 @@ Checks: `.claude/tools/script-check/`.
 - Map Info water and fog colours are stored B,G,R,A. Fog confirmed by `SetTerrainFogEx` on stock map 0415 (2026-11-20).
 
 - A w3i combo filled from an SLK must not assume the id column is the first SLK column (EnvironmentType in Weather.slk and EnvironmentSounds.slk is column 1 only); read ids from row keys and include the Default row. String combos need a byte-identity test for non-UTF-8 stored ids, or an unchanged OK rewrites them.
-- Any CASC file can be extracted with `.claude/tools/map-diff/sweep/gettd.py`; it needs all vcpkg bin DLLs next to `CascLib.dll` in a scratchpad copy.
+- Any CASC file can be extracted with `.claude/tools/map-diff/sweep/gettd.py`; it needs all vcpkg bin DLLs next to `CascLib.dll` in a scratchpad copy. In your own ctypes code set `restype = ctypes.c_bool` on the bool functions and use backslash paths, as that script does, or a failed open looks like an empty file.
+- Stock SD model paths are in the `*skin.txt` files (for example `Units\UnitSkin.txt`), not in the SLKs.
 
 ## MDX reader (2026-11-23)
 
