@@ -4,7 +4,7 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-03)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed; the other implementation steps are not started. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1. The other implementation steps are not started. Asana 1220968666340981.
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -87,7 +87,9 @@ The only command-line argument is `--stdin-args` (P:383, P:449). stdin: line 1 =
 ### 1.7 Map load paths that need protected-file detection
 Detection = the first 16 bytes: `WMPK`, u16 major 1, u32 flags bit 0 set (P:241-248, E:45-55). A file shorter than 16 bytes or without `WMPK` is not protected. `.wmbak` (kind SOURCE) and `.wmmap` (kind MAP) look the same in those 16 bytes; the kind is at offset 24 but the spec reserves everything past 16 bytes to `wmprotect inspect` for HiveWE (P:231): HiveWE asks `inspect --json` for the kind when a packer is configured, else uses the extension as a hint only.
 
-| Path | Code | Today with a protected file | Needed |
+The table is the state before step 1 (commit 478433f1), which added the refusal to the first two rows.
+
+| Path | Code | Before step 1, with a protected file | Needed |
 |---|---|---|---|
 | Open Map (MPQ) | `HiveWE::load_mpq` (`hivewe.cpp:1130`, filter `*.w3m *.w3x`) then `open_mpq` (`:1147`) | `mpq.open` fails: "Opening the map archive failed. It might be opened in another program. Error Code n" (misleading) | sniff before `mpq.open`; filter adds `Protected WarMash files (*.wmmap *.wmbak)`; refusal box, restore offer for a backup |
 | Map Protector, external source "file" | `MapProtector::on_source_browse_file_clicked` (`map_protector.cpp:238`), `prepare_source_path` | StormLib failure text | sniff in `prepare_source_path` (Qt-free seam, testable) with the same refusal text |
@@ -210,7 +212,7 @@ Every brief: read `.claude/rules/hivewe-cpp-modules.md`, `hivewe-qt-ui.md` (UI a
 
 Steps 1, 2 and 4 can start together (one build at a time: 1 and 2 build in turn). Total about 1.85M tokens.
 
-### Step 1 (Sonnet): detection and refusal
+### Step 1 (Sonnet): detection and refusal (shipped 2026-12-03, 478433f1)
 Brief: new Qt-free module `src/file_formats/wm_protected.ixx` with `std::optional<ProtectedSniff> sniff_protected(const fs::path&)` reading exactly the first 16 bytes (`WMPK`, major 1, flags bit 0; P:241-248). In `HiveWE::open_mpq` sniff before `mpq.open`; in `prepare_source_path` (Map Protector) sniff before StormLib. Refusal box O1 (kind unknown without packer) with the `.wmbak` extension as hint for O2 text (restore button comes in step 8). Add `*.wmmap *.wmbak` filter to Open Map (MPQ). Reuse one text helper.
 Acceptance:
 1. Unit tests: the vector files `encrypted_flag`/`encrypted_opaque` from HiveWE's effect-pack fixtures (if present) and a synthetic 16-byte header are protected; 15 bytes, `WMPK` major 2, flags 0, `WMPC` are not; a locked or missing file is "cannot read", not "protected".
