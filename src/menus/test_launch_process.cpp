@@ -237,7 +237,10 @@ void start_program(
 		[process, reader, pipe, clock]() {
 			reader->start();
 			clock->start();
-			process->start();
+			{
+				const std::lock_guard lock(process_start_mutex());
+				process->start();
+			}
 			pipe->close_write_end();
 		},
 		Qt::QueuedConnection

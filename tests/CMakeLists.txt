@@ -60,6 +60,7 @@ add_executable(HiveWE_tests
 	wmpack_test.cpp
 	wm_protected_test.cpp
 	wmprotect_client_test.cpp
+	wmprotect_process_test.cpp
 	model_import_paths_test.cpp
 	model_import_plan_test.cpp
 	model_import_execute_test.cpp
@@ -82,7 +83,15 @@ target_compile_definitions(HiveWE_tests PRIVATE
 	TEST_MAP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/test map"
 	OVERRIDES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data/overrides"
 	WMPACK_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/wmpack"
+	WMPROTECT_STUB_EXE="$<TARGET_FILE:wmprotect_stub>"
 )
+
+# The fake packer of tests/wmprotect_process_test.cpp: a console program without HiveWE code, copied as wmprotect.exe by the tests.
+add_executable(wmprotect_stub wmprotect_stub.cpp)
+target_compile_features(wmprotect_stub PRIVATE cxx_std_23)
+target_compile_definitions(wmprotect_stub PRIVATE UNICODE _UNICODE)
+set_target_properties(wmprotect_stub PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+add_dependencies(HiveWE_tests wmprotect_stub)
 
 # MSVC's LTCG code generator hits an internal compiler error (C1001 in blp.ixx / LNK1000
 # IMAGE::BuildImage) when this target is built with whole-program optimization. Tests gain

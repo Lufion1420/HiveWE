@@ -810,6 +810,14 @@ export namespace test_launch {
 		};
 	}
 
+	/// Held around every start of a program that inherits handles (QProcess always does). The wmprotect runner makes its pipe ends
+	/// inheritable only while it holds this, so a program started at the same time on another thread cannot get a copy of the password
+	/// pipe (Asana 1220970633044765).
+	std::mutex& process_start_mutex() {
+		static std::mutex mutex;
+		return mutex;
+	}
+
 	/// Windows takes fewer characters than this as the command line of a program.
 	inline constexpr std::size_t command_line_limit = 32'767;
 

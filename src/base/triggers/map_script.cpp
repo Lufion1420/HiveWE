@@ -7,6 +7,7 @@ module Triggers;
 
 import std;
 import INI;
+import TestLaunch;
 namespace fs = std::filesystem;
 
 void generate_item_globals(MapScriptWriter& script, const std::unordered_map<std::string, std::string>& item_variables) {
@@ -1206,10 +1207,13 @@ std::expected<void, std::string> install_map_script(
 
 	QProcess process;
 	process.setWorkingDirectory(QString::fromStdWString(paths.tools_directory.wstring()));
-	process.start(
-		QString::fromStdWString(paths.compiler.wstring()),
-		{"--scriptonly", "common.j", "blizzard.j", QString::fromStdWString(fs::absolute(path).wstring()), "war3map.j"}
-	);
+	{
+		const std::lock_guard lock(test_launch::process_start_mutex());
+		process.start(
+			QString::fromStdWString(paths.compiler.wstring()),
+			{"--scriptonly", "common.j", "blizzard.j", QString::fromStdWString(fs::absolute(path).wstring()), "war3map.j"}
+		);
+	}
 	if (!process.waitForStarted()) {
 		return std::unexpected(
 			std::format("Could not start the JASS compiler {}: {}. {}", display(paths.compiler), process.errorString().toStdString(), kept)

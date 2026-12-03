@@ -1516,6 +1516,7 @@ void HiveWE::play_test() {
 		return;
 	}
 
+	const std::lock_guard lock(test_launch::process_start_mutex());
 	warcraft->start(warcraft_path, arguments);
 }
 

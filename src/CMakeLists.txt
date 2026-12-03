@@ -145,6 +145,7 @@ target_sources(HiveWE_lib PUBLIC FILE_SET yeet TYPE CXX_MODULES FILES
 	"base/test_launch.ixx"
 	"base/vscode_project.ixx"
 	"base/wmprotect_client.ixx"
+	"base/wmprotect_process.ixx"
 
 	"test.ixx"
 	"object_editor/ability_list_editor.ixx"
@@ -213,6 +214,8 @@ target_sources(HiveWE_lib PRIVATE
 	"menus/test_launch_dialogs.h"
 	"menus/test_launch_process.cpp"
 	"menus/test_launch_process.h"
+	"menus/wmprotect_process.cpp"
+	"menus/wmprotect_process.h"
 	"menus/warmash_build_dialog.cpp"
 	"menus/warmash_build_dialog.h"
 	"main_window/test_program_qa.cpp"
