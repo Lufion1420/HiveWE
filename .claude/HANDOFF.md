@@ -5,8 +5,7 @@ Written 2026-12-03 (session 55 of the project). Overwritten at each handoff. For
 - Spawn count this session: 7. Main context at the last measurement: about 156k tokens.
 
 ## Checks waiting on the user
-1. Approve or correct the protected-build window screenshots (gate 2): `designs/proposals/protected-build/prototype/` (`b1`, `b4`, `b8`, `b10`, `b1-short`, `-dark` and `-light`).
-2. Optional: open your map with placed units and animated doodads and confirm they look right and still select on click (b8965713; click selection not tested).
+1. Optional: with the build deployed on 2026-12-03 (b8965713), open your map and check whether the waterfalls move now, and that placed units and doodads still select on click.
 
 Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (they will do it when next working on the map; do not relist).
 
@@ -15,17 +14,20 @@ Passed or decided, and earlier deferrals: see this file at 55eabdbe. Every Warcr
 ## State
 - Map view layer rules 1220965197328565: SHIPPED b8965713, pushed, deployed, closed. Review APPROVE, QA PASS (954/954). Follow-up 1221152123256081 (AMD/Intel flipbooks, not tested there). CI run for b8965713: check it. CI of ef3d40e3 (47187822477) passed.
 - Ticket 1220746915086260 verified fixed and closed (code read only).
-- Protected build 1220968666340981: Qt prototype of the build window done, UNCOMMITTED in the working tree on purpose until the user approves: `src/menus/warmash_build_dialog.{h,cpp}` (untracked), `data/themes/Flat.qss.in`, `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, and `designs/proposals/protected-build/prototype/*.png`. Do not discard. `ctest` 954/954 by cpp-dev; no review or QA yet. Nothing in the UI opens it (hook `--qa-open-dialog warmash-build-b1|b4|b8|b10|b1-short`; add the names to the ui-capture README at commit). Differences from mockups: greyed ok icons and a blue radio dot when disabled; backup checkbox does not grey its fields yet.
+- Protected build 1220968666340981: Qt prototype of the build window done, APPROVED by the user 2026-12-03, still UNCOMMITTED (needs review and QA first): `src/menus/warmash_build_dialog.{h,cpp}` (untracked), `data/themes/Flat.qss.in`, `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, and `designs/proposals/protected-build/prototype/*.png`. Do not discard. `ctest` 954/954 by cpp-dev; no review or QA yet. Nothing in the UI opens it (hook `--qa-open-dialog warmash-build-b1|b4|b8|b10|b1-short`; add the names to the ui-capture README at commit). Differences from mockups: greyed ok icons and a blue radio dot when disabled; backup checkbox does not grey its fields yet.
 - Two scratch-copy incidents rule: a copied exe needs `platforms\qwindows.dll` before any launch (7e83e96c; a QA run showed an error box on the user's screen on 2026-12-03).
 - Other open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
-Proposal for the next session plan; start nothing without the user's OK. Protected build 1220968666340981: after the screenshots are approved, QA and commit the prototype, then plan steps 1 and 2 (detection/refusal, client logic). Otherwise the next roadmap ticket (1220936645897527 image loading leftovers is next in column order).
+Proposal for the next session plan; start nothing without the user's OK.
+1. Protected build 1220968666340981: the window prototype is APPROVED (gate 2, user 2026-12-03). Run review and QA, commit it, then plan steps 1 and 2 (detection/refusal, client logic).
+2. Investigate 1221153570007035 (new, user report): some placed models/VFX do not animate on the map view (waterfalls, smoke, wind).
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-12-03, session 55): protected-build window prototype screenshots approved (gate 2); filed 1221153570007035 for map models that do not animate.
 User (2026-12-03, session 55): approved map view layer rules, protected-build prototype and closing the stale ticket.
 Orchestrator (2026-12-03, user may overrule): the AMD/Intel flipbook concern and the extra CPU cost of animated map instances are filed, not fixed (verified on NVIDIA only).
 User (2026-12-03, session 54): protected-build mockups approved; refuse VS Code project maps for now; skip hidden and temp files and refuse key/backup/protected files in the map folder; test key until the release key exists; source backup on by default with its own password; HiveWE may create the developer key.
