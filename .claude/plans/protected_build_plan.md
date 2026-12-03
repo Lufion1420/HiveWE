@@ -4,7 +4,7 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-03)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1. The other implementation steps are not started. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. The other implementation steps are not started. Asana 1220968666340981.
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -220,7 +220,15 @@ Acceptance:
 3. Offscreen hook: `open_mpq` on a protected file shows the refusal (captured in `qa_dialog_log`), the open map is unchanged, no unpack folder was asked or created.
 4. A plain `.w3x` still opens (existing Open Map (MPQ) QA unchanged).
 
-### Step 2 (Sonnet): client logic module
+### Step 2 (Sonnet): client logic module (shipped 2026-12-03, ff7c21bb)
+Deviations from the brief below and from the precondition list in 3.1:
+- `check_build_paths` also refuses an existing target or backup that is not a protected WarMash file. `pack` replaces an existing target or backup of any kind, so this is the only guard.
+- Output paths also refuse a trailing dot or space, streams and `\\?\`.
+- An unknown but well-formed error code gets the exit code's text. The `pack` `output_failed` text says the map file is in use or cannot be written.
+- A map next to a broken `warcraft.json` is refused like a project map.
+
+Left to later steps: fingerprint parser, reading the project id, display name check, warning texts, zeroed UTF-8 password buffer.
+
 Brief: Qt-free module `src/base/wmprotect_client.ixx` (no process start). Contents: argument-array builders for every command of 1.3; JSON writer for an array of strings (UTF-8, escapes `"` `\` and control characters, refuses a lone surrogate and U+0000, refuses a line over 1 MiB); password validation (1.5); stdout parser (`progress` with u64, done <= total, monotonic), stderr parser (`warning`/`error` lines, other lines kept as tail for Details, capped 8 KiB like `OutputTail`); exit-code plus error-code to user text table (every code of P:426-431 and the reader codes); `--version --json` and `inspect --json` readers with nlohmann SAX, depth and size caps (pattern `vscode_project.ixx`); packer location: auto-detect candidate from a WarMash folder, allowlist of 1.2; path rules: project file path from the map folder, default output/backup names, "inside the map folder" check (via `fs::weakly_canonical` + case-insensitive prefix on segments, junction-safe with `fs::equivalent` on ancestors), equality checks between target, backup, key, project file; staging filter (D2) as a pure function over a listing; refusal of startup map / unsaved map / project map (D1).
 Acceptance:
 1. JSON: Cyrillic, Japanese, emoji, `"`, `\`, trailing `\`, `&|<>^%!` and spaces round-trip through a test JSON parser to the same strings; lone surrogate and U+0000 refused; 1 MiB + 1 refused.
@@ -256,6 +264,11 @@ Acceptance:
 3. The staging folder holds no root dot entries and no `*.hivewe-tmp`; a `.wmdevkey` in the map folder refuses before saving.
 4. Startup test map, New Map without folder, project map (per D1) refused before any save.
 5. A modal box from `Map::save` (Lua syntax) still leaves the build refused cleanly.
+
+Notes from step 2:
+- UNC output, backup and key paths are allowed: keep their disk checks off the UI thread.
+- `check_build_paths` does not check that the key or project file exists.
+- `plan_staging` only filters a listing: run it on the original map folder to catch blocking files.
 
 Carry-over from the review of the prototype (`WarMashBuildDialog`, 2026-12-03), to fix in the real implementation:
 - Long unbroken paths clip the form (its horizontal scrollbar is off): elide them and show the full path in a tooltip.
