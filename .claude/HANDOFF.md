@@ -1,32 +1,30 @@
 # Session handoff
 
-Written 2026-12-03 (session 55 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator, all subagents Sonnet: cpp-dev x2, reviewer x1, qa-verifier x1, release-manager x2, docs-keeper x1.
-- Spawn count this session: 7. Main context at the last measurement: about 156k tokens.
+Written 2026-12-03 (session 56 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator, all subagents Sonnet: reviewer x1, qa-verifier x1, general-purpose x1, cpp-dev x1, docs-keeper x1, release-manager x1.
+- Spawn count this session: 6. Main context at the last measurement: about 144k tokens (session id for the script is the folder name of the agent output path, not the scratchpad's parent).
 
 ## Checks waiting on the user
-1. Optional: with the build deployed on 2026-12-03 (b8965713), open your map and check whether the waterfalls move now, and that placed units and doodads still select on click.
+1. Optional (about 1 minute): in the deployed build, open your map and click one placed unit; tell us if it fails to select.
 
-Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (they will do it when next working on the map; do not relist).
-
-Passed or decided, and earlier deferrals: see this file at 55eabdbe. Every Warcraft III load check waits until WarMash testing is done.
+Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (do not relist). The waterfall animates (user, 2026-12-03). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Map view layer rules 1220965197328565: SHIPPED b8965713, pushed, deployed, closed. Review APPROVE, QA PASS (954/954). Follow-up 1221152123256081 (AMD/Intel flipbooks, not tested there). CI run for b8965713: check it. CI of ef3d40e3 (47187822477) passed.
-- Ticket 1220746915086260 verified fixed and closed (code read only).
-- Protected build 1220968666340981: Qt prototype of the build window done, APPROVED by the user 2026-12-03, still UNCOMMITTED (needs review and QA first): `src/menus/warmash_build_dialog.{h,cpp}` (untracked), `data/themes/Flat.qss.in`, `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, and `designs/proposals/protected-build/prototype/*.png`. Do not discard. `ctest` 954/954 by cpp-dev; no review or QA yet. Nothing in the UI opens it (hook `--qa-open-dialog warmash-build-b1|b4|b8|b10|b1-short`; add the names to the ui-capture README at commit). Differences from mockups: greyed ok icons and a blue radio dot when disabled; backup checkbox does not grey its fields yet.
-- Two scratch-copy incidents rule: a copied exe needs `platforms\qwindows.dll` before any launch (7e83e96c; a QA run showed an error box on the user's screen on 2026-12-03).
-- Other open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
+- Protected build window prototype 1220968666340981: committed 8012de5d, pushed, deployed. Review APPROVE; QA PASS after one fix (954/954). No build logic, no menu entry. CI run 47207217273: check it. CI of b8965713 passed.
+- Invisible effect doodads 1221153570007035: cause found, no fix. The map view never draws ParticleEmitter2 (`EffectFogThick`, `EffectLeafFall`); `EffectLeafFallAutum` is a mesh. Fix plan and estimate (about 320k tokens) are in the ticket comment. Not run in the app.
+- Nothing is running or uncommitted from this session.
+- Older open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Protected build 1220968666340981: the window prototype is APPROVED (gate 2, user 2026-12-03). Run review and QA, commit it, then plan steps 1 and 2 (detection/refusal, client logic).
-2. Investigate 1221153570007035 (new, user report): some placed models/VFX do not animate on the map view (waterfalls, smoke, wind).
+1. Protected build 1220968666340981, plan steps 1 and 2 (`.claude/plans/protected_build_plan.md` section 5): detection and refusal on open, then the Qt-free `wmprotect` client module. User approved them on 2026-12-03; not started. Risky track: one `cpp-dev` per step, first review on Opus.
+2. Draw particle emitters on the map view, 1221153570007035. Asked the user on 2026-12-03 whether to add it; no answer yet (orchestrator recommended a later session). Do not run in parallel with 1220963821845299 (same files).
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-12-03, session 56): approved proposal items prototype commit, protected build steps 1 and 2, and the invisible-effects investigation.
 User (2026-12-03, session 55): protected-build window prototype screenshots approved (gate 2); filed 1221153570007035 for map models that do not animate.
 User (2026-12-03, session 55): approved map view layer rules, protected-build prototype and closing the stale ticket.
 Orchestrator (2026-12-03, user may overrule): the AMD/Intel flipbook concern and the extra CPU cost of animated map instances are filed, not fixed (verified on NVIDIA only).
@@ -76,9 +74,10 @@ Orchestrator (2026-11-25): backups cover the files Save can change and never blo
 Orchestrator (2026-11-24): an unreadable trigger or script file refuses the map; new object ids are exactly 4 ASCII letters or digits; unsafe MPQ entry names are refused; `--resave` exit 5 means objects were dropped (exit 3 wins).
 
 ## Retro
-Session 55: 7 spawns, 1 change shipped, 1 prototype, 1 ticket closed; 0 rejections, 0 QA failures. Minutes (tokens): cpp-dev 19 (301k) and 17 (210k), reviewer 2 (156k), QA 14 (247k), docs and release under 1 each. Slow or wrong: QA launched a copied exe before its plugin folder (error box on the user's screen); README rule extended, no step removed. Model-split guard: 7th counted task, 1 rejection and 0 QA failures in total. Kept: review and QA in parallel.
-Previous session 54: 8 spawns, 1 rejection, 0 QA failures.
+Session 56: 6 spawns, 1 prototype committed, 1 investigation, 0 review rejections, 1 QA failure. Minutes: cpp-dev 14 (107k), QA 9 and 4.5 (158k), investigation 1.5 (145k), review 1 (100k). Slow or wrong: the prototype was only ever captured in the Flat themes, so the old-theme height defect reached QA (rule added to `hivewe-qt-ui.md`, quality unaffected). Main context was about 144k after one commit because the plan file (about 35k) was read in the main session: next time give `cpp-dev` the plan path and do not read it. Kept: read-only investigation parallel to review and QA.
+Previous session 55: 7 spawns, 0 rejections, 0 QA failures.
 
 ## Scratch
+Session 56 (may vanish, nothing needed): C:/Users/mauri/AppData/Local/Temp/claude/s/909398329712/scratchpad.
 Session 55 (may vanish, nothing needed): C:/Users/mauri/AppData/Local/Temp/claude/s/647043910058/scratchpad (before/after renders, QA contact sheets under qa/sheets).
 All may vanish. Session 54: scratchpad folder 064285953770 under the user temp claude/s directory (QA logs and captures; nothing needed). Session 53: `C:\Users\mauri\AppData\Local\Temp\claude\s\104028949517\scratchpad` (build and QA logs; nothing needed). Session 52: `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a\f186ff2f-0747-44ed-927f-8ca44df3d675\scratchpad` (`vfx_stage1_spec.md`, `old_app\` = build c3fbdf8d, `qa\` = crash dumps and logs). Session 51: `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a\b9d3eac8-902a-4ec3-9a4b-c98b06eb4e81\scratchpad` (`wmpack2_spec.md`, `b2tools\`, `c1tools\`, `dtools\`, `qa\`). Session 50: `...\c5377b42-c6a4-4432-a6a7-ef7332720deb\scratchpad` (`import2_spec.md`, `qa2\`). Session 49: `...\d4de8c4b-d67d-4b8b-a494-08ced0c40305\scratchpad` (`b5\scripts\qa-import.ps1`). Earlier, under `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a`: `76b34cfd-066c-47b8-88e0-1a052b3562cf\scratchpad` (`r4\wmpack_ref.py`, `r4\real.jsonl`, `tm\tmrun.ps1`), `d6918d91-0260-46ae-b7be-1e207f645b9e\scratchpad\qa-mb\stock-models` (SD stock models), `bff5ffb1-69f2-4028-a16e-c8d3be39a1a3\scratchpad` (`r2_note.md`, `r3\stock-hd`), `c2da2c4f-fdbc-4824-8512-571bf1879b9b\scratchpad` (`repro\NCOW_Spell_Dev.w3x`, `stock`).
