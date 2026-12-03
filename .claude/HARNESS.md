@@ -67,7 +67,7 @@ Then the orchestrator commits and pushes, only after QA PASS (and reviewer APPRO
   - "Next up" (1220328366672342): only tickets being worked on right now. Move a ticket in when work starts and out when it stops or ships.
   - "Backlog" (1220968763738579): everything else, taken only after the roadmap or when it blocks it.
   - "Harness and quality follow-ups": non-focus findings.
-- Roadmap order unless the user changes it: Storm VFX R2 (1220963921514005), R3 (1220963821078869), R4 (1220963798776370), VFX Sandbox (1220917410779541), then the rest. Exception (user, 2026-11-28): "Test Map starting WarMash" (1220968779948100) waits until the WarMash session sends its verified launch command, then goes ahead of Storm VFX R2 and everything after it.
+- Order: the roadmap column order in Asana, unless the user changes it. VFX Sandbox (1220917410779541) is postponed to the end of that column; WarMash integration and Storm VFX tickets have priority (user, 2026-12-03).
 - The orchestrator tells shared decisions to the WarMash and VFX sessions (user, 2026-11-28).
 - These rules choose what the orchestrator proposes; the user approves what is worked on (guardrails "Session start"). The handoff "Next step" always names an Asana ticket chosen by them. At session start, read "Next up" and the roadmap and check that the named ticket is still open before proposing it.
 - A bug, reviewer finding or QA finding that belongs to an approved item (guardrails "Session start") is worth fixing in the same task if it crashes, corrupts a save, blocks the item or is visible in the user's maps (NCOW, Lua); the orchestrator judges. Anything else is filed as a ticket (non-focus findings under "Harness and quality follow-ups"). Do not chase edge cases.

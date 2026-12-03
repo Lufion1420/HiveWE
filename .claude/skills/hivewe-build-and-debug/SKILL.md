@@ -73,3 +73,4 @@ description: >-
 One line per ICE or overlay-port decision: date, what failed, what was decided and why. Check here before reopening one.
 
 - 2026-11-08: MSVC LTCG hit an ICE on `HiveWE_tests`; IPO is off for that target.
+- 2026-12-03: incremental LTCG was suspected of a crashing `HiveWE.exe` after a module layout change; the exe now links with plain `/LTCG` (28bb55a9). Status: `rules/hivewe-build-policy.md` "Stale incremental link".
