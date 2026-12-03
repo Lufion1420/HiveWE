@@ -67,7 +67,7 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
 
 ## Session start (user, 2026-12-03)
 - Every session starts with a short proposal of what to work on, and no work starts before the user approves it. The user controls what is worked on, to avoid unnecessary work and edge-case chasing. Procedure: `.claude/commands/start.md` (`/start`). Follow it too when the first message asks for work without naming it. A concrete task named by the user is the approval for that task.
-- Only approved items are worked on. A bug or finding inside an approved item's scope that is needed for it to work is fixed. Anything else, including edge cases and bugs in features the user never mentioned, is filed in Asana and may be proposed in a later session plan.
+- Only approved items are worked on. A bug or finding that belongs to an approved item's work needs no separate approval: the orchestrator decides whether to fix it now or file a follow-up, guided by HARNESS.md "Choosing work". Unrelated work, including bugs in features outside the approved items, is not started: it is filed in Asana and may be proposed in a later session plan.
 - If the work needs to grow notably beyond what was approved, ask.
 
 ## Session handoff
