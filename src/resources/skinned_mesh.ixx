@@ -11,6 +11,7 @@ import Timer;
 import Camera;
 import SkeletalModelInstance;
 import SkinnedMeshGlobals;
+import LayerAnimation;
 import Utilities;
 import <glm/glm.hpp>;
 import <glm/gtc/matrix_transform.hpp>;
@@ -87,8 +88,28 @@ export class SkinnedMesh: public Resource {
 		int32_t base_vertex; // already global (includes vertex_base)
 		uint32_t layer_index_global; // includes layer_base
 		uint32_t layer_index_local; // mesh-local
+		int32_t animation_slot = -1; // index into animated_layers, -1 for a layer that does not change with time
+		uint32_t run = 0; // opaque entries only: layer_animation::state_runs
 	};
 
+	/// A layer whose texture or texture coordinates change with time (KMTF, TXAN); RenderManager samples it per instance.
+	struct AnimatedLayer {
+		const mdx::Layer* layer; // into mdx->materials, which does not change after the load
+		uint32_t layer_index_local;
+	};
+	std::vector<AnimatedLayer> animated_layers;
+
+	// Mirrors std430 LayerAnimationData in skinned_mesh_* - 48 bytes per instance and animated layer.
+	struct LayerAnimationData {
+		glm::vec2 uv_translation;
+		glm::vec2 uv_rotation;
+		glm::vec2 uv_scale;
+		uint32_t textures[layer_animation::texture_slot_count]; // global texture_handles indices
+		uint32_t is_team_color;
+	};
+
+	// The entries are in WarMash's order (layer_animation::draw_order): None and Transparent layers in model order in the opaque lists,
+	// the others sorted in the transparent lists. A layer that never has a texture to draw is in none of them.
 	std::vector<DrawEntry> opaque_entries_hd;
 	std::vector<DrawEntry> opaque_entries_sd;
 	std::vector<DrawEntry> transparent_entries_hd;
@@ -138,14 +159,6 @@ export class SkinnedMesh: public Resource {
 			return;
 		}
 
-		for (const auto& i : mdx->geosets) {
-			const auto& layer = mdx->materials[i.material_id].layers[0];
-			if (layer.blend_mode != 0 && layer.blend_mode != 1) {
-				has_transparent_layers = true;
-				break;
-			}
-		}
-
 		// Calculate required space
 		for (const auto& i : mdx->geosets) {
 			if (i.lod != 0) {
@@ -154,7 +167,7 @@ export class SkinnedMesh: public Resource {
 			vertices += i.vertices.size();
 			indices += i.faces.size();
 			matrices += i.matrix_groups.size();
-			total_layers += mdx->materials[i.material_id].layers.size();
+			total_layers += layers_of(i.material_id).size();
 			// Refuse before reserving GPU space: the weight buffer holds 8 one-byte entries per vertex.
 			if (!i.skin.empty() && (i.skin.size() != i.vertices.size() * 8 || !mdx::MDX::skin_fits_u8(i))) {
 				throw std::runtime_error(std::format("{}: skin weights do not fit the renderer's 8 bytes per vertex", path.string()));
@@ -300,7 +313,7 @@ export class SkinnedMesh: public Resource {
 		}
 
 		for (const auto& i : geosets) {
-			skip_count += mdx->materials[i.material_id].layers.size();
+			skip_count += layers_of(i.material_id).size();
 			instance_vertex_count += i.indices;
 		}
 
@@ -393,30 +406,23 @@ export class SkinnedMesh: public Resource {
 		std::vector<LayerParams> layer_params;
 		layer_params.reserve(total_layers);
 		for (const auto& g : geosets) {
-			for (const auto& layer : mdx->materials[g.material_id].layers) {
+			for (const auto& layer : layers_of(g.material_id)) {
+				// The static textures. Ids past the model's list never reach the GPU: they would read another mesh's slot.
+				const auto slot_textures = layer_animation::layer_slot_textures(layer, {}, mdx->textures.size());
 				LayerTextureIds e {};
 				uint32_t* slots = &e.albedo;
-				for (size_t s = 0; s < layer.textures.size() && s < 6; s++) {
-					slots[s] = layer.textures[s].id + texture_base;
+				for (size_t s = 0; s < layer_animation::texture_slot_count; s++) {
+					slots[s] = texture_base + (slot_textures ? (*slot_textures)[s] : 0u);
 				}
+				e.environment = layer.textures.size() > 5 && layer.textures[5].id < mdx->textures.size() ? texture_base + layer.textures[5].id : e.albedo;
 				layer_ids.push_back(e);
 
 				LayerParams p {};
-				// blend_mode 1 keys out alpha below ~0.75. Other modes discard fully transparent fragments
-				// (alpha < 0.01), EXCEPT classic SD "None" (blend_mode 0) layers: WC3 treats those as fully
-				// opaque and ignores the texture alpha entirely, so we must not alpha-test them away (many SD
-				// models store a 0 alpha channel on opaque textures). The 0.01 cut on blend_mode 0 is only
-				// wanted for HD materials (e.g. some Reforged bridges).
-				if (layer.blend_mode == 1) {
-					p.alpha_test = 0.75f;
-				} else if (layer.blend_mode == 0 && !layer.hd) {
-					p.alpha_test = 0.0f;
-				} else {
-					p.alpha_test = 0.01f;
-				}
+				// As WarMash and the Model Editor: Transparent cuts out below 0.75, None never discards (many SD models store a 0 alpha
+				// channel on opaque textures), the blended modes discard below 0.01.
+				p.alpha_test = layer_animation::alpha_test_threshold(layer.blend_mode);
 				p.layer_lit = (layer.shading_flags & 0x1) ? 0u : 1u;
-				const uint32_t replaceable_id = mdx->textures[layer.textures[0].id].replaceable_id;
-				p.is_team_color = (replaceable_id == 1 || replaceable_id == 2) ? 1u : 0u;
+				p.is_team_color = slot_textures ? is_team_color_texture((*slot_textures)[0]) : 0u;
 				layer_params.push_back(p);
 			}
 		}
@@ -435,7 +441,7 @@ export class SkinnedMesh: public Resource {
 		);
 
 		// Pre-build per-layer indirect-draw entries. Walks geosets/layers in declaration order so the
-		// global lay_index matches the layer_textures / layer_params buffers.
+		// global lay_index matches the layer_textures / layer_params buffers; the lists are then filled in draw order.
 		auto blend_factors_for = [](const uint32_t blend_mode) -> std::pair<GLenum, GLenum> {
 			switch (blend_mode) {
 				case 2:
@@ -448,16 +454,23 @@ export class SkinnedMesh: public Resource {
 					return {GL_ZERO, GL_SRC_COLOR};
 				case 6:
 					return {GL_DST_COLOR, GL_SRC_COLOR};
-				default:
+				case 0:
+				case 1:
 					return {GL_ONE, GL_ZERO};
+				default: // an unknown filter mode draws as Blend, as in the Model Editor
+					return {GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA};
 			}
 		};
 
 		{
+			std::vector<layer_animation::DrawCandidate> candidates;
+			std::vector<DrawEntry> entries;
+			std::vector<const mdx::Layer*> entry_layers;
 			int lay_index = 0;
 			for (const auto& g : geosets) {
-				const auto& layers = mdx->materials[g.material_id].layers;
-				const bool geoset_is_opaque = (layers[0].blend_mode == 0 || layers[0].blend_mode == 1);
+				const auto& layers = layers_of(g.material_id);
+				const uint32_t priority_plane = layers.empty() ? 0u : mdx->materials[g.material_id].priority_plane;
+				const float depth_key = layer_animation::translucent_depth_key(g.extent);
 
 				for (const auto& layer : layers) {
 					DrawEntry entry;
@@ -472,17 +485,46 @@ export class SkinnedMesh: public Resource {
 					entry.base_vertex = static_cast<int32_t>(g.base_vertex + vertex_base);
 					entry.layer_index_global = static_cast<uint32_t>(lay_index + layer_base);
 					entry.layer_index_local = static_cast<uint32_t>(lay_index);
+					if (layer_animation::is_animated_layer(*mdx, layer)) {
+						entry.animation_slot = static_cast<int32_t>(animated_layers.size());
+						animated_layers.push_back({&layer, entry.layer_index_local});
+					}
 
-					auto& target = geoset_is_opaque ? (layer.hd ? opaque_entries_hd : opaque_entries_sd)
-													: (layer.hd ? transparent_entries_hd : transparent_entries_sd);
-					target.push_back(entry);
+					candidates.push_back({0, lay_index, layer.blend_mode, priority_plane, depth_key});
+					entries.push_back(entry);
+					entry_layers.push_back(&layer);
 
 					lay_index += 1;
 				}
 			}
 
-			std::ranges::sort(opaque_entries_hd, {}, &DrawEntry::state);
-			std::ranges::sort(opaque_entries_sd, {}, &DrawEntry::state);
+			for (const size_t index : layer_animation::draw_order(candidates)) {
+				const mdx::Layer& layer = *entry_layers[index];
+				const bool flipbook = std::ranges::any_of(layer.textures, [](const mdx::LayerTexture& slot) { return !slot.KMTF.tracks.empty(); });
+				// A flipbook may name a texture at some times only; RenderManager hides the layer at the others.
+				if (mdx->textures.empty() || layer.textures.empty()
+					|| (!flipbook && !layer_animation::layer_slot_textures(layer, {}, mdx->textures.size()))) {
+					continue;
+				}
+				if (layer_animation::is_opaque_filter(layer.blend_mode)) {
+					(layer.hd ? opaque_entries_hd : opaque_entries_sd).push_back(entries[index]);
+				} else {
+					(layer.hd ? transparent_entries_hd : transparent_entries_sd).push_back(entries[index]);
+					has_transparent_layers = true;
+				}
+			}
+
+			for (auto* list : {&opaque_entries_hd, &opaque_entries_sd}) {
+				std::vector<DrawState> states;
+				states.reserve(list->size());
+				for (const auto& entry : *list) {
+					states.push_back(entry.state);
+				}
+				const auto runs = layer_animation::state_runs(std::span<const DrawState>(states));
+				for (size_t i = 0; i < list->size(); i++) {
+					(*list)[i].run = runs[i];
+				}
+			}
 		}
 
 		// Reclaim some space
@@ -510,6 +552,40 @@ export class SkinnedMesh: public Resource {
 			i.uv_sets.clear();
 			i.uv_sets.shrink_to_fit();
 		}
+	}
+
+	/// The layers of a material; none for an id past the material list (a damaged model).
+	[[nodiscard]]
+	const std::vector<mdx::Layer>& layers_of(const int material_id) const {
+		static const std::vector<mdx::Layer> no_layers;
+		if (material_id < 0 || static_cast<size_t>(material_id) >= mdx->materials.size()) {
+			return no_layers;
+		}
+		return mdx->materials[material_id].layers;
+	}
+
+	[[nodiscard]]
+	uint32_t is_team_color_texture(const uint32_t texture) const {
+		const uint32_t replaceable_id = mdx->textures[texture].replaceable_id;
+		return (replaceable_id == 1 || replaceable_id == 2) ? 1u : 0u;
+	}
+
+	/// Writes what `animated` shows at `time` into `data`. False when it names no texture of the model at that time.
+	bool sample_animated_layer(const AnimatedLayer& animated, const layer_animation::TrackTime& time, LayerAnimationData& data) const {
+		const mdx::Layer& layer = *animated.layer;
+		const auto slots = layer_animation::layer_slot_textures(layer, time, mdx->textures.size());
+		// As the Model Editor: the HD shaders do not animate texture coordinates.
+		const layer_animation::UvTransform uv = layer.hd
+			? layer_animation::UvTransform {}
+			: layer_animation::texture_animation_transform(*mdx, layer.texture_animation_id, time);
+		data.uv_translation = uv.translation;
+		data.uv_rotation = uv.rotation;
+		data.uv_scale = uv.scale;
+		for (size_t s = 0; s < layer_animation::texture_slot_count; s++) {
+			data.textures[s] = texture_base + (slots ? (*slots)[s] : 0u);
+		}
+		data.is_team_color = slots ? is_team_color_texture((*slots)[0]) : 0u;
+		return slots.has_value();
 	}
 
 	// Bindless handles must be made resident on the rendering context, but the textures may have been
@@ -560,7 +636,7 @@ export class SkinnedMesh: public Resource {
 				geoset_anim_visibility = skeleton.get_geoset_animation_visiblity(*i.geoset_anim);
 			}
 
-			for (const auto& j : mdx->materials[i.material_id].layers) {
+			for (const auto& j : layers_of(i.material_id)) {
 				float layer_visibility = 1.0f;
 				if (skeleton.sequence_index >= 0) {
 					layer_visibility = skeleton.get_layer_visiblity(j);

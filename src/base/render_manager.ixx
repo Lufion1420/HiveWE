@@ -8,6 +8,7 @@ import std;
 import types;
 import SkinnedMesh;
 import SkinnedMeshGlobals;
+import LayerAnimation;
 import Shader;
 import SkeletalModelInstance;
 import ResourceManager;
@@ -62,7 +63,11 @@ export class RenderManager {
 		uint32_t instance_offset;
 		uint32_t bone_offset;
 		uint32_t layer_color_offset;
+		uint32_t layer_animation_offset;
 	};
+
+	/// DrawInfo::layer_animation_offset of a layer that does not change with time.
+	static constexpr uint32_t no_layer_animation = 0xFFFFFFFFu;
 
 	struct SkinnedInstance {
 		SkinnedMesh* mesh;
@@ -206,6 +211,7 @@ export class RenderManager {
 		std::vector<uint32_t> staging_team_color;
 		std::vector<glm::mat4> staging_bones;
 		std::vector<glm::vec4> staging_layer_colors;
+		std::vector<SkinnedMesh::LayerAnimationData> staging_layer_animations;
 
 		for (auto* mesh : skinned_meshes) {
 			if (!mesh->has_mesh) {
@@ -217,6 +223,7 @@ export class RenderManager {
 			o.instance_offset = static_cast<uint32_t>(staging_instance.size());
 			o.bone_offset = static_cast<uint32_t>(staging_bones.size());
 			o.layer_color_offset = static_cast<uint32_t>(staging_layer_colors.size());
+			o.layer_animation_offset = static_cast<uint32_t>(staging_layer_animations.size());
 			mesh_offsets[mesh] = o;
 
 			staging_instance.insert(staging_instance.end(), mesh->render_jobs.begin(), mesh->render_jobs.end());
@@ -231,6 +238,7 @@ export class RenderManager {
 					mesh->skeletons[k]->world_matrices.begin() + bone_count
 				);
 
+				const size_t first_layer_color = staging_layer_colors.size();
 				for (const auto& g : mesh->geosets) {
 					glm::vec3 c = mesh->render_colors[k];
 					float vis = 1.0f;
@@ -238,9 +246,23 @@ export class RenderManager {
 						c *= mesh->skeletons[k]->get_geoset_animation_color(*g.geoset_anim);
 						vis = mesh->skeletons[k]->get_geoset_animation_visiblity(*g.geoset_anim);
 					}
-					for (auto& l : mesh->mdx->materials[g.material_id].layers) {
+					for (auto& l : mesh->layers_of(g.material_id)) {
 						float lv = mesh->skeletons[k]->sequence_index >= 0 ? mesh->skeletons[k]->get_layer_visiblity(l) : 1.0f;
-						staging_layer_colors.emplace_back(c, lv * vis);
+						staging_layer_colors.emplace_back(c, layer_animation::instance_layer_alpha(vis, lv));
+					}
+				}
+
+				if (!mesh->animated_layers.empty()) {
+					const SkeletalModelInstance& skeleton = *mesh->skeletons[k];
+					const layer_animation::TrackTime time = layer_animation::track_time(
+						*mesh->mdx, skeleton.sequence_index, skeleton.current_frame, skeleton.global_clock_ms()
+					);
+					for (const auto& animated : mesh->animated_layers) {
+						SkinnedMesh::LayerAnimationData data;
+						if (!mesh->sample_animated_layer(animated, time, data)) {
+							staging_layer_colors[first_layer_color + animated.layer_index_local].a = 0.f;
+						}
+						staging_layer_animations.push_back(data);
 					}
 				}
 			}
@@ -268,6 +290,14 @@ export class RenderManager {
 				g.layer_colors_ssbo,
 				staging_layer_colors.size() * sizeof(glm::vec4),
 				staging_layer_colors.data(),
+				GL_DYNAMIC_DRAW
+			);
+		}
+		if (!staging_layer_animations.empty()) {
+			glNamedBufferData(
+				g.layer_animations_ssbo,
+				staging_layer_animations.size() * sizeof(SkinnedMesh::LayerAnimationData),
+				staging_layer_animations.data(),
 				GL_DYNAMIC_DRAW
 			);
 		}
@@ -479,6 +509,8 @@ export class RenderManager {
 	void render_opaque(const bool render_hd, const hive::unordered_map<const SkinnedMesh*, PerMeshOffsets>& mesh_offsets) const {
 		std::vector<SkinnedMeshGlobals::DrawElementsIndirectCommand> commands;
 		std::vector<SkinnedMeshGlobals::DrawInfo> draw_infos;
+		// Parallel to commands: how many state changes precede the layer in its own model, then its state.
+		std::vector<std::pair<uint32_t, SkinnedMesh::DrawState>> keys;
 
 		for (const auto* mesh : skinned_meshes) {
 			if (!mesh->has_mesh) {
@@ -514,7 +546,10 @@ export class RenderManager {
 				di.layer_skip_count = skip_count;
 				di.layer_index_global = e.layer_index_global;
 				di.layer_index_local = e.layer_index_local;
+				di.layer_animation_stride = static_cast<uint32_t>(mesh->animated_layers.size());
+				di.layer_animation_offset = e.animation_slot < 0 ? no_layer_animation : off.layer_animation_offset + e.animation_slot;
 				draw_infos.push_back(di);
+				keys.emplace_back(e.run, e.state);
 			}
 		}
 
@@ -522,33 +557,8 @@ export class RenderManager {
 			return;
 		}
 
-		// Sort (commands, draw_infos) jointly by DrawState. We don't have DrawState in the command,
-		// build a parallel states[] vector while populating.
-		std::vector<SkinnedMesh::DrawState> states;
-		states.reserve(commands.size());
-		{
-			size_t idx = 0;
-			for (auto* mesh : skinned_meshes) {
-				if (!mesh->has_mesh) {
-					continue;
-				}
-				if (mesh_offsets.find(mesh) == mesh_offsets.end()) {
-					continue;
-				}
-				const auto& entries = render_hd ? mesh->opaque_entries_hd : mesh->opaque_entries_sd;
-				for (const auto& e : entries) {
-					(void)idx;
-					states.push_back(e.state);
-					idx++;
-				}
-			}
-		}
-
-		std::vector<size_t> perm(commands.size());
-		std::iota(perm.begin(), perm.end(), 0u);
-		std::ranges::sort(perm, [&](const size_t a, const size_t b) {
-			return states[a] < states[b];
-		});
+		// Batch equal draw states across meshes without reordering the layers of any one mesh.
+		const std::vector<size_t> perm = layer_animation::batch_order(std::span<const std::pair<uint32_t, SkinnedMesh::DrawState>>(keys));
 
 		std::vector<SkinnedMeshGlobals::DrawElementsIndirectCommand> sorted_commands(commands.size());
 		std::vector<SkinnedMeshGlobals::DrawInfo> sorted_infos(commands.size());
@@ -556,7 +566,7 @@ export class RenderManager {
 		for (size_t i = 0; i < perm.size(); i++) {
 			sorted_commands[i] = commands[perm[i]];
 			sorted_infos[i] = draw_infos[perm[i]];
-			sorted_states[i] = states[perm[i]];
+			sorted_states[i] = keys[perm[i]].second;
 		}
 
 		auto& g = skinned_mesh_globals;
@@ -627,7 +637,7 @@ export class RenderManager {
 			if (it == mesh_offsets.end()) {
 				continue;
 			}
-			const auto& [instance_offset, bone_offset, layer_color_offset] = it->second;
+			const auto& [instance_offset, bone_offset, layer_color_offset, layer_animation_offset] = it->second;
 
 			const auto& entries = render_hd ? mesh->transparent_entries_hd : mesh->transparent_entries_sd;
 			if (entries.empty()) {
@@ -639,7 +649,8 @@ export class RenderManager {
 
 			for (const auto& e : entries) {
 				const size_t color_idx = layer_color_offset + instance_id * skip_count + e.layer_index_local;
-				if (color_idx < staging_layer_colors.size() && staging_layer_colors[color_idx].a <= 0.01f) {
+				// 0 is the per-factor cull (layer_animation::instance_layer_alpha); a small product of two visible factors still draws.
+				if (color_idx < staging_layer_colors.size() && staging_layer_colors[color_idx].a <= 0.f) {
 					continue;
 				}
 				commands.push_back({
@@ -657,6 +668,10 @@ export class RenderManager {
 				di.layer_skip_count = skip_count;
 				di.layer_index_global = e.layer_index_global;
 				di.layer_index_local = e.layer_index_local;
+				di.layer_animation_stride = static_cast<uint32_t>(mesh->animated_layers.size());
+				di.layer_animation_offset = e.animation_slot < 0
+					? no_layer_animation
+					: layer_animation_offset + instance_id * di.layer_animation_stride + e.animation_slot;
 				draw_infos.push_back(di);
 				states.push_back(e.state);
 			}

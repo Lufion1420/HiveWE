@@ -45,7 +45,8 @@ struct DrawInfo {
 	uint layer_skip_count;
 	uint layer_index_global;
 	uint layer_index_local;
-	uint _pad;
+	uint layer_animation_offset;
+	uint layer_animation_stride;
 };
 
 layout(std430, binding = 12) buffer DrawInfos {
@@ -57,6 +58,20 @@ out vec3 Normal;
 out vec4 vertexColor;
 out vec3 team_color;
 flat out int layer_index;
+flat out int animation_index;
+
+// Per instance and animated layer (SkinnedMesh::LayerAnimationData).
+struct LayerAnimationData {
+	vec2 uv_translation;
+	vec2 uv_rotation;
+	vec2 uv_scale;
+	uint textures[5];
+	uint is_team_color;
+};
+
+layout(std430, binding = 13) readonly buffer LayerAnimations {
+	LayerAnimationData layer_animations[];
+};
 
 const vec3 team_colors[28] = {
 	vec3(1.000, 0.012, 0.012),
@@ -139,4 +154,19 @@ void main() {
 	vertexColor = layer_colors[info.layer_color_offset + uint(instance_id) * info.layer_skip_count + info.layer_index_local];
 	team_color = team_colors[team_color_indexes[instance_idx]];
 	layer_index = int(info.layer_index_global);
+	animation_index = info.layer_animation_offset == 0xFFFFFFFFu
+		? -1
+		: int(info.layer_animation_offset + uint(instance_id) * info.layer_animation_stride);
+
+	// Texture animation (TXAN), as editable_mesh_sd.vert: translate, rotate about (0.5, 0.5) by the quaternion's z and w, scale about
+	// (0.5, 0.5). Mirrored on the CPU by layer_animation::apply_uv_transform.
+	if (animation_index >= 0) {
+		const LayerAnimationData animation = layer_animations[animation_index];
+		vec2 uv = UV + animation.uv_translation;
+		const vec2 v = uv - 0.5;
+		const vec2 a = vec2(-animation.uv_rotation.x * v.y, animation.uv_rotation.x * v.x);
+		const vec2 b = vec2(-animation.uv_rotation.x * a.y, animation.uv_rotation.x * a.x);
+		uv = v + 2.0 * (a * animation.uv_rotation.y + b) + 0.5;
+		UV = animation.uv_scale * (uv - 0.5) + 0.5;
+	}
 }

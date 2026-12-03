@@ -50,7 +50,8 @@ struct DrawInfo {
 	uint layer_skip_count;
 	uint layer_index_global;
 	uint layer_index_local;
-	uint _pad;
+	uint layer_animation_offset;
+	uint layer_animation_stride;
 };
 
 layout(std430, binding = 12) buffer DrawInfos {
@@ -62,6 +63,7 @@ out vec3 tangent_light_direction;
 out vec4 vertexColor;
 out vec3 team_color;
 flat out int layer_index;
+flat out int animation_index;
 
 const vec3 team_colors[28] = {
 	vec3(1.000, 0.012, 0.012),
@@ -152,4 +154,7 @@ void main() {
 	vertexColor = layer_colors[info.layer_color_offset + uint(instance_id) * info.layer_skip_count + info.layer_index_local];
 	team_color = team_colors[team_color_indexes[instance_idx]];
 	layer_index = int(info.layer_index_global);
+	animation_index = info.layer_animation_offset == 0xFFFFFFFFu
+		? -1
+		: int(info.layer_animation_offset + uint(instance_id) * info.layer_animation_stride);
 }

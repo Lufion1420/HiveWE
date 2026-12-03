@@ -19,6 +19,7 @@
 
 #include "main_window/hivewe.h"
 #include "main_window/theme.h"
+#include "main_window/map_instances_qa.h"
 #include "headless_resave.h"
 #include "qa_test_stub.h"
 #include "DockManager.h"
@@ -147,6 +148,8 @@ int main(int argc, char* argv[]) {
 
 	// Options for automated screenshots and harmless in normal use.
 	QString theme_override;
+	// --qa-map-instances <spec file>, see main_window/map_instances_qa.h.
+	QString qa_map_instances;
 	for (int i = 1; i < arguments.size(); ++i) {
 		if (arguments[i] == "--help" || arguments[i] == "-h") {
 			std::println(
@@ -237,6 +240,8 @@ int main(int argc, char* argv[]) {
 				"                       kept in the sandbox. Warcraft III and Java are never started. Writes PASS/FAIL lines and quits. With\n"
 				"                       --qa-script-out one such program outlives HiveWE and writes <file>.survivor within 10 seconds of the exit.\n"
 				"                       Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
+				"  --qa-map-instances <spec>  Needs --qa-offscreen and --qa-script-out <file>: draws placed instances of models with the map renderer to\n"
+				"                       PNG files and times them; the spec commands are listed in src/main_window/map_instances_qa.h.\n"
 				"  --qa-dialog-tab <n> With --qa-open-dialog: select tab n (0-based) of the window's first tab widget.\n"
 				"  --qa-dump-layout <file>  With --qa-offscreen and --palette: 2.5 s after startup, write the widget tree of the open palette\n"
 				"                       (sizes, size hints, policies) to <file>.\n"
@@ -392,6 +397,12 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			(is_script ? HiveWE::qa_model_editor_script : HiveWE::qa_script_out) = arguments[++i];
+		} else if (arguments[i] == "--qa-map-instances") {
+			if (i + 1 >= arguments.size() || !arguments.contains("--qa-offscreen") || !arguments.contains("--qa-script-out")) {
+				std::println(stderr, "--qa-map-instances needs a spec file, --qa-offscreen and --qa-script-out. See HiveWE --help.");
+				return 2;
+			}
+			qa_map_instances = arguments[++i];
 		} else if (arguments[i] == "--qa-merge-export-check" || arguments[i] == "--qa-merge-map") {
 			// The hook loads a copy of a map in place of the startup map, so it must never run in a window the user works in.
 			if (i + 1 >= arguments.size() || !arguments.contains("--qa-offscreen")) {
@@ -576,6 +587,9 @@ int main(int argc, char* argv[]) {
 	w.run_qa_lua_script_check();
 	w.run_qa_trigger_tree_check();
 	w.run_qa_test_map_check();
+	if (HiveWE::qa_offscreen && !qa_map_instances.isEmpty()) {
+		run_map_instances_qa(w, qa_map_instances, HiveWE::qa_script_out);
+	}
 	if (HiveWE::qa_offscreen && !HiveWE::qa_dump_layout_file.isEmpty()) {
 		QTimer::singleShot(2500, &w, [&w]() { w.dump_qa_layout(); });
 	}

@@ -495,17 +495,7 @@ export class EditableMesh: public Resource {
   public:
 	/// The clock the layer tracks of `skeleton` are sampled at: its sequence and frame, and its global-sequence clock.
 	layer_animation::TrackTime track_time(const SkeletalModelInstance& skeleton) const {
-		layer_animation::TrackTime time;
-		time.has_sequence = skeleton.sequence_index >= 0 && static_cast<std::size_t>(skeleton.sequence_index) < mdx->sequences.size();
-		if (time.has_sequence) {
-			const mdx::Sequence& sequence = mdx->sequences[skeleton.sequence_index];
-			time.sequence_start = sequence.start_frame;
-			time.sequence_end = sequence.end_frame;
-		}
-		time.frame = skeleton.current_frame;
-		time.global_ms = skeleton.global_clock_ms();
-		time.global_sequences = mdx->global_sequences;
-		return time;
+		return layer_animation::track_time(*mdx, skeleton.sequence_index, skeleton.current_frame, skeleton.global_clock_ms());
 	}
 
 	/// The state of draw item `draw_index` (an index into draw_items) at the skeleton's current time.

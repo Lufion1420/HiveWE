@@ -6,9 +6,10 @@ import MathOperations;
 import <glm/glm.hpp>;
 import <glm/gtc/quaternion.hpp>;
 
-/// GL-free per-layer rules of the Model Editor renderer (EditableMesh): track sampling for texture animation (TXAN) and the layer
-/// texture flipbook (KMTF), the UV transform, the draw order of geoset layers and the visibility cull. The rules follow WarMash's
-/// SD renderer (SdSequence, SetupGroups, BatchGroup, MdxShaders); tests in tests/layer_animation_test.cpp.
+/// GL-free per-layer rules of both model renderers, the Model Editor's (EditableMesh) and the map's (SkinnedMesh with RenderManager):
+/// track sampling for texture animation (TXAN) and the layer texture flipbook (KMTF), the UV transform, the draw order of geoset
+/// layers and the visibility cull. The rules follow WarMash's SD renderer (SdSequence, SetupGroups, BatchGroup, MdxShaders); tests in
+/// tests/layer_animation_test.cpp.
 export namespace layer_animation {
 	/// The clock a track is sampled at: the current sequence (if any) and the global-sequence clock.
 	struct TrackTime {
@@ -19,6 +20,21 @@ export namespace layer_animation {
 		long long global_ms = 0;
 		std::span<const std::uint32_t> global_sequences;
 	};
+
+	/// The clock of one instance of `model`: its sequence (none when the index names no sequence), frame and global-sequence clock.
+	TrackTime track_time(const mdx::MDX& model, const int sequence_index, const int frame, const long long global_ms) {
+		TrackTime time;
+		time.has_sequence = sequence_index >= 0 && static_cast<std::size_t>(sequence_index) < model.sequences.size();
+		if (time.has_sequence) {
+			const mdx::Sequence& sequence = model.sequences[sequence_index];
+			time.sequence_start = sequence.start_frame;
+			time.sequence_end = sequence.end_frame;
+		}
+		time.frame = frame;
+		time.global_ms = global_ms;
+		time.global_sequences = model.global_sequences;
+		return time;
+	}
 
 	/// The time window one track reads: the sequence, or its global sequence (start 0). Not valid: the track reads its default.
 	struct TrackWindow {
@@ -227,9 +243,45 @@ export namespace layer_animation {
 		return std::nullopt;
 	}
 
+	/// The texture slots a layer binds: albedo, normal, ORM, emissive, team colour (SD layers use the first only).
+	inline constexpr std::size_t texture_slot_count = 5;
+
+	/// The textures of every slot at `time`. A slot the layer does not have, or that names no texture of the model, takes the albedo.
+	/// Nothing when the albedo itself names none: such a layer is not drawn.
+	std::optional<std::array<std::uint32_t, texture_slot_count>>
+	layer_slot_textures(const mdx::Layer& layer, const TrackTime& time, const std::size_t texture_count) {
+		if (layer.textures.empty()) {
+			return std::nullopt;
+		}
+		const std::optional<std::uint32_t> albedo = layer_texture_id(layer.textures[0], time, texture_count);
+		if (!albedo) {
+			return std::nullopt;
+		}
+		std::array<std::uint32_t, texture_slot_count> out;
+		out.fill(*albedo);
+		for (std::size_t slot = 1; slot < texture_slot_count && slot < layer.textures.size(); ++slot) {
+			out[slot] = layer_texture_id(layer.textures[slot], time, texture_count).value_or(*albedo);
+		}
+		return out;
+	}
+
+	/// Whether what a layer shows depends on the instance's time: a texture flipbook, or (SD only) a texture animation the model has.
+	bool is_animated_layer(const mdx::MDX& model, const mdx::Layer& layer) {
+		if (!layer.hd && layer.texture_animation_id < model.texture_animations.size()) {
+			return true;
+		}
+		return std::ranges::any_of(layer.textures, [](const mdx::LayerTexture& slot) { return !slot.KMTF.tracks.empty(); });
+	}
+
 	/// WarMash draws a geoset layer only if geoset alpha and layer alpha are each above 0.01 (BatchGroup). NaN is not drawn.
 	bool layer_visible(const float geoset_alpha, const float layer_alpha) {
 		return geoset_alpha > 0.01f && layer_alpha > 0.01f;
+	}
+
+	/// The alpha a drawn layer gets, or 0 when WarMash does not draw it. The cull is per factor, so two small visible factors give a
+	/// small alpha that is not 0.
+	float instance_layer_alpha(const float geoset_alpha, const float layer_alpha) {
+		return layer_visible(geoset_alpha, layer_alpha) ? geoset_alpha * layer_alpha : 0.f;
 	}
 
 	/// None (0) and Transparent (1) draw first, in model order; every other filter mode, unknown ones too, is sorted.
@@ -328,5 +380,25 @@ export namespace layer_animation {
 		});
 		opaque.insert(opaque.end(), translucent.begin(), translucent.end());
 		return opaque;
+	}
+
+	/// For each draw of one model's ordered list: how many changes of draw state came before it. See batch_order.
+	template <typename State>
+	std::vector<std::uint32_t> state_runs(const std::span<const State> states) {
+		std::vector<std::uint32_t> runs(states.size(), 0);
+		for (std::size_t i = 1; i < states.size(); ++i) {
+			runs[i] = runs[i - 1] + (states[i] == states[i - 1] ? 0u : 1u);
+		}
+		return runs;
+	}
+
+	/// Draw order for several models' lists put together, keyed by (state run, draw state): a stable sort, so equal states of different
+	/// models batch into one multi-draw while every model keeps its own order.
+	template <typename Key>
+	std::vector<std::size_t> batch_order(const std::span<const Key> keys) {
+		std::vector<std::size_t> order(keys.size());
+		std::iota(order.begin(), order.end(), std::size_t { 0 });
+		std::ranges::stable_sort(order, [&](const std::size_t a, const std::size_t b) { return keys[a] < keys[b]; });
+		return order;
 	}
 } // namespace layer_animation

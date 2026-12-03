@@ -40,6 +40,20 @@ in vec3 tangent_light_direction;
 in vec4 vertexColor;
 in vec3 team_color;
 flat in int layer_index;
+flat in int animation_index;
+
+// Per instance and animated layer (SkinnedMesh::LayerAnimationData).
+struct LayerAnimationData {
+	vec2 uv_translation;
+	vec2 uv_rotation;
+	vec2 uv_scale;
+	uint textures[5];
+	uint is_team_color;
+};
+
+layout(std430, binding = 13) readonly buffer LayerAnimations {
+	LayerAnimationData layer_animations[];
+};
 
 out vec4 color;
 
@@ -47,9 +61,19 @@ void main() {
 	LayerTextureIds ids = layer_textures[layer_index];
 	LayerParams p = layer_params[layer_index];
 
+	// Texture flipbooks (KMTF) replace the layer's static textures.
+	if (animation_index >= 0) {
+		ids.albedo = layer_animations[animation_index].textures[0];
+		ids.normal = layer_animations[animation_index].textures[1];
+		ids.orm = layer_animations[animation_index].textures[2];
+		ids.emissive = layer_animations[animation_index].textures[3];
+		ids.team_color = layer_animations[animation_index].textures[4];
+	}
+
 	color = texture(textures[ids.albedo], UV) * vertexColor;
 
-	if (color.a < p.alpha_test) {
+	// Alpha 0 marks a layer that is not drawn; a None layer's alpha test is 0 and would let it through.
+	if (vertexColor.a == 0.0 || color.a < p.alpha_test) {
 		discard;
 	}
 

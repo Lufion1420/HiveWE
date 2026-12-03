@@ -281,3 +281,96 @@ TEST_CASE("alpha test and visibility cull follow WarMash") {
 	CHECK_FALSE(is_opaque_filter(2));
 	CHECK_FALSE(is_opaque_filter(0xFFFFFFFFu));
 }
+
+TEST_CASE("map instances: the alpha is 0 exactly when WarMash culls the layer, not when the product is small") {
+	CHECK(instance_layer_alpha(1.f, 1.f) == 1.f);
+	CHECK(instance_layer_alpha(0.5f, 0.5f) == 0.25f);
+	CHECK(instance_layer_alpha(0.05f, 0.05f) > 0.f); // product below 0.01, both factors above
+	CHECK(instance_layer_alpha(0.01f, 1.f) == 0.f);
+	CHECK(instance_layer_alpha(1.f, 0.f) == 0.f);
+	CHECK(instance_layer_alpha(std::numeric_limits<float>::quiet_NaN(), 1.f) == 0.f);
+}
+
+TEST_CASE("map instances: slot textures never name a texture past the model's list") {
+	mdx::Layer layer {};
+	CHECK_FALSE(layer_slot_textures(layer, {}, 4)); // no texture slot at all
+
+	layer.textures.resize(3);
+	layer.textures[0].id = 2;
+	layer.textures[1].id = 99; // damaged: the albedo
+	layer.textures[2].id = 1;
+	const auto slots = layer_slot_textures(layer, {}, 4);
+	REQUIRE(slots);
+	CHECK(*slots == std::array<std::uint32_t, 5> { 2, 2, 1, 2, 2 }); // missing slots take the albedo too
+
+	layer.textures[0].id = 4;
+	CHECK_FALSE(layer_slot_textures(layer, {}, 4));
+	CHECK_FALSE(layer_slot_textures(layer, {}, 0));
+
+	// A flipbook can name a texture only at some times.
+	layer.textures[0].KMTF = track<std::uint32_t>(none, { { 0, 3u }, { 500, 77u } });
+	CHECK((*layer_slot_textures(layer, in_sequence(0, 1000, 100), 4))[0] == 3u);
+	CHECK_FALSE(layer_slot_textures(layer, in_sequence(0, 1000, 600), 4));
+}
+
+TEST_CASE("map instances: only layers that change with time are sampled per instance") {
+	mdx::MDX model;
+	mdx::Layer layer {};
+	layer.texture_animation_id = 0xFFFFFFFFu;
+	layer.textures.resize(1);
+	CHECK_FALSE(is_animated_layer(model, layer));
+
+	layer.texture_animation_id = 0; // the model has no texture animation 0
+	CHECK_FALSE(is_animated_layer(model, layer));
+	model.texture_animations.push_back(TextureAnimation {});
+	CHECK(is_animated_layer(model, layer));
+	layer.hd = true; // the HD shaders do not animate texture coordinates
+	CHECK_FALSE(is_animated_layer(model, layer));
+
+	layer.textures[0].KMTF = track<std::uint32_t>(none, { { 0, 1u } });
+	CHECK(is_animated_layer(model, layer));
+}
+
+TEST_CASE("track_time: a sequence index past the list is no sequence") {
+	mdx::MDX model;
+	mdx::Sequence sequence {};
+	sequence.start_frame = 100;
+	sequence.end_frame = 900;
+	model.sequences.push_back(sequence);
+	const TrackTime time = track_time(model, 0, 300, 42);
+	CHECK(time.has_sequence);
+	CHECK(time.sequence_start == 100);
+	CHECK(time.sequence_end == 900);
+	CHECK(time.frame == 300);
+	CHECK(time.global_ms == 42);
+	CHECK_FALSE(track_time(model, 1, 300, 42).has_sequence);
+	CHECK_FALSE(track_time(model, -1, 300, 42).has_sequence);
+}
+
+TEST_CASE("batch_order batches equal states across models and keeps every model's own order") {
+	// Draw states stand for blend and cull settings. Sorting by state alone would draw model A's layers as 1, 3, 0, 2.
+	const std::vector<std::vector<int>> models = { { 2, 1, 2, 1 }, { 1 }, { 2, 2, 1 } };
+	std::vector<std::pair<std::uint32_t, int>> keys;
+	std::vector<std::pair<std::size_t, std::size_t>> owners;
+	for (std::size_t model = 0; model < models.size(); ++model) {
+		const auto runs = state_runs(std::span<const int>(models[model]));
+		for (std::size_t layer = 0; layer < models[model].size(); ++layer) {
+			keys.emplace_back(runs[layer], models[model][layer]);
+			owners.emplace_back(model, layer);
+		}
+	}
+	CHECK(state_runs(std::span<const int>(models[2])) == std::vector<std::uint32_t> { 0, 0, 1 });
+
+	const auto order = batch_order(std::span<const std::pair<std::uint32_t, int>>(keys));
+	REQUIRE(order.size() == keys.size());
+	std::vector<std::size_t> next(models.size(), 0);
+	for (const std::size_t index : order) {
+		const auto [model, layer] = owners[index];
+		CHECK(layer == next[model]);
+		next[model] += 1;
+	}
+	// The first layers of every model batch by state: model B's state 1, then models A and C with state 2.
+	CHECK(owners[order[0]].first == 1);
+	CHECK(owners[order[1]].first == 0);
+	CHECK(owners[order[2]].first == 2);
+}

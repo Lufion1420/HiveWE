@@ -22,7 +22,7 @@ export class SkinnedMeshGlobals {
 		uint32_t texture_base;
 	};
 
-	// Mirrors std430 layout in skinned_mesh_*.vert - 32 bytes.
+	// Mirrors std430 layout in skinned_mesh_*.vert - 36 bytes.
 	struct DrawInfo {
 		uint32_t instance_offset;
 		uint32_t bone_offset;
@@ -31,7 +31,9 @@ export class SkinnedMeshGlobals {
 		uint32_t layer_skip_count;
 		uint32_t layer_index_global;
 		uint32_t layer_index_local;
-		uint32_t _pad;
+		// Into layer_animations_ssbo for instance 0 of the draw; 0xFFFFFFFF for a layer that does not change with time.
+		uint32_t layer_animation_offset;
+		uint32_t layer_animation_stride; // entries per instance
 	};
 
 	struct DrawElementsIndirectCommand {
@@ -69,6 +71,7 @@ export class SkinnedMeshGlobals {
 	GLuint layer_colors_ssbo = 0;
 	GLuint indirect_buffer = 0;
 	GLuint draw_infos_ssbo = 0;
+	GLuint layer_animations_ssbo = 0;
 
 	/// Must be called from the main GL context before any SkinnedMesh constructor runs
 	void init_gl() {
@@ -108,6 +111,7 @@ export class SkinnedMeshGlobals {
 		glCreateBuffers(1, &layer_colors_ssbo);
 		glCreateBuffers(1, &indirect_buffer);
 		glCreateBuffers(1, &draw_infos_ssbo);
+		glCreateBuffers(1, &layer_animations_ssbo);
 
 		glCreateVertexArrays(1, &vao);
 		glVertexArrayElementBuffer(vao, index_buffer);
@@ -156,6 +160,7 @@ export class SkinnedMeshGlobals {
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, bone_matrices_ssbo);
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, instance_team_color_index_ssbo);
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, draw_infos_ssbo);
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, layer_animations_ssbo);
 	}
 
   private:

@@ -213,6 +213,8 @@ target_sources(HiveWE_lib PRIVATE
 	"menus/test_launch_process.h"
 	"main_window/test_program_qa.cpp"
 	"main_window/test_program_qa.h"
+	"main_window/map_instances_qa.cpp"
+	"main_window/map_instances_qa.h"
 	"menus/shortcut_config_dialog.cpp"
 	"menus/object_data_import_dialog.cpp"
 	"menus/terrain_palette.cpp"

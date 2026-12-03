@@ -40,12 +40,31 @@ in vec3 Normal;
 in vec4 vertexColor;
 in vec3 team_color;
 flat in int layer_index;
+flat in int animation_index;
+
+// Per instance and animated layer (SkinnedMesh::LayerAnimationData).
+struct LayerAnimationData {
+	vec2 uv_translation;
+	vec2 uv_rotation;
+	vec2 uv_scale;
+	uint textures[5];
+	uint is_team_color;
+};
+
+layout(std430, binding = 13) readonly buffer LayerAnimations {
+	LayerAnimationData layer_animations[];
+};
 
 out vec4 color;
 
 void main() {
 	LayerTextureIds ids = layer_textures[layer_index];
 	LayerParams p = layer_params[layer_index];
+	// A texture flipbook (KMTF) replaces the layer's static texture.
+	if (animation_index >= 0) {
+		ids.albedo = layer_animations[animation_index].textures[0];
+		p.is_team_color = layer_animations[animation_index].is_team_color;
+	}
 	sampler2D diffuse = textures[ids.albedo];
 
 	if (p.is_team_color != 0u) {
