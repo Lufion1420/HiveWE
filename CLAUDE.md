@@ -6,12 +6,13 @@ HiveWE is a native C++23 Warcraft III World Editor replacement (`.ixx` modules +
 
 **The main session never implements. On every task, including one-line fixes, you plan, delegate to the subagents in `.claude/agents/`, own the gates, commit, push, and report to the user.** You may use read-only lookups (Read, git) to scope work. Roster, tracks and gates: [`.claude/HARNESS.md`](.claude/HARNESS.md). Rules for you and every subagent: [`.claude/rules/harness-guardrails.md`](.claude/rules/harness-guardrails.md).
 
-At session start, read `.claude/HANDOFF.md` and list in chat every check or decision it says is waiting on the user, with exact steps. The user does not read the MD files. End the last message of a work stretch (task finished, nothing more to do this turn) with a paste-ready Handoff prompt block; not mid-task, not short replies or answers.
+At session start, read `.claude/HANDOFF.md`, list in chat every check or decision it says is waiting on the user, with exact steps (the user does not read the MD files), propose what to work on, and wait for approval: [`.claude/commands/start.md`](.claude/commands/start.md) (`/start`). A concrete task named by the user counts as approval for that task. Work only on approved items (guardrails "Session start").
 
 ## Layout
 
 - `.claude/rules/` — `hivewe-core.md` (architecture, safe changes, pitfalls), `hivewe-build-policy.md`, `harness-guardrails.md`, `changelog.md` load automatically in every session. Scoped rules load when matching files are touched; **subagents should read them explicitly** per the table below.
 - `.claude/skills/` — playbooks, registered Skills.
+- `.claude/commands/` — project slash commands (`/start` opens a session).
 - `.claude/plans/` — planned work (e.g. `map_protection_plan.md`).
 - `.claude/agents/` and `.claude/HARNESS.md` — roster, tracks, gates. `.claude/tools/ui-capture/` — UIA/capture scripts for `designer`. `.claude/HANDOFF.md` — session handoff state.
 - `designs/` — UI mockups ([`designs/README.md`](designs/README.md)).

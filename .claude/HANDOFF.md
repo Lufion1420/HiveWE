@@ -25,12 +25,11 @@ Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save s
 - Preview views 1220963821078869 closed; leftovers 1220971180496128. Not verified: HD, WarMash itself.
 - VFX session was asked about the kunai effect's red-orange puff (session 48); no answer recorded.
 - VFX Sandbox 1220917410779541: source ONLY in the local git stash "vfx-sandbox gate-2 prototype" (do not drop it). Expect merge work in `main.cpp`, `hivewe.cpp`, `hivewe.h`, theme, CMake and `model_editor` files (session 51 changed several of them again); its `--qa-open-dialog vfx-sandbox` name still has to go into the ui-capture README. The "model-browser gate-2 prototype" stash is obsolete.
-- `tools/stop-guard.ps1` does not list the 150k stop condition (a hook script, left unchanged).
 - NCOW fix from session 35 still uncommitted in the user's own repos on purpose (`SasukeHebi.lua` sound path).
 - Untracked `qa-*.png` and `map-protector-flat-*.png` in `designs/current/`, `designs/references/`, `designs/proposals/*/prototype/` and stray `512684032` stay uncommitted on purpose.
 
 ## Next step
-Build fix 1220986754221972 (move it to "Next up"; `build-engineer`). Then VFX Sandbox stage 2 (subtask of 1220917410779541; restores the "vfx-sandbox gate-2 prototype" stash), the later stages, then the rest of the Roadmap column.
+Proposal for the next session plan; start nothing without the user's OK. Build fix 1220986754221972 (move it to "Next up"; `build-engineer`). Then VFX Sandbox stage 2 (subtask of 1220917410779541; restores the "vfx-sandbox gate-2 prototype" stash), the later stages, then the rest of the Roadmap column.
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
@@ -51,12 +50,12 @@ User (2026-11-28): Test Map starts `.exe` only for now. Asana columns stay as th
 Orchestrator (2026-11-28, user may overrule): Test Map starts `.exe` with no cmd.exe escaping; effect-pack test files are copied into the repo and pack tables are read in a stream.
 User (2026-11-28): Test Map settings layout A; billboard fix does not apply to the map view yet; send VFX messages to one of the two VFX sessions only.
 User (2026-11-28): roadmap focus is WarMash compatibility and formats, Storm VFX plus model browser/viewer/editor, and map encryption; "Next up" holds only work in progress.
-User (2026-11-28): keep fixing bugs in features they never mentioned, without asking first.
+User (2026-12-03): fix only what an approved item needs to work; file everything else, including bugs in features they never mentioned and edge cases; ask before the work grows notably.
 Relayed by WarMash sessions, not confirmed here (2026-11-28): protection decisions 1 = WarMash key only in official builds (for now), 2 = warn once for another signer, 3 = key handover waits for the server layer, 4 = HiveWE restores the developer's own source backup after confirmation, shipped files stay closed; spec agreed (WarMash 21f4c325), HiveWE must call the packer with `--stdin-args`.
 Orchestrator (2026-11-28): old Map Protector bugs are not in the roadmap, because the new protection uses a different container (user may overrule).
 User (2026-11-24): no Warcraft III launches until the user says the WarMash game tests are done.
 User (2026-11-24): never ask the user to close HiveWE or assume it is open; check `Get-Process HiveWE`.
-User (2026-11-24): keep working across tickets without waiting for "continue".
+User (2026-12-03): each session starts with a short proposal and waits for approval; keep working through the approved items without "continue", then stop; no done-summary or paste-ready prompt at the end, the new session starts with `/start`.
 User (2026-11-24): redeploy to the Tools folder after every QA-PASS commit without asking; skip only if HiveWE runs and say so.
 User (2026-11-24): move done tickets to "Done — shipped".
 User (2026-11-24): hand off when context is high; offer it after a large ticket ships, before starting the next.

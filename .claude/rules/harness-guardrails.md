@@ -65,34 +65,37 @@ Decided 2026-11-22: Pencil (`.pen`) was dropped for HTML/CSS mockups plus a Qt p
 - Subagents cannot ask the user. They return `NEEDS_DECISION:` with a recommended default, and the orchestrator asks.
 - Hitting a permission rule means stop and report. Never rephrase a command to get around it.
 
+## Session start (user, 2026-12-03)
+- Every session starts with a short proposal of what to work on, and no work starts before the user approves it. The user controls what is worked on, to avoid unnecessary work and edge-case chasing. Procedure: `.claude/commands/start.md` (`/start`). Follow it too when the first message asks for work without naming it. A concrete task named by the user is the approval for that task.
+- Only approved items are worked on. A bug or finding inside an approved item's scope that is needed for it to work is fixed. Anything else, including edge cases and bugs in features the user never mentioned, is filed in Asana and may be proposed in a later session plan.
+- If the work needs to grow notably beyond what was approved, ask.
+
 ## Session handoff
 - The orchestrator measures its context (user, 2026-11-28): `python -I .claude/tools/session-context/session_context.py <session id>`, where the id is the folder name above `scratchpad` in the scratchpad path. It takes only token counts from the transcript and prints the size of the last model call as `context now` (verified once on 2026-11-28: 259k). Run it after each shipped task and whenever a long stretch ran.
-- From about 150k (user, 2026-11-28) it says so in chat with the number and proposes a new session at the next task boundary: finish the running task, then the usual handoff steps below. It starts no new task past 150k unless the user says so.
-- Spawn budget: after 8 to 10 subagent runs (resumes do not count) it finishes the running task, writes the handoff and offers a new session without being asked; it starts no new task past that point unless the user says so.
+- From about 150k (user, 2026-11-28) it says so in chat with the number: finish the running task, do the handoff steps below and tell the user to open a new session and type `/start`. It starts no new task past 150k unless the user says so.
+- Spawn budget: after 8 to 10 subagent runs (resumes do not count) it does the same without being asked; it starts no new task past that point unless the user says so.
 - It may also suggest a new session at natural points such as a finished ticket. It does not stop mid-task to do so.
-- Before suggesting: commit and push finished work so the tree is clean, update the Asana board and guidance docs, and write `.claude/HANDOFF.md` (overwritten each time, committed). Format, in this order:
+- At the end of a session, and before suggesting a new one: commit and push finished work so the tree is clean, update the Asana board and guidance docs, and write `.claude/HANDOFF.md` (overwritten each time, committed). Format, in this order:
   1. Header: date, models used, spawn count.
   2. `Checks waiting on the user`: numbered list with exact steps (drop checks the user already passed unless a later commit changed them in a way automation cannot see).
   3. `State`: what is committed, running or unfinished.
-  4. `Next step`: names an Asana ticket chosen per HARNESS.md 'Choosing work'.
+  4. `Next step`: the proposal for the next session plan (not an auto-start), naming Asana tickets chosen per HARNESS.md 'Choosing work'.
   5. `Backlog only, not next steps`: one line of leftovers.
   6. `Decisions`: the user's, then orchestrator calls the user may overrule, each dated.
   7. `Retro`: one line with the numbers and accepted proposals from the session retrospective (below).
   8. `Scratch`: absolute paths of scratchpad files the next session needs (they may vanish; say so).
-- Every suggestion includes a paste-ready prompt in the message.
-- Decided 2026-11-24: the orchestrator ends the last message of a real stop (a stop condition under "Keep working"), not only when it suggests a new session, with a fixed block titled "Handoff prompt": a short paste-ready prompt naming the next-step Asana ticket, telling the next session to start by listing in chat every check or decision waiting on the user per `HANDOFF.md`, then start working immediately, pick the next ticket itself and not wait for "continue", and giving scratch paths. Not after one small task mid-session, on mid-task status messages, short replies or answers to questions. Reason: the user lost the prompt cache to idle twice on 2026-11-24 because the rule only fired on a "suggestion" and was forgotten.
-- After each committed task the orchestrator refreshes `.claude/HANDOFF.md` (a one-line update of `State` and `Next step` is enough), so the Handoff prompt matches it.
-- The user does not read the MD files, including `HANDOFF.md`. Every paste-ready prompt tells the next session to start by listing in chat every check or decision waiting on the user (from `HANDOFF.md` "Open questions"), with exact steps.
-- Anything the user must do is stated in chat, not only in a file.
+- After each committed task the orchestrator refreshes `.claude/HANDOFF.md` (a one-line update of `State` and `Next step` is enough).
+- The user does not read the MD files, including `HANDOFF.md`: anything the user must know or do is stated in chat, not only in a file.
 
-## Keep working (decided 2026-11-24)
-- The orchestrator never ends a turn with text alone while work remains: a status message without a tool call stops the session, and the user had to type "continue" repeatedly.
-- After a subagent notification or a pushed commit, the same turn makes the next tool call: next agent, commit, or the next eligible Asana ticket (HARNESS.md 'Choosing work').
-- A turn may end only when (a) a subagent is still running and nothing else can be done (one brief line), or (b) a stop condition holds: no eligible ticket, spawn budget (8 to 10 runs) reached, context at about 150k at a task boundary, or the user said stop.
-- At a stop: retrospective, `HANDOFF.md` refresh, commit, Handoff prompt block. Never give a Handoff prompt after one small task mid-session.
+## Keep working (decided 2026-11-24, scope narrowed 2026-12-03)
+- The orchestrator never ends a turn with text alone while approved work remains: a status message without a tool call stops the session, and the user had to type "continue" repeatedly.
+- After a subagent notification or a pushed commit, the same turn makes the next tool call: next agent, commit, or the next approved item.
+- A turn may end only when (a) a subagent is still running and nothing else can be done (one brief line), (b) the orchestrator needs the user's approval or answer, or (c) a stop condition holds: the approved items are done, spawn budget (8 to 10 runs) reached, context at about 150k at a task boundary, or the user said stop.
+- Once the approved list is done, never pick another ticket on your own: that is a stop.
+- At a stop: retrospective, `HANDOFF.md` refresh, commit, closing message (Chat rules).
 
 ## Session retrospective (decided 2026-11-24)
-Before every handoff the orchestrator runs a retrospective, reports it in chat (short, with numbers) and records the `Retro` line in `HANDOFF.md`. It covers:
+Before every handoff the orchestrator runs a retrospective and records it in the `Retro` line of `HANDOFF.md`; it is not reported in chat (user, 2026-12-03). It covers:
 1. Timing: wall-clock per task and per subagent run (task-notification `duration_ms`), rounds per task, longest runs, time spent waiting on the build lock or the one-build-at-a-time rule.
 2. Why slow: bug hunts, edge-case chasing, repeated fix rounds, oversized briefs, redundant QA or rebuilds, premature opus use.
 3. For each cause: can it be optimized, and should it be (cost against benefit)? Propose a rule or brief change.
@@ -103,6 +106,7 @@ Before every handoff the orchestrator runs a retrospective, reports it in chat (
 - `docs-keeper` applies proposals that change harness rules without asking only if they weaken no safety rule and no quality gate. Anything else goes to the user as a one-line question.
 
 ## Chat rules
+- The last message of a session is short (user, 2026-12-03): only what the user must know or do (checks with exact steps, questions, failures, skipped or unverified things), then "Next session: type /start". No summary of what was done and no prompt to paste.
 - The numbered test list for the user goes in the LAST message of the turn (a list posted before the final tool call was missed).
 - After opening a window for the user, end the turn at once and do not poll it.
 - Every question to the user is written out in full in chat. Never re-list a check the user already passed.
