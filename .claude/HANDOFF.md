@@ -1,36 +1,26 @@
 # Session handoff
 
-Written 2026-12-03 (session 54 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator. Subagents Sonnet, planning run Opus: cpp-dev x1, planner x1, designer x1, reviewer x1, qa-verifier x1, docs-keeper x2, release-manager x1 (resumes not counted).
-- Spawn count this session: 8. Main context at the last measurement: about 147k tokens.
+Written 2026-12-03 (session 55 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator, all subagents Sonnet: cpp-dev x2, reviewer x1, qa-verifier x1, release-manager x2, docs-keeper x1.
+- Spawn count this session: 7. Main context at the last measurement: about 156k tokens.
 
 ## Checks waiting on the user
-1. Optional, in game: next time you use an index in Lua, take the `#` number from the Model Editor for `SetUnitAnimationByIndex` and confirm the matching animation plays. Not checked by the agent (no game launches).
+1. Approve or correct the protected-build window screenshots (gate 2): `designs/proposals/protected-build/prototype/` (`b1`, `b4`, `b8`, `b10`, `b1-short`, `-dark` and `-light`).
+2. Optional: open your map with placed units and animated doodads and confirm they look right and still select on click (b8965713; click selection not tested).
 
-Passed or decided, do not relist: build policy rules added (user "sure, go ahead", 2026-11-29); the user typically does not build, the AI does (2026-11-29), so no build steps for the user; extra effect files are not found by file name (answered 2026-11-29); model import window (gate 2), texture question = A, import defaults, effect pack defaults (all 2026-11-29 or earlier); VS Code project Test Map real run (ticket closed); capture-only QA runs may use a copy of the app; preview views GIF comparison; Test Map message box mockups; WarMash keeps running after HiveWE closes; Test Map starts WarMash (Lua copy); Model Browser folder picker; Storm R2 effects by eye; preview views gates 1 and 2; model import gate 1 (layout A, textures come along; our own format later); Test Map `.exe` only; hover text; VFX Sandbox (recent files, dragging a bar moves "Remove at", target middle and caster 500 west); less Opus adopted; Magos check dropped; Asana column order.
+Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (they will do it when next working on the map; do not relist).
 
-Deferred by the user (do not relist): Asset Manager bulk-delete test, old-save script spot-check, former checks 6 to 15 of session 38, every Warcraft III load check until WarMash testing is done (includes: imported emitter and attachment child models show in 3.0.1), and the World Editor save that shows which type byte it writes for item Equipment/Tag and unit Occlusion.
+Passed or decided, and earlier deferrals: see this file at 55eabdbe. Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Animation index in the Model Editor plus keeping file animation order on MDX/MDL save: SHIPPED ef3d40e3, pushed, deployed. Review REJECT then APPROVE, QA PASS (949/949). CI run 47187822477 was still running at handoff: check it. CI of 28bb55a9 (run 47176486195) passed. Not checked: Edit MDL write path in the app, index order in game.
-- Ticket 1221126841967568: only the index part is done; texture paths, sequence manager, material editor, calculate extents are not started. Back in the roadmap column.
-- Protected WarMash build 1220968666340981: plan `.claude/plans/protected_build_plan.md` and mockups `designs/proposals/protected-build/` approved (gate 1), committed. No implementation approved. Next step there is gate 2 (Qt prototype). Nothing can open the output yet (WarMash Protection 3 and release key missing); WarMash slice 11 verifier open.
-- Ticket 1220746915086260 looks already fixed (`save_restoring_state`), per the planner: verify and close.
-- "Next up" is empty.
-- Model-split quality guard: this was the 6th counted task (1 review rejection, a real defect; 0 QA failures). The five-task total is not yet judged: compare the `Retro` lines in this file's git history.
-- VFX Sandbox stage 1 shipped 63a72b0d (CI run 46283117125 passed). VFX Sandbox is now LAST in the roadmap column; its stages and stash wait.
-- `designs/current/`: no `designer` baseline run yet for the Model Editor with Import to Map, preview views and pack tabs or rows (one `designer` run).
-- Check `git fetch` and the build lock before building (other sessions run on this machine). An old `HOLD` file from 2026-11-17 sits in another project's scratchpad and does not apply.
-- No VFX session was open at the end: tell one (when one is listed) that stage 1 shipped (63a72b0d) and that tint, opacity and speed follow WarMash (no effect on particles).
-- VS Code project Test Map leftovers 1220985301974662, model import leftovers 1220987330965047 and 1220987361786713 (all Backlog).
-- Preview views 1220963821078869 closed; leftovers 1220971180496128. Not verified: HD, WarMash itself.
-- VFX session was asked about the kunai effect's red-orange puff (session 48); no answer recorded.
-- VFX Sandbox 1220917410779541: source ONLY in the local git stash "vfx-sandbox gate-2 prototype" (do not drop it). Expect merge work in `main.cpp`, `hivewe.cpp`, `hivewe.h`, theme, CMake and `model_editor` files (session 51 changed several of them again); its `--qa-open-dialog vfx-sandbox` name still has to go into the ui-capture README. The "model-browser gate-2 prototype" stash is obsolete.
-- NCOW fix from session 35 still uncommitted in the user's own repos on purpose (`SasukeHebi.lua` sound path).
-- Untracked `qa-*.png` and `map-protector-flat-*.png` in `designs/current/`, `designs/references/`, `designs/proposals/*/prototype/` and stray `512684032` stay uncommitted on purpose.
+- Map view layer rules 1220965197328565: SHIPPED b8965713, pushed, deployed, closed. Review APPROVE, QA PASS (954/954). Follow-up 1221152123256081 (AMD/Intel flipbooks, not tested there). CI run for b8965713: check it. CI of ef3d40e3 (47187822477) passed.
+- Ticket 1220746915086260 verified fixed and closed (code read only).
+- Protected build 1220968666340981: Qt prototype of the build window done, UNCOMMITTED in the working tree on purpose until the user approves: `src/menus/warmash_build_dialog.{h,cpp}` (untracked), `data/themes/Flat.qss.in`, `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, and `designs/proposals/protected-build/prototype/*.png`. Do not discard. `ctest` 954/954 by cpp-dev; no review or QA yet. Nothing in the UI opens it (hook `--qa-open-dialog warmash-build-b1|b4|b8|b10|b1-short`; add the names to the ui-capture README at commit). Differences from mockups: greyed ok icons and a blue radio dot when disabled; backup checkbox does not grey its fields yet.
+- Two scratch-copy incidents rule: a copied exe needs `platforms\qwindows.dll` before any launch (7e83e96c; a QA run showed an error box on the user's screen on 2026-12-03).
+- Other open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
-Proposal for the next session plan; start nothing without the user's OK. WarMash integration and Storm VFX first (roadmap column order): protected build 1220968666340981, step "Qt prototype" (gate 2); or map view layer rules 1220965197328565; or the next part of 1221126841967568 (feature requests). VFX Sandbox comes last.
+Proposal for the next session plan; start nothing without the user's OK. Protected build 1220968666340981: after the screenshots are approved, QA and commit the prototype, then plan steps 1 and 2 (detection/refusal, client logic). Otherwise the next roadmap ticket (1220936645897527 image loading leftovers is next in column order).
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
@@ -82,8 +72,8 @@ Orchestrator (2026-11-25): backups cover the files Save can change and never blo
 Orchestrator (2026-11-24): an unreadable trigger or script file refuses the map; new object ids are exactly 4 ASCII letters or digits; unsafe MPQ entry names are refused; `--resave` exit 5 means objects were dropped (exit 3 wins).
 
 ## Retro
-Session 54: 8 spawns, one change shipped plus one plan and mockups. Subagent minutes (tokens): cpp-dev about 25 over three runs (166k); planner Opus 6.5 (224k); designer 3.6 (129k); reviewer 0.8 (99k); QA 29 over two runs (149k); docs and release about 3 (40k to 72k each). Rounds: 1 rejection, 0 QA failures. Slow point: cpp-dev flagged the sequence-order concern and the orchestrator ran QA anyway, costing a second clean-build QA round; rule added to HARNESS.md (no step removed). Kept: planning, designing and building two items in parallel.
-Previous session 53: 5 spawns, build crash fix shipped, 0 rejections; slow point was one denied command.
+Session 55: 7 spawns, 1 change shipped, 1 prototype, 1 ticket closed; 0 rejections, 0 QA failures. Minutes (tokens): cpp-dev 19 (301k) and 17 (210k), reviewer 2 (156k), QA 14 (247k), docs and release under 1 each. Slow or wrong: QA launched a copied exe before its plugin folder (error box on the user's screen); README rule extended, no step removed. Model-split guard: 7th counted task, 1 rejection and 0 QA failures in total. Kept: review and QA in parallel.
+Previous session 54: 8 spawns, 1 rejection, 0 QA failures.
 
 ## Scratch
 All may vanish. Session 54: scratchpad folder 064285953770 under the user temp claude/s directory (QA logs and captures; nothing needed). Session 53: `C:\Users\mauri\AppData\Local\Temp\claude\s\104028949517\scratchpad` (build and QA logs; nothing needed). Session 52: `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a\f186ff2f-0747-44ed-927f-8ca44df3d675\scratchpad` (`vfx_stage1_spec.md`, `old_app\` = build c3fbdf8d, `qa\` = crash dumps and logs). Session 51: `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a\b9d3eac8-902a-4ec3-9a4b-c98b06eb4e81\scratchpad` (`wmpack2_spec.md`, `b2tools\`, `c1tools\`, `dtools\`, `qa\`). Session 50: `...\c5377b42-c6a4-4432-a6a7-ef7332720deb\scratchpad` (`import2_spec.md`, `qa2\`). Session 49: `...\d4de8c4b-d67d-4b8b-a494-08ced0c40305\scratchpad` (`b5\scripts\qa-import.ps1`). Earlier, under `C:\Users\mauri\AppData\Local\Temp\claude\11cf287c6d13d22a`: `76b34cfd-066c-47b8-88e0-1a052b3562cf\scratchpad` (`r4\wmpack_ref.py`, `r4\real.jsonl`, `tm\tmrun.ps1`), `d6918d91-0260-46ae-b7be-1e207f645b9e\scratchpad\qa-mb\stock-models` (SD stock models), `bff5ffb1-69f2-4028-a16e-c8d3be39a1a3\scratchpad` (`r2_note.md`, `r3\stock-hd`), `c2da2c4f-fdbc-4824-8512-571bf1879b9b\scratchpad` (`repro\NCOW_Spell_Dev.w3x`, `stock`).
