@@ -64,7 +64,7 @@ Qt Widgets + docking (`ads::CDockManager`). Respect `.ui` layout files.
 
 - A program that prints without pause: QProcess's own pipes on Windows buffer it without bound, also when drained from another thread. Use `ForwardedChannels` plus your own pipe.
 - Qt adds `CREATE_NO_WINDOW` only when HiveWE has no console: set it yourself.
-- An inheritable pipe handle created on one thread leaks into other threads' `CreateProcess` calls (follow-up: Asana 1220970633044765).
+- Pipe handles and starting programs: see "Starting external programs" in `hivewe-core.md`.
 - Never start a user-chosen `.bat` or `.cmd` with user or map paths: Qt quotes only arguments containing spaces or tabs and `cmd.exe` ignores backslash escapes, so metacharacters run commands. Test Map's other-program launch accepts only `.exe` (`test_launch::is_exe_program`); keep that.
 - A file check on an offline UNC path blocks for about 21 s: mind which thread checks user-entered paths.
 

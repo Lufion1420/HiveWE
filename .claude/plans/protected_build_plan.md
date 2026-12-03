@@ -2,9 +2,9 @@
 
 Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 1220968779397723). Track: Risky (passwords, external process, file replacement). Scope of the planning run: plan and designer input only, no code.
 
-## Status (2026-12-03)
+## Status (2026-12-04)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. The other implementation steps are not started. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. The other implementation steps are not started. Asana 1220968666340981.
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -76,7 +76,7 @@ The only command-line argument is `--stdin-args` (P:383, P:449). stdin: line 1 =
 - HiveWE never stores them (no QSettings, no file, no log, no QA log, no message text, no crash text), clears the fields after every run and when the dialog closes, keeps them in memory only until written to the pipe, then zeroes its UTF-8 buffer (`SecureZeroMemory`; QString copies cannot be wiped: best effort, documented).
 - HiveWE checks before starting: not empty, no CR, LF or NUL, at most 1024 UTF-8 bytes, no lone surrogate (else the packer gives `password_empty` / `password_encoding`, P:455-458). Repeat fields compared in HiveWE first (the packer checks again, `password_mismatch`). NFC normalisation is the packer's job (P:345): HiveWE sends the text as typed.
 - The child gets no `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS` from HiveWE's environment: a user-set `-XX:+HeapDumpOnOutOfMemoryError` would write the passwords to disk, and the packer cannot prevent it (packer plan line 292).
-- The stdin pipe must not leak to other processes HiveWE starts at the same time: today an inheritable pipe handle created on one thread leaks into other threads' `CreateProcess` calls (`hivewe-qt-ui.md`, Asana 1220970633044765). A leaked read end of the password pipe lets another program read the passwords. The runner must pass handles through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` (STARTUPINFOEX) or hold one process-wide lock around every handle-inheriting start in HiveWE. Blocker for the runner slice, not for detection.
+- The stdin pipe must not leak to other processes HiveWE starts at the same time: see "Starting external programs" in `hivewe-core.md` (Asana 1220970633044765). A leaked read end of the password pipe lets another program read the passwords. Handled in step 3.
 - Wrong password costs one PBKDF2 run (about 165 ms, P:350): no retry delay needed; the dialog stays open with the field marked and all password fields emptied.
 
 ### 1.6 Developer key and project id files
@@ -119,7 +119,7 @@ The table is the state before step 1 (commit 478433f1), which added the refusal 
 | G5 | No way to ask the packer whether it holds a release key, except running `pack`. | No | HiveWE handles `no_release_key` with a clear message. Ask WarMash for a `--version --json` field (for example `releaseKeyLine`, null when none). |
 | G6 | Qt as a caller, kill of the launcher by `QProcess::kill`/`TerminateProcess` from Qt, paths over 260 characters, UNC: untested (P:396). | No | HiveWE QA measures them (acceptance R5 to R9). |
 | G7 | The spec status line (P:3) still says no packer command uses the library. | No | WarMash docs fix; tell the WarMash session. |
-| G8 | Inheritable pipe handles leak between HiveWE threads (Asana 1220970633044765). | Runner slice (passwords) | Handle list or a process-wide start lock (1.5). |
+| G8 | Inheritable pipe handles leak between HiveWE threads (Asana 1220970633044765). | Runner slice (passwords) | Done in step 3 (1.5). |
 | G9 | `project-init` stdout is not specified. | No | Ignore its stdout; success is exit 0 and the file existing. |
 | G10 | Packer follow-ups that touch HiveWE: no lock file for concurrent runs; killed `keygen` can leave a 0-byte or complete key with a nonzero exit (packer plan line 152). | No | One run at a time in HiveWE; never kill `keygen`; after a failed keygen, tell the user if a file now exists at the path. |
 | G11 | Output extension: `.wmmap` appears only in the engine table (P:538) and test vectors; nothing for mods. | No | HiveWE builds maps only, writes `.wmmap`. |
@@ -239,7 +239,9 @@ Acceptance:
 6. Paths: output inside the map folder (also different case, `..`, trailing dot form), backup = target, target = key file refused; project file name for `D:\a\NCOW.w3x\` is `D:\a\NCOW.w3x.wmproject.json`.
 7. Staging filter: `.git\`, `.vscode\`, `x.hivewe-tmp` left out; `sub\.keep` kept (only root dot entries); `*.wmdevkey`, `*.wmbak` or `*.wmmap` anywhere refuses.
 
-### Step 3 (Opus): process runner
+### Step 3 (Opus): process runner (shipped 2026-12-04, 1d7bb9ca)
+The core is the Qt-free `src/base/wmprotect_process.ixx`; `src/menus/wmprotect_process.{h,cpp}` is only the GUI-thread wrapper (the brief below put the runner there).
+
 Brief: `src/menus/wmprotect_process.{h,cpp}` (pattern `test_launch_process.cpp`): starts `wmprotect.exe --stdin-args` with three own pipes (stdin write end kept by HiveWE, stdout and stderr read ends), `CREATE_NO_WINDOW`, `STARTUPINFOEX` + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` so only these handles are inherited (G8), environment copy without `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`; a Job object with kill-on-close so HiveWE's exit ends the packer; writes the argument line and password lines (LF, UTF-8, no BOM) on the program thread, closes stdin, zeroes the buffer; reads stdout/stderr continuously with caps, delivers progress and the end (exit code, error, warnings, tail) to the UI thread; `cancel()` kills the process, waits for it, then deletes `<target>.wmprotect-*.tmp` and `<backup>.wmprotect-*.tmp` (exact pattern, only those two folders); one run at a time app-wide (a second start returns "busy"). Test double: extend `--qa-test-stub` (`main.cpp:82`) or a tiny stub exe that records its stdin and arguments to a file and prints scripted lines and exit codes.
 Acceptance:
 1. With the stub: argument line and password lines arrive byte-exact (Cyrillic, emoji paths; password with spaces and `"`); stdin closed after the last line; only `--stdin-args` on the command line.
@@ -264,6 +266,12 @@ Acceptance:
 3. The staging folder holds no root dot entries and no `*.hivewe-tmp`; a `.wmdevkey` in the map folder refuses before saving.
 4. Startup test map, New Map without folder, project map (per D1) refused before any save.
 5. A modal box from `Map::save` (Lua syntax) still leaves the build refused cleanly.
+
+Notes from step 3:
+- The `context` of `on_thread_of` must outlive the Run and destroy it on its own thread. `on_thread_of` has no test or caller yet.
+- Open minor, fix in this step: in `remove_temp_files`, a file already gone spins the full 2 s and is listed in `temp_files_left`. Count a file that no longer exists as removed and retry only sharing or access errors.
+- Not verified: the real packer's JVM process model, and a real app quit during a run (no test).
+- The lock around the game launch in `play_test` is verified by reading only.
 
 Notes from step 2:
 - UNC output, backup and key paths are allowed: keep their disk checks off the UI thread.

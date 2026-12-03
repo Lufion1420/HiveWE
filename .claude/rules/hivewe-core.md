@@ -30,6 +30,11 @@ HiveWE is a C++23 Warcraft III World Editor replacement (`.ixx` modules + Qt `.c
 - Editor windows must not write widget content back or normalise data unless the user edited it, or maps show as unsaved.
 - A dialog that must normalise map data on open does it through `Map::apply_as_unchanged`, never `remember_saved_state` (that also clears pending edits and resets the kept-script warning baseline).
 
+## Starting external programs
+
+- Every start of an external program must hold `test_launch::process_start_mutex()`. A handle list (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) does not stop another thread's `CreateProcess` call from inheriting an inheritable pipe handle.
+- A job's `ActiveProcesses` reaches 0 before Windows closes a killed process's handles: deleting a file it held needs a short retry.
+
 ## Project Test Map (VS Code)
 
 - For a map in a VS Code (`warcraft.json`) project, HiveWE runs the installed WarMash extension: `node main.js run --project= --warmash= --java-home=`. Every exit code other than 0 and 2 is a failed run.

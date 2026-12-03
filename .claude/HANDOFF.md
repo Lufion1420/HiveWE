@@ -1,29 +1,32 @@
 # Session handoff
 
-Written 2026-12-03 (session 57 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator; subagents Sonnet, first review of each step on Opus: cpp-dev x2, reviewer x2, qa-verifier x2, release-manager x2, docs-keeper x1.
-- Spawn count this session: 9. Main context at the last measurement: about 136k tokens.
+Written 2026-12-04 (session 58 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator; cpp-dev and reviewer on Opus; qa-verifier, release-manager, docs-keeper on Sonnet.
+- Spawn count this session: 5 (plus resumes). Main context at the last measurement: 124k tokens (the script's session id is the transcript folder id, not the scratchpad parent).
 
 ## Checks waiting on the user
-1. Optional (about 1 minute): copy `testsixtures\wmpack\encrypted_flag.wmpack` to the Desktop, rename it `test.wmmap`, then in the deployed HiveWE use Open Map (MPQ), choose the "Protected WarMash files" filter and pick it. Expected: a warning appears and the open map stays open. (The native dialog filter cannot be driven offscreen.)
+None. (The protected-file refusal warning passed, user 2026-12-04.)
 
 Passed: unit selection in the deployed build (user, 2026-12-03). Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Protected build 1220968666340981: plan steps 1 (478433f1, refusal on open) and 2 (ff7c21bb, Qt-free `wmprotect` client, not called by the app) committed, pushed, deployed. Review APPROVE, QA PASS, ctest 977/977. Real packer never run. Leftovers are in the ticket comment; later-step notes are in the plan.
-- CI: 47207217273 and 47211759753 passed. Check the run for ff7c21bb.
+- Protected build 1220968666340981: steps 1 (478433f1), 2 (ff7c21bb) and 3 (1d7bb9ca, process runner, not wired into the UI) shipped and deployed; mockups (step 4) and Qt prototype (step 5) were approved earlier. Review APPROVE, QA PASS, ctest 996/996. Real packer never run. Step 6 notes are in the plan.
+- CI: check the run for 1d7bb9ca (the later docs push uses [skip ci]).
 - Invisible effect doodads 1221153570007035: cause found, no fix; plan in the ticket comment.
+- `QDesktopServices::openUrl` in `src/model_editor` takes no process-start lock; whether it inherits handles needs verification.
 - Older open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Protected build 1220968666340981, plan step 3 (process runner, `cpp-dev` on Opus). Give agents the plan path; do not read the plan in the main session.
-2. Optional: draw particle emitters on the map view, 1221153570007035 (offered twice, not approved; about 320k tokens). Not in parallel with 1220963821845299.
+1. Protected build 1220968666340981, plan step 6 (build flow; Sonnet, Opus review). Large: consider splitting logic and dialog wiring. Give agents the plan path.
+2. Optional: draw particle emitters on the map view, 1221153570007035 (about 320k tokens; offered, not approved). Not in parallel with 1220963821845299.
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-12-04, session 58): approved protected build step 3 only; refusal warning check passed.
+Orchestrator (2026-12-04, user may overrule): the minor "already-gone temp file waits 2 s" is filed under step 6, not fixed.
 User (2026-12-03, session 57): approved protected build steps 1 and 2 only.
 Orchestrator (2026-12-03, user may overrule): the approved backup refusal text mentions Restore although Restore arrives in step 8; HiveWE will refuse to overwrite an existing target or backup that is not a protected WarMash file.
 User (2026-12-03, session 56): approved proposal items prototype commit, protected build steps 1 and 2, and the invisible-effects investigation.
@@ -76,9 +79,8 @@ Orchestrator (2026-11-25): backups cover the files Save can change and never blo
 Orchestrator (2026-11-24): an unreadable trigger or script file refuses the map; new object ids are exactly 4 ASCII letters or digits; unsafe MPQ entry names are refused; `--resave` exit 5 means objects were dropped (exit 3 wins).
 
 ## Retro
-Session 57: 9 spawns, 2 steps shipped, 0 review rejections, 0 QA failures, 1 small fix round (an approved review's finding). Minutes: cpp-dev 19 and 15 + 5 (195k, 226k), review 1.3 and 2 (90k, 99k), QA 1.7, 4 and 2.7 (117k, 106k). Longest: implementation; no build-lock waits. Cause of the one extra round: the step 2 brief did not ask that the build never overwrite a user's ordinary file; ask that in first-round briefs for anything that writes to user-chosen paths. Kept: build reuse in QA, reading no plan sections beyond headings.
-Previous session 56: 6 spawns, 0 rejections, 1 QA failure.
+Session 58: 5 spawns, 1 step shipped, 0 review rejections, 0 QA failures, 1 fix round (an approved review's minors). Minutes: cpp-dev 23 + 14 (224k, 251k), review 3 + 0.4 (95k, 108k), QA 8 + 4. Longest: implementation. Cause of the fix round: dropped events after destroy and child-process cleanup were not in the first brief; for a new async wrapper ask up front for "nothing delivered after destroy" and "the child's child". Kept: QA build reuse (both rounds). A shell command with a stray `cat >` waited on stdin for 120 s: write scripts with the Write tool.
+Previous session 57: 9 spawns, 2 steps, 0 rejections.
 
 ## Scratch
-Session 57 (may vanish, nothing needed): C:/Users/mauri/AppData/Local/Temp/claude/s/650243173041/scratchpad.
-Older scratch paths: this file at 55eabdbe.
+Session 58: nothing needed. Older scratch paths: this file at 55eabdbe.
