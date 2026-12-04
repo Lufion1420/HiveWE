@@ -29,6 +29,8 @@ paths:
 
 - `Hierarchy::open_file` can return another format than the requested extension (a `filealiases.json` target gets a `.dds` retry, `.blp`/`.tga` targets only): image decoders choose by content (`blp::has_blp1_magic`), never by `path.extension()`.
 - An undecodable image gives a placeholder and one log line in `Texture` and `GroundTexture`; `PathingTexture` returns an error. `ResourceManager::load` turns a loader throw into an error result and many callers use `.value()`, so check every caller before making any loader stricter.
+- Decode images through `decode_image` (`src/resources/texture.ixx`). The one other `SOIL_load*` call, in `GPUTexture`, is guarded by `image_header_is_safe`: add no direct calls. SOIL picks its decoder from the bytes.
+- `stbi_info` is not equivalent to the stb decoder: for a BMP it gives the signed stored height, and the DDS decoder reports `req_comp` as the channel count where `stbi_info` would not.
 - The linked SOIL2 library has no `SOIL_free_image_data` (declared in the header, link error): free SOIL buffers with `std::free`, BLP buffers with `delete[]`.
 - `tjDecompress2` returns -1 for harmless warnings too: tell them from fatal errors with `tjGetErrorCode` (a warning on cut-short input still counts as failed). With a target width and height and pitch 0 it never writes past w*h*4.
 

@@ -9,6 +9,7 @@ import BLP;
 import Timer;
 import Utilities;
 import ModelTextureSource;
+import Texture;
 import no_init_allocator;
 import <soil2/SOIL2.h>;
 import <glad/glad.h>;
@@ -130,6 +131,13 @@ export class GPUTexture : public Resource {
 			delete[] data;
 		} else {
 			ScopedTimer t(profile_parse_ns); // SOIL does both decode and upload internally
+			if (!image_header_is_safe(reader.buffer, true)) {
+				return false;
+			}
+			// SOIL's direct DDS upload reads tightly packed rows but leaves the default 4 byte row alignment.
+			GLint unpack_alignment = 4;
+			glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack_alignment);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			id = SOIL_load_OGL_texture_from_memory(
 				reader.buffer.data(),
 				static_cast<int>(reader.buffer.size()),
@@ -137,6 +145,7 @@ export class GPUTexture : public Resource {
 				SOIL_LOAD_AUTO,
 				SOIL_FLAG_DDS_LOAD_DIRECT | SOIL_FLAG_SRGB_COLOR_SPACE
 			);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, unpack_alignment);
 			if (id == 0) {
 				return false;
 			}

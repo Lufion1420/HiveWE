@@ -4,7 +4,7 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-04)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring). Step 7 shipped 2026-12-04 (7a 09f750a7, 7b ffb11f4f), tested with the stub packer only. Steps 8 and 9 remain. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring). Step 7 shipped 2026-12-04 (7a 09f750a7, 7b ffb11f4f), tested with the stub packer only. Step 8 shipped 2026-12-04 (6f6b1e60), tested with the stub packer only. Step 9 is open. Asana 1220968666340981.
 
 Minor leftovers from step 7:
 - No "waiting" text while Build waits up to 30 s for another packer run.
@@ -294,7 +294,7 @@ Added to step 7 after step 6 (2026-12-04):
 6. Not shown yet: the mockups' green "ok" lines (packer version, project id, key fingerprint) and the newer-interface frame B3b. wmprotect Browse, New Key and Create Project Id are inert.
 7. Missing tests: the "first outcome stands" guard and `temp_unchecked`. The QA hook's Lua-syntax check may pass for the wrong reason on a non-UTF-8 code page (`qputenv` `TMP` with an emoji path; check the details for "syntax").
 
-### Step 8 (Sonnet): restore
+### Step 8 (Sonnet): restore (shipped 2026-12-04, 6f6b1e60)
 Brief: File > Restore Source Backup; refusal box O2 "Restore..." button; `inspect --json` to confirm kind `source` before asking for a password (if the packer is not set, say so); confirmation; target folder empty or new (check before start; packer checks again); run `restore`; offer to open the folder (normal `load_map` path, through `confirm_map_replacement`).
 Acceptance:
 1. Stub: kind `map` refused before the password; `wrong_password`, `output_not_empty`, `auth_failed` give their texts; success offers Open.

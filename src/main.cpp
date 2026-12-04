@@ -191,6 +191,8 @@ int main(int argc, char* argv[]) {
 				"                       The texture goes into a temporary folder, nothing is written to the map folder. Never saves. Exit code 0 only when all pass.\n"
 				"  --qa-doodad-undo-check  Needs --qa-offscreen and --palette doodads (--qa-script-out <file> optional): adds three doodads in memory, checks delete, undo, redo,\n"
 				"                       undo again and cut with undo through the doodad brush, writes PASS/FAIL lines and quits. Never saves. Exit code 0 only when all pass.\n"
+				"  --qa-heightmap-check  Needs --qa-offscreen (--qa-script-out <file> optional): imports grey, RGB, unreadable and wrong sized heightmaps from a\n"
+				"                       temporary folder without the file dialog, writes PASS/FAIL lines and quits. Never saves. Exit code 0 only when all pass.\n"
 				"  --qa-merge-export-check <out folder>  Needs --qa-offscreen (--qa-merge-map <map folder> and --qa-script-out <file> optional): copies the map\n"
 				"                       (default data/test map) into <out folder>, loads the copy, selects two doodads of one model and one of another\n"
 				"                       (placing stock ones in memory when the map has none),\n"
@@ -310,6 +312,13 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			HiveWE::qa_tileset_clipboard_check = true;
+		} else if (arguments[i] == "--qa-heightmap-check") {
+			// The hook changes the loaded map's heights in memory, so it must never run in a window the user works in.
+			if (!arguments.contains("--qa-offscreen")) {
+				std::println(stderr, "--qa-heightmap-check needs --qa-offscreen. See HiveWE --help.");
+				return 2;
+			}
+			HiveWE::qa_heightmap_check = true;
 		} else if (arguments[i] == "--qa-refusal-checks") {
 			if (!arguments.contains("--qa-offscreen")) {
 				std::println(stderr, "--qa-refusal-checks needs --qa-offscreen. See HiveWE --help.");
@@ -613,6 +622,7 @@ int main(int argc, char* argv[]) {
 	w.run_qa_change_tileset();
 	w.run_qa_tileset_clipboard_check();
 	w.run_qa_doodad_undo_check();
+	w.run_qa_heightmap_check();
 	w.run_qa_merge_export_check();
 	w.run_qa_refusal_checks();
 	w.run_qa_object_new_check();

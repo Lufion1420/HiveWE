@@ -26,7 +26,8 @@ import Globals;
 import Map;
 import ModificationTables;
 import Imports;
-import <soil2/SOIL2.h>;
+import Texture;
+import Utilities;
 import MapGlobal;
 import WorldUndoManager;
 import Triggers;
@@ -63,6 +64,7 @@ import "trigger_editor.h";
 #include <QGuiApplication>
 #include <QComboBox>
 #include <QFile>
+#include <QImage>
 #include <QScrollBar>
 #include <QTextStream>
 #include <QScreen>
@@ -1977,14 +1979,30 @@ void HiveWE::import_heightmap() {
 		return;
 	}
 
-	int width;
-	int height;
-	int channels;
-	uint8_t* image_data = SOIL_load_image(file_name.toStdString().c_str(), &width, &height, &channels, SOIL_LOAD_AUTO);
+	QString error_title;
+	QString error_text;
+	if (!apply_heightmap(file_name, error_title, error_text)) {
+		QMessageBox::warning(this, error_title, error_text);
+	}
+}
+
+bool HiveWE::apply_heightmap(const QString& file_name, QString& error_title, QString& error_text) {
+	int width = 0;
+	int height = 0;
+	int channels = 0;
+	std::vector<uint8_t> image_data;
+	// Read here rather than by SOIL, which cannot open a path outside the system code page.
+	auto reader = read_file(std::filesystem::path(file_name.toStdWString()));
+	if (!reader || !decode_image(*reader, width, height, channels, image_data)) {
+		error_title = "Heightmap";
+		error_text = "The image could not be read.";
+		return false;
+	}
 
 	if (width != map->terrain.width || height != map->terrain.height) {
-		QMessageBox::warning(this, "Incorrect Image Size", QString("Image Size: %1x%2 does not match terrain size: %3x%4").arg(QString::number(width), QString::number(height), QString::number(map->terrain.width), QString::number(map->terrain.height)));
-		return;
+		error_title = "Incorrect Image Size";
+		error_text = QString("Image Size: %1x%2 does not match terrain size: %3x%4").arg(QString::number(width), QString::number(height), QString::number(map->terrain.width), QString::number(map->terrain.height));
+		return false;
 	}
 
 	for (int j = 0; j < height; j++) {
@@ -1994,7 +2012,7 @@ void HiveWE::import_heightmap() {
 	}
 
 	map->terrain.update_ground_heights({ 0, 0, width, height });
-	delete image_data;
+	return true;
 }
 
 namespace {
@@ -3349,6 +3367,102 @@ void HiveWE::run_qa_doodad_undo_check() {
 		check(doodads.size() == before && none_present(added) && brush.selections.empty(), "cut: the doodads are gone and the selection is empty");
 		undo_or_redo(true);
 		check(doodads.size() == before + 3 && all_present(added), "cut, undo: the three doodads are back with the same ids, positions and creation numbers");
+
+		finish();
+	});
+}
+
+void HiveWE::run_qa_heightmap_check() {
+	if (!qa_offscreen || !qa_heightmap_check) {
+		return;
+	}
+
+	// From the event loop, like the other hooks, so QApplication::exit works.
+	QTimer::singleShot(0, this, [this]() {
+		QStringList lines;
+		bool all_passed = true;
+		const auto check = [&](const bool passed, const QString& text) {
+			lines << (passed ? "PASS " : "FAIL ") + text;
+			all_passed = all_passed && passed;
+		};
+		const auto finish = [&]() {
+			for (const QString& line : lines) {
+				std::println("{}", line.toStdString());
+			}
+			if (!qa_script_out.isEmpty()) {
+				QFile file(qa_script_out);
+				if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+					file.write(lines.join(QChar('\n')).toUtf8() + "\nDONE\n");
+				}
+			}
+			QApplication::exit(all_passed ? 0 : 1);
+		};
+
+		const int width = map->terrain.width;
+		const int height = map->terrain.height;
+		QTemporaryDir temp;
+		// A folder name outside the system code page.
+		const QString folder = temp.filePath(QString::fromUtf8("h\xC3\xB6he-\xE9\xAB\x98"));
+		if (!temp.isValid() || !QDir().mkpath(folder)) {
+			check(false, "no temporary folder");
+			return finish();
+		}
+		ui->widget->makeCurrent();
+
+		// The red value at image pixel (x, y), different per case. The image's top row is the terrain's last row.
+		const auto value_at = [](const int x, const int y, const int seed) {
+			return (x * 3 + y * 7 + seed) % 256;
+		};
+		const auto write_image = [&](const QString& name, const int image_width, const int image_height, const bool grey, const int seed) {
+			QImage image(image_width, image_height, grey ? QImage::Format_Grayscale8 : QImage::Format_RGB888);
+			for (int y = 0; y < image_height; y++) {
+				uchar* row = image.scanLine(y);
+				for (int x = 0; x < image_width; x++) {
+					const int value = value_at(x, y, seed);
+					if (grey) {
+						row[x] = static_cast<uchar>(value);
+					} else {
+						row[x * 3] = static_cast<uchar>(value);
+						row[x * 3 + 1] = static_cast<uchar>(255 - value);
+						row[x * 3 + 2] = 17;
+					}
+				}
+			}
+			const QString path = folder + "/" + name;
+			check(image.save(path), "wrote " + name);
+			return path;
+		};
+		const auto heights_match = [&](const int seed) {
+			for (int j = 0; j < height; j++) {
+				for (int i = 0; i < width; i++) {
+					const float expected = (value_at(i, height - 1 - j, seed) - 128.f) / 8.f;
+					if (map->terrain.corner_height[map->terrain.ci(i, j)] != expected) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+
+		QString title;
+		QString text;
+		const QString grey = write_image("grey.png", width, height, true, 11);
+		check(apply_heightmap(grey, title, text) && heights_match(11), "grey heightmap on a non-ASCII path sets every corner height");
+		const QString rgb = write_image("rgb.png", width, height, false, 90);
+		check(apply_heightmap(rgb, title, text) && heights_match(90), "RGB heightmap sets every corner height from the red channel");
+
+		const QString broken = folder + "/broken.png";
+		QFile broken_file(broken);
+		check(broken_file.open(QIODevice::WriteOnly) && broken_file.write("not an image") > 0, "wrote broken.png");
+		broken_file.close();
+		check(!apply_heightmap(broken, title, text) && text == "The image could not be read." && heights_match(90),
+			"unreadable file: refused with its message, terrain unchanged");
+		check(!apply_heightmap(folder + "/missing.png", title, text) && heights_match(90), "missing file: refused, terrain unchanged");
+
+		const QString wrong = write_image("wrong.png", width + 1, height, true, 5);
+		// Called first: the message below reads `text`.
+		const bool applied = apply_heightmap(wrong, title, text);
+		check(!applied && title == "Incorrect Image Size" && heights_match(90), "wrong size: refused, terrain unchanged (" + text + ")");
 
 		finish();
 	});

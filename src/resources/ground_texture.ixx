@@ -51,11 +51,13 @@ export class GroundTexture : public Resource {
 		int channels = 0;
 		std::vector<uint8_t> pixels;
 
-		// Many callers take .value(), so an undecodable file gets a placeholder, like a missing one. The tile upload below reads
-		// width >= height and 3 or 4 channels, so anything else gets the placeholder too.
-		if (!decode_image(reader, width, height, channels, pixels) || width < height || (channels != 3 && channels != 4)) {
+		// Many callers take .value(), so an undecodable file gets a placeholder, like a missing one. So do a grey image and one too
+		// small or narrow for the tile upload below.
+		int file_channels = 0;
+		if (!decode_image(reader, width, height, channels, pixels, &file_channels) || file_channels < 3
+			|| !ground_atlas_size_ok(width, height)) {
 			std::println("Could not decode ground texture {}, using a placeholder", new_path.string());
-			placeholder_image(width, height, channels, pixels);
+			ground_placeholder_image(width, height, channels, pixels);
 		}
 		const uint8_t* data = pixels.data();
 
@@ -63,11 +65,10 @@ export class GroundTexture : public Resource {
 		extended = (width == height * 2);
 		int lods = log2(tile_size) + 1;
 
-		const int format = channels == 3 ? GL_RGB : GL_RGBA;
-		const int bit_format = channels == 3 ? GL_RGB8 : GL_RGBA8;
+		const int format = GL_RGBA; // decode_image always gives RGBA
 
 		glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &id);
-		glTextureStorage3D(id, lods, bit_format, tile_size, tile_size, extended ? 32 : 16);
+		glTextureStorage3D(id, lods, GL_RGBA8, tile_size, tile_size, extended ? 32 : 16);
 		glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 		glTextureParameteri(id, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 		glTextureParameteri(id, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);

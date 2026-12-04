@@ -106,6 +106,10 @@ public:
 	/// checks delete, undo, redo, undo and cut with undo through DoodadBrush and writes PASS/FAIL lines. Never saves. Exit code 0 only when all pass.
 	static inline bool qa_doodad_undo_check = false;
 	void run_qa_doodad_undo_check();
+	/// Set by --qa-heightmap-check (needs --qa-offscreen; --qa-script-out <file> optional): runs the heightmap import behind the file dialog on images
+	/// it writes into a temporary folder and compares the terrain heights. Never saves. Writes PASS/FAIL lines. Exit code 0 only when all pass.
+	static inline bool qa_heightmap_check = false;
+	void run_qa_heightmap_check();
 	/// Set by --qa-merge-export-check <out folder> (needs --qa-offscreen; --qa-merge-map <map folder> and --qa-script-out <file> optional): copies the
 	/// map (default data/test map) into the out folder, loads the copy, selects two doodads of one model and one of another and runs the Doodad palette's
 	/// Merge Selection export (DoodadPalette::export_merged_selection) into the out folder, re-reads the .mdx and compares it with the source models.
@@ -279,6 +283,8 @@ private:
 
 	void switch_warcraft();
 	void import_heightmap();
+	/// The heightmap import behind the file dialog. False, with the terrain unchanged, gives the warning to show.
+	bool apply_heightmap(const QString& file_name, QString& error_title, QString& error_text);
 	void export_object_data_binary();
 	void export_object_data_text();
 	void import_object_data_binary();

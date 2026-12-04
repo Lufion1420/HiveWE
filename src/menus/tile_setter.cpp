@@ -30,7 +30,6 @@ import TilesetChange;
 import BLP;
 import BinaryReader;
 import Utilities;
-import <soil2/SOIL2.h>;
 import <glm/glm.hpp>;
 
 namespace {
@@ -53,40 +52,17 @@ namespace {
 			return std::unexpected(reader.error());
 		}
 
-		int width = 0;
-		int height = 0;
+		DecodedImage image;
 		int channels = 0;
-		std::vector<std::uint8_t> pixels;
-		// A file named Tile.BLP is still a BLP.
-		if (texture_extension_of(path) == "blp") {
-			std::uint8_t* data = blp::load(*reader, width, height, channels);
-			if (!data) {
-				return std::unexpected("Not a valid BLP texture.");
-			}
-			pixels.assign(data, data + static_cast<std::size_t>(width) * height * channels);
-			delete[] data;
-		} else {
-			std::uint8_t* data = SOIL_load_image_from_memory(
-				reader->buffer.data(), static_cast<int>(reader->buffer.size()), &width, &height, &channels, SOIL_LOAD_AUTO
-			);
-			if (!data) {
-				return std::unexpected("The image could not be read.");
-			}
-			pixels.assign(data, data + static_cast<std::size_t>(width) * height * channels);
-			std::free(data); // stb_image allocates with malloc
+		int file_channels = 0;
+		// A file named Tile.BLP is still a BLP. The file is copied into the map under this extension, so the content must match it.
+		const bool blp_name = texture_extension_of(path) == "blp";
+		if (blp_name != blp::has_blp1_magic(*reader)
+			|| !decode_image(*reader, image.width, image.height, channels, image.rgba, &file_channels)) {
+			return std::unexpected(blp_name ? "Not a valid BLP texture." : "The image could not be read.");
 		}
-		if (width <= 0 || height <= 0 || (channels != 3 && channels != 4)) {
+		if (file_channels < 3) {
 			return std::unexpected("Unsupported image format.");
-		}
-
-		DecodedImage image { width, height, {} };
-		if (channels == 4) {
-			image.rgba = std::move(pixels);
-		} else {
-			image.rgba.reserve(static_cast<std::size_t>(width) * height * 4);
-			for (std::size_t i = 0; i + 2 < pixels.size(); i += 3) {
-				image.rgba.insert(image.rgba.end(), { pixels[i], pixels[i + 1], pixels[i + 2], 255 });
-			}
 		}
 		return image;
 	}
