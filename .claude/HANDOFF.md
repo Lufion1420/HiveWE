@@ -11,8 +11,8 @@ Passed: Tools menu "Build Protected WarMash Map..." entry (user, 2026-12-04). Ea
 
 ## State
 - Map effects 1220963821845299: step 3 shipped (cdb3c649, pushed, deployed; review APPROVE, QA PASS, ctest 1043/1043). Map view warning dropped by the user. Ticket completed and in Done.
-- Protected build 1220968666340981 (in "Next up"): step 8 (restore) approved. Only the Qt prototype is done and it is UNCOMMITTED: `src/menus/warmash_restore_dialog.{h,cpp}` (new), `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, `src/menus/test_launch_dialogs.cpp`, and the `restore-*.png` files. cpp-dev ran build and ctest 1043/1043; not reviewed or QA'd. The user APPROVED the screenshots (gate 2) on 2026-12-04, including the listed differences from the mockup. The deployed app is cdb3c649 without it.
-- CI: check the run for cdb3c649.
+- Protected build 1220968666340981 (back in the roadmap column): step 8 (restore) approved. Only the Qt prototype is done and it is UNCOMMITTED: `src/menus/warmash_restore_dialog.{h,cpp}` (new), `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, `src/menus/test_launch_dialogs.cpp`, and the `restore-*.png` files. cpp-dev ran build and ctest 1043/1043; not reviewed or QA'd. The user APPROVED the screenshots (gate 2) on 2026-12-04, including the listed differences from the mockup. The deployed app is cdb3c649 without it.
+- CI: cdb3c649 passed.
 - Older open items: see this file at 55eabdbe.
 
 ## Next step
