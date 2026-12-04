@@ -1,0 +1,357 @@
+export module WmProtectSetup;
+
+import std;
+import TestLaunch;
+import WmProtectBuild;
+import WmProtectClient;
+import WmProtectProcess;
+
+namespace fs = std::filesystem;
+
+/// What has to be there before a protected build (.claude/plans/protected_build_plan.md step 7), without Qt: the packer and its version,
+/// the project file, the developer key. The calls that look at the disk or wait for the packer block, so they are for a worker thread.
+/// Nothing but `--version --json` is ever run on a program that has not answered that with interface 1.
+
+export namespace wmprotect {
+	inline constexpr std::chrono::milliseconds version_timeout = std::chrono::seconds(10);
+	inline constexpr std::chrono::milliseconds fingerprint_timeout = std::chrono::seconds(10);
+	inline constexpr std::chrono::milliseconds project_init_timeout = std::chrono::seconds(30);
+
+	struct PackerCheck {
+		bool usable = false;
+		/// The program names a higher interface number than HiveWE supports.
+		bool too_new = false;
+		/// "wmprotect 0.0.0, interface 1", or why the program cannot be used.
+		std::wstring text;
+	};
+
+	struct KeyFingerprint {
+		/// Empty when it could not be told.
+		std::wstring fingerprint;
+		std::wstring error;
+		/// The packer says the file is no usable developer key.
+		bool bad_key = false;
+	};
+
+	struct KeygenResult {
+		bool created = false;
+		/// Empty also for a created key whose fingerprint the packer did not print.
+		std::wstring fingerprint;
+		/// Why no key was created.
+		std::wstring text;
+	};
+} // namespace wmprotect
+
+namespace wmprotect_setup_detail {
+	using namespace wmprotect;
+
+	/// Runs a command without passwords to its end on this thread. Waits while another run of HiveWE is going on. Empty when `cancel` was
+	/// set (the packer is then ended); the error is the text of a refused start.
+	std::optional<std::expected<RunResult, std::wstring>> run_to_end(const RunRequest& request, const std::atomic<bool>& cancel) {
+		constexpr auto step = std::chrono::milliseconds(20);
+		while (!cancel) {
+			RunResult result;
+			RunEvents events;
+			// Called on the run's thread before wait_for returns true.
+			events.ended = [&result](const RunResult& end) { result = end; };
+			// Declared after `result`, so destroyed first.
+			auto started = start(request, {}, std::move(events));
+			if (!started) {
+				if (started.error().reason != Refusal::busy) {
+					return std::unexpected(refusal_text(started.error()));
+				}
+				std::this_thread::sleep_for(step);
+				continue;
+			}
+			while (!(*started)->wait_for(step)) {
+				if (cancel) {
+					return std::nullopt;
+				}
+			}
+			return result;
+		}
+		return std::nullopt;
+	}
+
+	/// Tells one state of a file from another. Empty when the file cannot be looked at.
+	std::optional<std::pair<fs::file_time_type, std::uintmax_t>> stamp(const fs::path& path) {
+		std::error_code ec;
+		const auto time = fs::last_write_time(path, ec);
+		if (ec) {
+			return std::nullopt;
+		}
+		const auto size = fs::file_size(path, ec);
+		if (ec) {
+			return std::nullopt;
+		}
+		return std::pair(time, size);
+	}
+
+	struct Cache {
+		std::mutex mutex;
+		std::map<std::wstring, std::pair<fs::file_time_type, PackerCheck>> versions;
+	};
+
+	Cache& cache() {
+		static Cache value;
+		return value;
+	}
+
+	bool ends_with_ignoring_case(const std::wstring_view text, const std::wstring_view lower_end) {
+		return text.size() >= lower_end.size()
+			&& std::ranges::equal(text.substr(text.size() - lower_end.size()), lower_end, [](const wchar_t c, const wchar_t expected) {
+				   return (c >= L'A' && c <= L'Z' ? c - L'A' + L'a' : c) == expected;
+			   });
+	}
+} // namespace wmprotect_setup_detail
+
+export namespace wmprotect {
+	/// Asks the program for its version. The answer is remembered per path and modification time; a timeout or a program that did not
+	/// start is asked again next time. Empty when `cancel` was set.
+	std::optional<PackerCheck>
+	check_packer_version(const fs::path& packer, const std::atomic<bool>& cancel, const std::chrono::milliseconds timeout = version_timeout) {
+		namespace detail = wmprotect_setup_detail;
+		if (const auto problem = check_packer(packer)) {
+			return PackerCheck { .text = build_refusal_text({ .reason = RefusalReason::packer, .packer = *problem }) };
+		}
+		std::error_code ec;
+		const fs::file_time_type time = fs::last_write_time(packer, ec);
+		const bool stamped = !ec;
+		if (stamped) {
+			const std::lock_guard lock(detail::cache().mutex);
+			const auto known = detail::cache().versions.find(packer.native());
+			if (known != detail::cache().versions.end() && known->second.first == time) {
+				return known->second.second;
+			}
+		}
+
+		const auto run = detail::run_to_end(version_request(packer, timeout), cancel);
+		if (!run) {
+			return std::nullopt;
+		}
+		if (!*run) {
+			return PackerCheck { .text = run->error() };
+		}
+		const RunResult& result = **run;
+		if (result.timed_out) {
+			const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(timeout).count();
+			return PackerCheck { .text = std::format(L"wmprotect did not answer within {} seconds.", seconds) };
+		}
+		if (result.start_failure != StartFailure::none || result.end.outcome == Outcome::did_not_start || result.cancelled) {
+			return PackerCheck { .text = result.end.text };
+		}
+
+		PackerCheck answer { .text = version_error_text({}) };
+		if (result.end.outcome == Outcome::success && !result.output_cut) {
+			if (const auto version = parse_version(result.output)) {
+				std::wstring shown = version->packer_version;
+				std::erase_if(shown, [](const wchar_t c) { return c < 0x20 || c == 0x7F; });
+				answer = { .usable = true, .text = std::format(L"wmprotect {}, interface {}", shown, supported_interface) };
+			} else {
+				answer = { .too_new = version.error().problem == VersionProblem::too_new, .text = version_error_text(version.error()) };
+			}
+		}
+		if (stamped) {
+			const std::lock_guard lock(detail::cache().mutex);
+			detail::cache().versions[packer.native()] = { time, answer };
+		}
+		return answer;
+	}
+
+	/// The packer image of the WarMash folder that "Test with: Another program" runs, when it is there.
+	std::optional<fs::path> find_warmash_packer(const test_launch::Program& settings) {
+		const auto warmash = test_launch::recognise_warmash(settings);
+		return warmash ? find_packer_in(warmash->warmash_folder) : std::nullopt;
+	}
+
+	/// The fingerprint of a developer key file. Empty when `cancel` was set.
+	std::optional<KeyFingerprint> ask_fingerprint(const fs::path& packer, const fs::path& key_file, const std::atomic<bool>& cancel) {
+		namespace detail = wmprotect_setup_detail;
+		std::error_code ec;
+		if (!is_usable_path(key_file) || !fs::is_regular_file(key_file, ec)) {
+			return KeyFingerprint { .error = L"The key file was not found." };
+		}
+		const auto version = check_packer_version(packer, cancel);
+		if (!version) {
+			return std::nullopt;
+		}
+		if (!version->usable) {
+			return KeyFingerprint { .error = version->text };
+		}
+		const auto run = detail::run_to_end(
+			[&]() {
+				RunRequest request = fingerprint_request(packer, key_file);
+				request.timeout = fingerprint_timeout;
+				return request;
+			}(),
+			cancel
+		);
+		if (!run) {
+			return std::nullopt;
+		}
+		if (!*run) {
+			return KeyFingerprint { .error = run->error() };
+		}
+		const RunResult& result = **run;
+		if (result.end.outcome != Outcome::success) {
+			return KeyFingerprint { .error = result.end.text, .bad_key = result.error && result.error->code == "bad_key_file" };
+		}
+		if (const auto fingerprint = result.output_cut ? std::nullopt : parse_fingerprint(result.output)) {
+			return KeyFingerprint { .fingerprint = *fingerprint };
+		}
+		return KeyFingerprint { .error = L"wmprotect did not tell the fingerprint." };
+	}
+
+	/// For display. Empty when the file is missing, too large or not a project file.
+	std::optional<std::wstring> read_project_id(const fs::path& project_file) {
+		std::error_code ec;
+		if (!fs::is_regular_file(project_file, ec)) {
+			return std::nullopt;
+		}
+		std::ifstream file(project_file, std::ios::binary);
+		// One byte more than allowed tells a file that is too large.
+		std::string content(max_project_file_bytes + 1, '\0');
+		file.read(content.data(), static_cast<std::streamsize>(content.size()));
+		if (!file.is_open() || file.bad()) {
+			return std::nullopt;
+		}
+		content.resize(static_cast<std::size_t>(file.gcount()));
+		return parse_project_id(content);
+	}
+
+	/// Lets the packer create the project file. A file that is there already stays and counts as success: the caller reads it. The error
+	/// is the text for the user.
+	std::expected<void, std::wstring> create_project_file(const fs::path& packer, const fs::path& project_file) {
+		namespace detail = wmprotect_setup_detail;
+		if (!is_usable_path(project_file) || !detail::ends_with_ignoring_case(project_file.native(), L".wmproject.json")) {
+			return std::unexpected(L"The project file needs a full path with names Windows can use.");
+		}
+		std::error_code ec;
+		if (fs::is_regular_file(project_file, ec)) {
+			return {};
+		}
+		const std::atomic<bool> never { false };
+		const PackerCheck version = *check_packer_version(packer, never);
+		if (!version.usable) {
+			return std::unexpected(version.text);
+		}
+		RunRequest request = project_init_request(packer, project_file);
+		request.timeout = project_init_timeout;
+		const auto run = *detail::run_to_end(request, never);
+		if (!run) {
+			return std::unexpected(run.error());
+		}
+		const bool there = fs::is_regular_file(project_file, ec);
+		// Someone else, for example the VS Code extension, can have made it in the meantime.
+		const bool existed = run->start_failure == StartFailure::output_exists || (run->error && run->error->code == "output_exists");
+		if (there && (existed || run->end.outcome == Outcome::success)) {
+			return {};
+		}
+		if (run->end.outcome == Outcome::success) {
+			return std::unexpected(L"wmprotect did not create the project file.");
+		}
+		return std::unexpected(run->end.text);
+	}
+
+	/// What is wrong with the key file name or the display name, without looking at the disk. Empty when both can be used.
+	std::wstring key_file_problem(const fs::path& key_file) {
+		if (!is_usable_path(key_file)) {
+			return L"The key file needs a full path with names Windows can use.";
+		}
+		const std::wstring name = key_file.filename().native();
+		if (name.size() <= 9 || !wmprotect_setup_detail::ends_with_ignoring_case(name, L".wmdevkey")) {
+			return L"The key file name must end in .wmdevkey.";
+		}
+		return {};
+	}
+
+	std::wstring display_name_problem(const std::wstring_view name) {
+		const auto problem = check_display_name(name);
+		if (!problem) {
+			return {};
+		}
+		return problem == NameProblem::too_long ? L"The name is longer than 64 bytes."
+												: L"The name holds a character that cannot be used.";
+	}
+
+	/// What the disk and the packer say before a key is made: the packer is usable, the file does not exist and is outside the map folder
+	/// (`map_folder` may be empty). Makes the folders of the key file. Empty when `keygen` may start, or when `cancel` was set.
+	std::wstring prepare_keygen(const fs::path& packer, const fs::path& key_file, const fs::path& map_folder, const std::atomic<bool>& cancel) {
+		if (std::wstring problem = key_file_problem(key_file); !problem.empty()) {
+			return problem;
+		}
+		const auto version = check_packer_version(packer, cancel);
+		if (!version) {
+			return {};
+		}
+		if (!version->usable) {
+			return version->text;
+		}
+		if (!map_folder.empty()) {
+			const Containment where = containment(map_folder, key_file);
+			if (where != Containment::outside) {
+				return where == Containment::inside ? L"The key file cannot be inside the map folder."
+													: L"HiveWE cannot check where the key file is.";
+			}
+		}
+		std::error_code ec;
+		if (fs::symlink_status(key_file, ec).type() != fs::file_type::not_found) {
+			return L"The file already exists. Choose another name.";
+		}
+		fs::create_directories(key_file.parent_path(), ec);
+		if (ec) {
+			return L"The folder of the key file could not be made.";
+		}
+		return {};
+	}
+
+	/// What a finished `keygen` means. Looks whether a failed run left a file.
+	KeygenResult keygen_result(const RunResult& run, const fs::path& key_file) {
+		KeygenResult result;
+		if (run.start_failure == StartFailure::none && run.end.outcome == Outcome::success) {
+			result.created = true;
+			if (const auto fingerprint = run.output_cut ? std::nullopt : parse_fingerprint(run.output)) {
+				result.fingerprint = *fingerprint;
+			}
+			return result;
+		}
+		result.text = run.end.text;
+		std::error_code ec;
+		// A file that was there before the start is not this run's.
+		if (run.start_failure == StartFailure::none && !(run.error && run.error->code == "output_exists")
+			&& fs::symlink_status(key_file, ec).type() != fs::file_type::not_found) {
+			result.text += L" A file now exists at that path. It may be empty or incomplete: do not use it before you have checked it, "
+						   L"and delete it if you do not need it.";
+		}
+		return result;
+	}
+
+	/// Starts `keygen`, which HiveWE never ends: the run is held by a thread of its own until it is over, whatever happens to the caller.
+	/// `ended` is called once, on the run's thread, so it must not use anything that may be gone by then. Looks at no disk, so it is safe
+	/// on the GUI thread, and takes the passwords as views without copying them. The error is the text for the user.
+	std::expected<void, std::wstring> start_keygen(
+		const fs::path& packer, const fs::path& key_file, const std::wstring_view display_name, const std::wstring_view password,
+		const std::wstring_view repeat, std::function<void(const KeygenResult&)> ended
+	) {
+		if (std::wstring problem = key_file_problem(key_file); !problem.empty()) {
+			return std::unexpected(std::move(problem));
+		}
+		if (std::wstring problem = display_name_problem(display_name); !problem.empty()) {
+			return std::unexpected(std::move(problem));
+		}
+		if (password != repeat) {
+			return std::unexpected(L"The passwords are not the same.");
+		}
+		RunEvents events;
+		events.ended = [key_file, ended = std::move(ended)](const RunResult& run) { ended(keygen_result(run, key_file)); };
+		const std::array<std::wstring_view, 2> passwords { password, repeat };
+		auto started = start(keygen_request(packer, key_file, display_name), passwords, std::move(events));
+		if (!started) {
+			return std::unexpected(refusal_text(started.error()));
+		}
+		std::thread([run = std::move(*started)]() {
+			while (!run->wait_for(std::chrono::seconds(1))) {}
+		}).detach();
+		return {};
+	}
+} // namespace wmprotect

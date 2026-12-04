@@ -1,0 +1,13 @@
+/* Map view warnings. Chrome values equal data/themes/Flat.tokens (dark default, #light picks light).
+   The --warn-* values sit on the 3D view, not on window chrome, so they are the SAME in every theme. */
+@font-face { font-family: "Inter"; font-weight: 400; src: url("../../../data/fonts/Inter-Regular.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("../../../data/fonts/Inter-SemiBold.ttf"); }
+:root {
+  --font-family: "Inter", "Segoe UI", sans-serif;
+  --color-window: #2b2d30; --color-border: #393b40; --color-text: #dfe1e5; --color-text-muted: #9da0a8; --color-warn: #e0a030;
+  --warn-bg: rgba(16, 18, 22, 0.86);
+  --warn-border: #6b5a22;
+  --warn-text: #ffd54a;
+  --warn-hover: rgba(255, 255, 255, 0.14);
+}
+:root[data-theme="light"] { --color-window: #f2f3f5; --color-border: #d1d3d9; --color-text: #1e1f22; --color-text-muted: #6c707e; --color-warn: #b87500; }

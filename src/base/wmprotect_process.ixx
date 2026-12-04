@@ -194,6 +194,9 @@ export namespace wmprotect {
 		std::vector<fs::path> new_outputs;
 		/// Zero: no time limit.
 		std::chrono::milliseconds timeout { 0 };
+		/// Neither HiveWE's exit nor the destruction of the Run ends the packer (the destructor then waits for it): only cancel() and the
+		/// timeout do. For `keygen`: a killed one can leave an empty or complete key file behind (plan G10).
+		bool outlives_hivewe = false;
 	};
 
 	RunRequest version_request(const fs::path& packer, const std::chrono::milliseconds timeout) {
@@ -224,6 +227,7 @@ export namespace wmprotect {
 			.arguments = keygen_arguments(key_file, display_name),
 			.password_count = 2,
 			.new_outputs = { key_file },
+			.outlives_hivewe = true,
 		};
 	}
 
@@ -566,7 +570,8 @@ namespace wmprotect_process_detail {
 		Handle job(CreateJobObjectW(nullptr, nullptr));
 		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
 		// Kill on close: when HiveWE ends, Windows closes the handle and ends the packer. No crash dialog for a packer that crashes.
-		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+		limits.BasicLimitInformation.LimitFlags =
+			JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | (request.outlives_hivewe ? 0 : JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
 		if (!job.get() || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
 			return fail(StartFailure::cannot_contain, L"wmprotect could not be started: " + system_error_text(GetLastError()));
 		}
@@ -641,7 +646,7 @@ namespace wmprotect_process_detail {
 		}
 		{
 			const std::lock_guard lock(state.mutex);
-			if (state.cancel_requested || state.abandoned) {
+			if (state.cancel_requested || (state.abandoned && !request.outlives_hivewe)) {
 				TerminateJobObject(job.get(), wmprotect::killed_exit_code);
 			}
 			state.job = job.release();
@@ -731,7 +736,8 @@ namespace wmprotect_process_detail {
 		}
 		result.exit_code = static_cast<int>(exit_code);
 		result.timed_out = timed_out;
-		result.cancelled = !timed_out && (abandoned || (cancel_requested && exit_code == wmprotect::killed_exit_code));
+		result.cancelled = !timed_out
+			&& ((abandoned && !request.outlives_hivewe) || (cancel_requested && exit_code == wmprotect::killed_exit_code));
 		result.stdin_incomplete = !stdin_complete;
 		result.error = errors.error();
 		result.warnings = errors.warnings();

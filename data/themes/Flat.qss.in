@@ -1139,6 +1139,11 @@ QDialog#warmashBuild QLabel[strongLabel="true"] {
 	font-weight: @{font-weight-strong};
 }
 
+QLabel#warmashNewKeyFingerprint {
+	font-size: 16px;
+	font-weight: @{font-weight-strong};
+}
+
 /* The hint rule above would keep them grey while the form is disabled. */
 QDialog#warmashBuild QLabel[hintLabel="true"]:disabled {
 	color: @{color-text-disabled};

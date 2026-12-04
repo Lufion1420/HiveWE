@@ -1,0 +1,25 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font: 12px var(--font-family); color: var(--color-text); overflow: hidden; position: relative; }
+.abs { position: absolute; }
+/* Real capture (125 % scale, 8 px black resize border cropped), shown in logical px. */
+.window { position: relative; width: 1602px; height: 1031px; background: url("../../current/properties-unit-flat-dark.png") -6.4px 0 / 1614.4px 1037.6px no-repeat; }
+[data-theme="light"] .window { background-image: url("../../current/properties-unit-flat-light.png"); }
+.viewport { position: absolute; left: 308px; top: 95px; width: 986px; height: 913px; }
+
+/* MapWarnings: QFrame child of the GLWidget, QVBoxLayout, 8 px from the left and bottom edge. */
+.warnings { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); background: var(--warn-bg);
+  border: 1px solid var(--warn-border); border-radius: 3px; padding: 3px 4px 3px 8px; display: flex; align-items: flex-start; }
+.lines { min-width: 0; }
+.line { min-height: 20px; display: flex; align-items: center; color: var(--warn-text); line-height: 16px; white-space: nowrap; }
+.line img { width: 14px; height: 14px; margin-right: 6px; flex: none; }
+.line.more { padding-left: 20px; }
+.line.wrap { white-space: normal; align-items: flex-start; padding: 2px 0; }
+.close { width: 20px; height: 20px; margin-left: 8px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 3px; }
+.close.hover { background: var(--warn-hover); }
+.close img { width: 12px; height: 12px; }
+
+/* As built: QToolTip, F3 debug text, transient notice */
+.tooltip { position: absolute; background: var(--color-window); color: var(--color-text); border: 1px solid var(--color-border); padding: 4px 6px; line-height: 17px; white-space: pre; }
+.debug { position: absolute; font: 12px Consolas, monospace; color: #fff; white-space: pre; line-height: 15px; }
+.notice { position: absolute; background: rgba(20,24,30,0.894); color: #f4f7fa; border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 26px 44px; font: 700 24px "Segoe UI", sans-serif; white-space: nowrap; }
+.tag { position: absolute; background: #101216; color: #fff; padding: 3px 8px; font-size: 12px; white-space: nowrap; }

@@ -6,6 +6,8 @@
 #include "item_drop_editor.h"
 #include "test_launch_dialogs.h"
 #include "warmash_build_dialog.h"
+#include "wmprotect_setup_ui.h"
+#include "warmash_setup_qa.h"
 #include "test_launch_process.h"
 #include "test_program_qa.h"
 #include "theme.h"
@@ -1341,8 +1343,8 @@ WarMashBuildDialog::Context HiveWE::warmash_build_context() {
 	context.shown_folder = own_folder ? display_path(test_launch::map_argument(folder).make_preferred()) : QString();
 	context.startup_map = display_path(startup_map);
 	const QSettings settings;
-	context.packer = settings.value("WarMash/wmprotectPath").toString();
-	context.key_file = settings.value("WarMash/devKeyPath").toString();
+	context.packer = settings.value(wmprotect_setting::packer).toString();
+	context.key_file = settings.value(wmprotect_setting::developer_key).toString();
 	// Nothing of the build window is used here: a dialog of the save runs a nested event loop in which the window can go away.
 	context.save = [this, folder](const QString& target) -> QString {
 		if (!map || !map->loaded || map->filesystem_path != folder) {
@@ -2962,7 +2964,10 @@ void HiveWE::open_qa_dialog() {
 	QWidget* shown = nullptr;
 	const QString& name = qa_open_dialog;
 	if (name == "settings") {
-		shown = new SettingsEditor(this);
+		auto* settings_editor = new SettingsEditor(this);
+		shown = settings_editor;
+		// A capture never runs the program saved as wmprotect.
+		settings_editor->qa_show_packer_sample(true);
 	} else if (name.startsWith("warmash-build-")) {
 		// The mockup states of designs/proposals/protected-build with sample content.
 		auto* dialog = new WarMashBuildDialog(this);
@@ -7618,8 +7623,10 @@ void HiveWE::run_qa_warmash_build_check() {
 			return finish();
 		}
 		write_file(key_file, "key");
-		write_file(project_of(map_folder), "{}");
-		write_file(project_of(kept_folder), "{}");
+		const std::string project_text =
+			R"({"format":"wmproject","version":1,"projectId":"3f2a9c1e5b7d4a0f8e6c2b1a9d7f5e3c","kind":"map"})";
+		write_file(project_of(map_folder), project_text);
+		write_file(project_of(kept_folder), project_text);
 		QSettings().setValue("WarMash/wmprotectPath", text_of(packer));
 		QSettings().setValue("WarMash/devKeyPath", text_of(key_file));
 
@@ -7636,6 +7643,10 @@ void HiveWE::run_qa_warmash_build_check() {
 			write_file(side(L".script"), text);
 		};
 		const auto utf8 = [](const fs::path& path) { return utf8_path(path); };
+		// The window also asks for the version and the key's fingerprint: those runs have scripts of their own.
+		write_file(side(L".commands"), "");
+		write_file(side(L".script.--version"), "out={\"packerVersion\":\"0.0.0\",\"interface\":1}\nexit=0\n");
+		write_file(side(L".script.fingerprint"), "out=ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567\nexit=0\n");
 
 		// --- Driving the window --------------------------------------------------------------------------------------------------------
 		const auto pump = [](const std::function<bool()>& done, const int milliseconds = 20000) {
@@ -7844,7 +7855,7 @@ void HiveWE::run_qa_warmash_build_check() {
 		check(field_texts().contains("No project id yet") && button("warmashBuildCreateProjectId")->isVisibleTo(dialog)
 				  && status_text().contains("Create the project id to build."),
 			  "no project file: " + field_texts());
-		write_file(project_of(map_folder), "{}");
+		write_file(project_of(map_folder), project_text);
 		open_dialog([](WarMashBuildDialog::Context& context) { context.key_file.clear(); });
 		checked();
 		capture("b5", dialog);
@@ -8157,6 +8168,8 @@ void HiveWE::run_qa_warmash_build_check() {
 
 		watcher.stop();
 		close_dialog();
+
+		qa_warmash_setup_checks(this, root, fs::path(qa_warmash_build_check.toStdWString()), qa_script_out, check);
 		finish();
 	});
 }

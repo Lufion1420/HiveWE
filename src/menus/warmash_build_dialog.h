@@ -39,8 +39,8 @@ class ElidedLabel : public QLabel {
 };
 
 /// "Build Protected WarMash Map" (designs/proposals/protected-build, .claude/plans/protected_build_plan.md step 6). The summary and the form
-/// scroll on short screens; the status area and the buttons stay below them. The build itself is `wmprotect::Build`. Browse for wmprotect,
-/// "New Key..." and "Create Project Id" do nothing yet (step 7), and no menu opens the window yet.
+/// scroll on short screens; the status area and the buttons stay below them. The build itself is `wmprotect::Build`; the packer's version, the
+/// project id and the key fingerprint come from WmProtectSetup. No menu opens the window yet.
 class WarMashBuildDialog : public QDialog {
   public:
 	/// What the window builds. Qt and standard types only: this header is included where the build modules cannot be.

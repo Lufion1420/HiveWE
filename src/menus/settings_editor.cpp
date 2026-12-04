@@ -3,14 +3,18 @@
 #include <QSettings>
 #include <QFile>
 #include <QMessageBox>
+#include <QPointer>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTimer>
 
 #include "main_window/theme.h"
 #include "test_launch_dialogs.h"
+#include "wmprotect_setup_ui.h"
 
 import std;
 import TestLaunch;
+import WmProtectSetup;
 
 void setTestArgs(Ui::SettingsEditor &ui) {
 	ui.testArgs->setText(ui.userArgs->text() + " -mapdiff " + QString::fromStdString(std::string("") + char(ui.diff->currentIndex() + '0')) +
@@ -39,6 +43,7 @@ SettingsEditor::SettingsEditor(QWidget* parent)
 		ui.programForm->setVerticalSpacing(8);
 	}
 	setup_program_options();
+	setup_packer_row();
 	QSettings settings;
 	ui.theme->setCurrentText(settings.value("theme", "Dark").toString());
 	ui.comments->setChecked(settings.value("comments", "True").toString() != "False");
@@ -64,6 +69,8 @@ SettingsEditor::SettingsEditor(QWidget* parent)
 	ui.testProgramFolder->setText(settings.value(test_launch::setting::folder).toString());
 	ui.testProgramFolder->setCursorPosition(0);
 	update_program_states();
+	packer->setText(settings.value(wmprotect_setting::packer).toString());
+	packer->setCursorPosition(0);
 
 	connect(ui.userArgs, &QLineEdit::textChanged, [&]() { setTestArgs(ui); });
 	connect(ui.diff, &QComboBox::currentTextChanged, [&]() { setTestArgs(ui); });
@@ -165,9 +172,151 @@ void SettingsEditor::setup_program_options() {
 			ui.testProgramArguments->moveCursor(QTextCursor::End);
 			ui.testProgramFolder->setText(fields.folder);
 			ui.testProgramFolder->setCursorPosition(0);
+			if (packer->text().isEmpty()) {
+				packer_autofill = true;
+				packer_debounce->start();
+			}
 		});
 		dialog->open();
 	});
+}
+
+void SettingsEditor::setup_packer_row() {
+	int at = ui.testingLayout->indexOf(ui.programOptions) + 1;
+
+	auto* separator = new QFrame(ui.tab_1);
+	separator->setObjectName("testSeparator");
+	separator->setFrameShape(QFrame::HLine);
+	ui.testingLayout->insertWidget(at++, separator);
+
+	auto* row = new QHBoxLayout;
+	auto* name = new QLabel("wmprotect", ui.tab_1);
+	name->setMinimumWidth(ui.testWithLabel->minimumWidth());
+	packer = new QLineEdit(ui.tab_1);
+	packer->setObjectName("wmprotectPath");
+	packer->setPlaceholderText("Path to wmprotect.exe");
+	auto* browse = new QPushButton("Browse...", ui.tab_1);
+	browse->setObjectName("wmprotectBrowse");
+	browse->setAutoDefault(false);
+	browse->setMinimumWidth(88);
+	browse->setProperty("testButton", true);
+	row->addWidget(name);
+	row->addWidget(packer, 1);
+	row->addWidget(browse);
+	ui.testingLayout->insertLayout(at++, row);
+
+	// The state and the hint stand below the field.
+	const int indent = ui.testWithLabel->minimumWidth() + row->spacing();
+	packer_state = new FieldState(packer, true, ui.tab_1);
+	packer_state->setObjectName("wmprotectState");
+	auto* hint = new QLabel("Used by Build Protected WarMash Map and Restore Source Backup.", ui.tab_1);
+	hint->setProperty("hintLabel", true);
+	hint->setWordWrap(true);
+	for (QWidget* widget : std::initializer_list<QWidget*> { packer_state, hint }) {
+		auto* indented = new QHBoxLayout;
+		indented->setContentsMargins(indent, 0, 0, 0);
+		indented->addWidget(widget);
+		ui.testingLayout->insertLayout(at++, indented);
+	}
+
+	packer_gate = std::make_shared<PostGate>();
+	packer_gate->target = this;
+	// Also delays the first check until the fields hold the saved settings.
+	packer_debounce = new QTimer(this);
+	packer_debounce->setSingleShot(true);
+	packer_debounce->setInterval(300);
+	connect(packer_debounce, &QTimer::timeout, this, [this]() { check_packer_row(); });
+	connect(packer, &QLineEdit::textChanged, this, [this]() {
+		// An answer about another path must not stand below the new one.
+		if (packer_cancel) {
+			*packer_cancel = true;
+		}
+		++packer_check;
+		packer_state->set(FieldState::Kind::none);
+		packer_debounce->start();
+	});
+	connect(packer, &QLineEdit::textEdited, this, [this]() { packer_autofill = false; });
+	connect(browse, &QPushButton::clicked, this, [this]() {
+		const QPointer<SettingsEditor> alive(this);
+		const QString picked = test_launch::pick_file(this, "Choose wmprotect.exe", packer->text(), "wmprotect (wmprotect.exe)");
+		if (alive && !picked.isEmpty()) {
+			packer->setText(picked);
+			packer->setCursorPosition(0);
+		}
+	});
+	packer_debounce->start();
+}
+
+void SettingsEditor::check_packer_row() {
+	if (packer_cancel) {
+		*packer_cancel = true;
+	}
+	packer_cancel = std::make_shared<std::atomic<bool>>(false);
+	const int number = ++packer_check;
+	const test_launch::Program program {
+		.program = test_launch::path_from_text(ui.testProgram->text().toStdWString()),
+		.arguments = ui.testProgramArguments->toPlainText().toStdWString(),
+		.folder = {},
+	};
+	// Detached: a network path or a slow program must not hold the window. `this` is used only by the posted task.
+	std::thread([this, number, program, path = test_launch::path_from_text(packer->text().toStdWString()), autofill = packer_autofill,
+				 cancel = packer_cancel, to = packer_gate]() mutable {
+		std::optional<std::filesystem::path> found;
+		std::optional<wmprotect::PackerCheck> answer;
+		try {
+			if (path.empty() && autofill) {
+				found = wmprotect::find_warmash_packer(program);
+				path = found.value_or(path);
+			}
+			answer = wmprotect::check_packer_version(path, *cancel);
+		} catch (const std::exception& e) {
+			std::println("Settings: the wmprotect check failed: {}", e.what());
+			answer = wmprotect::PackerCheck { .text = L"wmprotect could not be checked." };
+		}
+		if (!answer) {
+			return;
+		}
+		to->post([this, number, answer = *answer, found]() {
+			if (number != packer_check) {
+				return;
+			}
+			if (found && packer->text().isEmpty()) {
+				const QSignalBlocker blocker(packer);
+				packer->setText(QString::fromStdWString(found->wstring()));
+				packer->setCursorPosition(0);
+			}
+			packer_state->set(
+				answer.usable ? FieldState::Kind::ok : FieldState::Kind::error,
+				test_launch::shown_message(QString::fromStdWString(answer.text))
+			);
+		});
+	}).detach();
+}
+
+SettingsEditor::~SettingsEditor() {
+	if (packer_cancel) {
+		*packer_cancel = true;
+	}
+	if (packer_gate) {
+		packer_gate->close();
+	}
+}
+
+void SettingsEditor::qa_show_packer_sample(const bool found) {
+	{
+		const QSignalBlocker blocker(packer);
+		packer->setText(found ? "D:\\Games\\WarMash\\wmprotect\\build\\jpackage\\wmprotect\\wmprotect.exe" : "");
+		packer->setCursorPosition(0);
+	}
+	packer_debounce->stop();
+	if (packer_cancel) {
+		*packer_cancel = true;
+	}
+	++packer_check;
+	packer_state->set(
+		found ? FieldState::Kind::ok : FieldState::Kind::error,
+		found ? "wmprotect 0.0.0, interface 1" : "wmprotect not found. Choose wmprotect.exe or set up WarMash first."
+	);
 }
 
 void SettingsEditor::update_program_states() {
@@ -210,6 +359,7 @@ void SettingsEditor::show_testing_tab() {
 
 void SettingsEditor::qa_show_test_state(const QString& state) {
 	show_testing_tab();
+	qa_show_packer_sample(true);
 
 	// The Warcraft III values of the mockup, in place of the user's saved ones.
 	ui.userArgs->clear();
@@ -280,4 +430,5 @@ void SettingsEditor::save() const {
 	settings.setValue(test_launch::setting::program, path(ui.testProgram));
 	settings.setValue(test_launch::setting::arguments, ui.testProgramArguments->toPlainText());
 	settings.setValue(test_launch::setting::folder, path(ui.testProgramFolder));
+	settings.setValue(wmprotect_setting::packer, path(packer));
 }

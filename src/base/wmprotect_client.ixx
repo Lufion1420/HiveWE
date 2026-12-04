@@ -185,9 +185,9 @@ namespace wmprotect_detail {
 	constexpr std::size_t max_json_bytes = 64 * 1024;
 
 	/// The members of a text that is exactly one JSON object, UTF-8 without a byte order mark.
-	std::optional<std::map<std::string, JsonValue>> read_object(const std::string_view text) {
+	std::optional<std::map<std::string, JsonValue>> read_object(const std::string_view text, const std::size_t max_bytes = max_json_bytes) {
 		// The library skips a byte order mark and takes a NUL byte for the end of the text.
-		if (text.size() > max_json_bytes || text.starts_with("\xEF\xBB\xBF") || text.contains('\0')) {
+		if (text.size() > max_bytes || text.starts_with("\xEF\xBB\xBF") || text.contains('\0')) {
 			return std::nullopt;
 		}
 		try {
@@ -809,6 +809,84 @@ export namespace wmprotect {
 		result.is_protected = *is_protected;
 		result.signature_valid = signature_valid.value_or(false);
 		return result;
+	}
+
+	// --- Developer key and project id ----------------------------------------------------------------------------------------------------
+
+	/// The answer of `fingerprint` and `keygen`: 8 groups of 4 base32 characters joined by "-", with or without a line end. Empty for
+	/// anything else.
+	std::optional<std::wstring> parse_fingerprint(std::string_view output) {
+		while (output.ends_with('\n') || output.ends_with('\r')) {
+			output.remove_suffix(1);
+		}
+		if (output.size() != 39) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < output.size(); ++i) {
+			const char c = output[i];
+			if (i % 5 == 4 ? c != '-' : !((c >= 'A' && c <= 'Z') || (c >= '2' && c <= '7'))) {
+				return std::nullopt;
+			}
+		}
+		return std::wstring(output.begin(), output.end());
+	}
+
+	/// The most a project file may hold (spec "Project file").
+	inline constexpr std::size_t max_project_file_bytes = 1024 * 1024;
+
+	/// The project id of the text of a project file, in lower case, for display only: the packer is the validator.
+	std::optional<std::wstring> parse_project_id(const std::string_view content) {
+		const auto members = wmprotect_detail::read_object(content, max_project_file_bytes);
+		if (!members) {
+			return std::nullopt;
+		}
+		const auto format = members->find("format");
+		const auto version = members->find("version");
+		const auto id = members->find("projectId");
+		if (format == members->end() || version == members->end() || id == members->end()) {
+			return std::nullopt;
+		}
+		const auto* format_text = std::get_if<std::string>(&format->second);
+		const auto* version_number = std::get_if<std::uint64_t>(&version->second);
+		const auto* id_text = std::get_if<std::string>(&id->second);
+		if (!format_text || *format_text != "wmproject" || !version_number || *version_number != 1 || !id_text || id_text->size() != 32) {
+			return std::nullopt;
+		}
+		std::wstring result;
+		for (const char c : *id_text) {
+			if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+				return std::nullopt;
+			}
+			result += static_cast<wchar_t>(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c);
+		}
+		return result;
+	}
+
+	/// The packer's limit for a developer display name, in UTF-8 bytes.
+	inline constexpr std::size_t max_display_name_bytes = 64;
+
+	enum class NameProblem { too_long, bad_character };
+
+	/// What keeps a developer display name from being used: more than 64 UTF-8 bytes, a control character, a bidirectional control or a
+	/// lone surrogate (spec "Signature block"). An empty name is allowed.
+	std::optional<NameProblem> check_display_name(const std::wstring_view name) {
+		namespace detail = wmprotect_detail;
+		std::size_t bytes = 0;
+		for (std::size_t at = 0; at < name.size(); ++at) {
+			const wchar_t c = name[at];
+			if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) {
+				return NameProblem::bad_character;
+			}
+			if (detail::is_high_surrogate(c) && at + 1 < name.size() && detail::is_low_surrogate(name[at + 1])) {
+				++at;
+				bytes += 4;
+			} else if (detail::is_high_surrogate(c) || detail::is_low_surrogate(c)) {
+				return NameProblem::bad_character;
+			} else {
+				bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+			}
+		}
+		return bytes > max_display_name_bytes ? std::optional(NameProblem::too_long) : std::nullopt;
 	}
 
 	// --- Where the packer is ------------------------------------------------------------------------------------------------------------

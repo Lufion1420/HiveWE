@@ -21,6 +21,10 @@
 //                      keep stdin as "stdin" does
 //   liststage          write the files of the folder `pack` was given to "<own path>.stage", one relative UTF-8 path per line
 //   holdstage=<name>   "holdchild" for the file <name> in that folder
+//   copy=<from>|<to>   copy a file
+// For the setup checks, which run several commands of the same program: when "<own path>.commands" exists, the argument line is read from
+// stdin first, and "<own path>.script.<command>" (for example ".script.--version"), when there, is run instead of "<own path>.script".
+// "stdin" and "oninspect" still keep the whole stdin, and "<own path>.started.<command>" is appended to for every such run.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -146,7 +150,30 @@ int main() {
 		CloseHandle(file);
 		return 0;
 	}
-	std::ifstream script(self + L".script", std::ios::binary);
+	std::wstring script_path = self + L".script";
+	std::string first_line;
+	if (GetFileAttributesW((self + L".commands").c_str()) != INVALID_FILE_ATTRIBUTES) {
+		const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+		char byte = 0;
+		DWORD read = 0;
+		while (ReadFile(in, &byte, 1, &read, nullptr) && read == 1) {
+			first_line += byte;
+			if (byte == '\n') {
+				break;
+			}
+		}
+		// The line starts with ["<command>".
+		const std::size_t end = first_line.find('"', 2);
+		if (first_line.rfind("[\"", 0) == 0 && end != std::string::npos) {
+			const std::wstring command = from_utf8(first_line.substr(2, end - 2));
+			std::ofstream(self + L".started." + command, std::ios::binary | std::ios::app) << first_line;
+			const std::wstring own = script_path + L"." + command;
+			if (GetFileAttributesW(own.c_str()) != INVALID_FILE_ATTRIBUTES) {
+				script_path = own;
+			}
+		}
+	}
+	std::ifstream script(script_path, std::ios::binary);
 	if (!script) {
 		return 99;
 	}
@@ -177,6 +204,7 @@ int main() {
 		} else if (command == "stdin") {
 			const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
 			std::ofstream file(self + L".stdin", std::ios::binary | std::ios::trunc);
+			file << first_line;
 			char buffer[4096];
 			DWORD read = 0;
 			while (ReadFile(in, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
@@ -220,7 +248,7 @@ int main() {
 			hold_in_child(self, staging_folder(self) + L"\\" + from_utf8(value));
 		} else if (command == "oninspect") {
 			const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-			std::string received;
+			std::string received = first_line;
 			char buffer[4096];
 			DWORD read = 0;
 			while (ReadFile(in, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
@@ -242,6 +270,9 @@ int main() {
 					file << to_utf8(entry->path().lexically_relative(folder).generic_wstring()) << '\n';
 				}
 			}
+		} else if (command == "copy") {
+			const std::size_t bar = value.find('|');
+			CopyFileW(from_utf8(value.substr(0, bar)).c_str(), from_utf8(value.substr(bar + 1)).c_str(), FALSE);
 		} else if (command == "exit") {
 			return std::stoi(value);
 		}

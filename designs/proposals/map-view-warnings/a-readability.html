@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Map view warnings / Bright and dark terrain, narrow view</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="widgets.css"><script src="common.js"></script></head><body>
+<div id="r"></div>
+<script>
+const P = "war3mapImported\\HeroSasuke.mdx";
+const grass = "url(../../current/properties-unit-flat-dark.png) -700px -300px";
+const swatch = (y, name, bg) => `<div class="abs" style="left:0; top:${y}px; width:680px; height:64px; background:${bg}">${block([line(P)])}<div class="tag" style="left:8px; top:4px">${name}</div></div>`;
+const plain = (y, bg) => `<div class="abs" style="left:688px; top:${y}px; width:332px; height:64px; background:${bg}"><div class="abs" style="left:8px; bottom:12px; color:#ffd54a; line-height:16px">${P} has broken bone or skin data.</div><div class="tag" style="left:8px; top:4px">Not proposed: yellow text only</div></div>`;
+const bgs = [["Snow, worst case (flat #ffffff, synthetic)", "#ffffff"], ["Sand (flat #d8c48c, synthetic)", "#d8c48c"], ["Grass (real capture)", grass], ["Night or black (flat #000000, synthetic)", "#000000"]];
+r.innerHTML = bgs.map((b, i) => swatch(i * 72, b[0], b[1]) + plain(i * 72, b[1])).join("")
++ `<div class="abs" style="left:0; top:296px; width:420px; height:130px; background:${grass}"><div class="tag" style="left:8px; top:4px">Narrow map view, 420 px: path shortened, sentence wraps</div>${block([line("war3m…\\HeroSasuke.mdx", "wrap"), more("2 more models have broken bone or skin data.")], "width:404px")}</div>`
++ `<div class="abs" style="left:430px; top:296px; width:590px; height:130px; background:${grass}"><div class="tag" style="left:8px; top:4px">Close button under the mouse</div>${block([line("war3m…\\Toad.mdx")], "", "hover")}</div>`;
+document.body.style.cssText = "width:1020px; height:426px; background:#555";
+</script>
+</body></html>

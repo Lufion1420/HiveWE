@@ -17,17 +17,20 @@
 #include <QRadioButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSettings>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include "test_launch_dialogs.h"
+#include "wmprotect_setup_ui.h"
 #include "main_window/theme.h"
 
 import std;
 import TestLaunch;
 import WmProtectBuild;
 import WmProtectClient;
+import WmProtectSetup;
 
 namespace fs = std::filesystem;
 
@@ -149,41 +152,49 @@ void show_in_explorer_window(const QString& path) {
 	explorer.startDetached();
 }
 
-/// Queues tasks to an object from any thread, and drops them once the object is going away.
-struct Gate {
-	std::mutex mutex;
-	QObject* target = nullptr;
-
-	void post(std::function<void()> task) {
-		const std::lock_guard lock(mutex);
-		if (target) {
-			QMetaObject::invokeMethod(target, std::move(task), Qt::QueuedConnection);
-		}
-	}
-	void close() {
-		const std::lock_guard lock(mutex);
-		target = nullptr;
-	}
-};
-
-/// What the disk says about the fields.
+/// What the disk and the packer say about the fields.
 struct Checked {
 	std::optional<wmprotect::PackerProblem> packer;
+	/// Found in the WarMash folder, when no packer was given.
+	std::optional<fs::path> detected_packer;
+	/// The packer's version answer. Empty while the packer field has a newer value, or without a usable name.
+	std::optional<wmprotect::PackerCheck> version;
 	bool project_exists = false;
+	std::optional<std::wstring> project_id;
 	bool key_exists = false;
+	/// The key field has another value than the one asked about.
+	bool key_stale = false;
+	std::optional<wmprotect::KeyFingerprint> key;
 	std::optional<wmprotect::BuildRefusal> refusal;
 };
 
-/// Looks at the disk, so a network path can block: not for the GUI thread.
-Checked check_fields(const wmprotect::BuildRequest& request, const std::atomic<bool>& cancel) {
+/// Looks at the disk, so a network path can block, and waits for the packer: not for the GUI thread. `warmash` is "Test with: Another
+/// program", where an empty packer is looked for.
+Checked check_fields(wmprotect::BuildRequest request, const test_launch::Program& warmash, const std::atomic<bool>& cancel) {
 	Checked checked;
+	if (request.packer.empty()) {
+		if (const auto found = wmprotect::find_warmash_packer(warmash)) {
+			request.packer = *found;
+			checked.detected_packer = *found;
+		}
+	}
 	checked.packer = wmprotect::check_packer(request.packer);
 	std::error_code ec;
-	if (const auto project = wmprotect::project_file_path(request.map_folder)) {
+	const auto project = wmprotect::project_file_path(request.map_folder);
+	if (project) {
 		checked.project_exists = fs::is_regular_file(*project, ec);
 	}
 	checked.key_exists = !request.key_file.empty() && fs::is_regular_file(request.key_file, ec);
 	checked.refusal = wmprotect::check_build(request, cancel);
+	if (!checked.packer) {
+		checked.version = wmprotect::check_packer_version(request.packer, cancel);
+	}
+	if (checked.project_exists) {
+		checked.project_id = wmprotect::read_project_id(*project);
+	}
+	if (checked.key_exists && checked.version && checked.version->usable) {
+		checked.key = wmprotect::ask_fingerprint(request.packer, request.key_file, cancel);
+	}
 	return checked;
 }
 }
@@ -248,7 +259,7 @@ struct WarMashBuildDialog::Flow {
 
 	WarMashBuildDialog& d;
 	Context context;
-	std::shared_ptr<Gate> gate = std::make_shared<Gate>();
+	std::shared_ptr<PostGate> gate = std::make_shared<PostGate>();
 	QTimer* debounce;
 	std::shared_ptr<std::atomic<bool>> check_cancel;
 	std::uint64_t check_number = 0;
@@ -264,12 +275,22 @@ struct WarMashBuildDialog::Flow {
 	bool built = false;
 	bool key_password_wrong = false;
 	QString built_file;
+	/// "Create Project Id" runs, and why it last failed.
+	bool creating_project = false;
+	QString project_error;
+	test_launch::Program warmash;
 
 	Flow(WarMashBuildDialog& dialog, Context given)
 		: d(dialog),
 		  context(std::move(given)),
 		  debounce(new QTimer(&dialog)) {
 		gate->target = &dialog;
+		const QSettings settings;
+		warmash = {
+			.program = test_launch::path_from_text(settings.value(test_launch::setting::program).toString().toStdWString()),
+			.arguments = settings.value(test_launch::setting::arguments).toString().toStdWString(),
+			.folder = {},
+		};
 		debounce->setSingleShot(true);
 		debounce->setInterval(300);
 		QObject::connect(debounce, &QTimer::timeout, &d, [this]() { check_now(); });
@@ -314,6 +335,7 @@ struct WarMashBuildDialog::Flow {
 			return;
 		}
 		forget_result();
+		project_error.clear();
 		check_pending = true;
 		debounce->start();
 		present();
@@ -329,10 +351,10 @@ struct WarMashBuildDialog::Flow {
 		const std::uint64_t number = ++check_number;
 		// Detached: a network path can block for long, and closing the window must not wait for it. `this` is used only by the posted task,
 		// which the gate drops once the window is going away.
-		std::thread([this, number, asked = request(), cancel = check_cancel, to = gate]() {
+		std::thread([this, number, asked = request(), program = warmash, cancel = check_cancel, to = gate]() {
 			Checked answer;
 			try {
-				answer = check_fields(asked, *cancel);
+				answer = check_fields(asked, program, *cancel);
 			} catch (const std::exception& e) {
 				std::println("Protected build: the checks failed: {}", e.what());
 				answer.refusal = wmprotect::BuildRefusal { .reason = wmprotect::RefusalReason::map_unreadable };
@@ -343,6 +365,13 @@ struct WarMashBuildDialog::Flow {
 				}
 				checked = answer;
 				check_pending = false;
+				if (answer.detected_packer && d.packer->text().isEmpty()) {
+					const QSignalBlocker blocker(d.packer);
+					set_path(d.packer, to_text(*answer.detected_packer));
+				}
+				if (answer.key && !answer.key->fingerprint.empty()) {
+					QSettings().setValue(wmprotect_setting::developer_key, d.key->text());
+				}
 				present();
 			});
 		}).detach();
@@ -409,6 +438,10 @@ struct WarMashBuildDialog::Flow {
 		d.create_project_id->hide();
 		present_passwords();
 
+		const bool packer_usable = checked && !checked->packer && checked->version && checked->version->usable;
+		d.create_project_id->setEnabled(packer_usable && !creating_project);
+		d.new_key->setEnabled(packer_usable);
+
 		bool field_error = d.key_password_state->kind() == FieldState::Kind::error || d.backup_state->kind() == FieldState::Kind::error;
 		if (checked) {
 			if (checked->packer) {
@@ -416,20 +449,46 @@ struct WarMashBuildDialog::Flow {
 					FieldState::Kind::error,
 					to_text(wmprotect::build_refusal_text({ .reason = wmprotect::RefusalReason::packer, .packer = *checked->packer }))
 				);
+			} else if (checked->version) {
+				d.packer_state->set(
+					checked->version->usable ? FieldState::Kind::ok : FieldState::Kind::error,
+					test_launch::shown_message(to_text(checked->version->text))
+				);
 			}
-			if (!checked->project_exists && !map_refused) {
+			if (checked->project_exists) {
+				if (checked->project_id) {
+					d.project_state->set(FieldState::Kind::ok, "Project id " + to_text(*checked->project_id));
+				} else {
+					d.project_state->set(FieldState::Kind::warning, "HiveWE cannot read a project id from this file.");
+				}
+			} else if (!map_refused) {
 				d.project_state->set(FieldState::Kind::warning, "No project id yet. One is created once and kept next to your map folder.");
 				// A missing project id is not an error of the path: the field keeps its normal border.
 				d.project->setProperty("fieldState", "");
 				d.project->style()->unpolish(d.project);
 				d.project->style()->polish(d.project);
 				d.create_project_id->show();
+				if (!project_error.isEmpty()) {
+					d.project_state->set(FieldState::Kind::error, project_error);
+				}
 			}
 			if (d.key->text().isEmpty()) {
 				d.key_state->set(FieldState::Kind::warning, "No developer key yet. Choose your key file, or make one with New Key.");
+			} else if (checked->key_stale) {
+				// Nothing about the new path until it was looked at.
 			} else if (!checked->key_exists) {
 				d.key_state->set(FieldState::Kind::error, "The key file was not found.");
 				field_error = true;
+			} else if (checked->key) {
+				if (!checked->key->fingerprint.empty()) {
+					d.key_state->set(FieldState::Kind::ok, "Fingerprint " + to_text(checked->key->fingerprint));
+				} else {
+					d.key_state->set(
+						checked->key->bad_key ? FieldState::Kind::error : FieldState::Kind::warning,
+						test_launch::shown_message(to_text(checked->key->error))
+					);
+					field_error = field_error || checked->key->bad_key;
+				}
 			}
 			if (checked->refusal && checked->refusal->reason == wmprotect::RefusalReason::path && checked->refusal->path) {
 				const wmprotect::PathRole role = checked->refusal->path->path;
@@ -442,8 +501,9 @@ struct WarMashBuildDialog::Flow {
 		}
 
 		const auto passwords = password_problem();
-		const bool ready = !check_pending && checked && !checked->refusal && !checked->packer && checked->project_exists && checked->key_exists
-			&& !passwords && context.save;
+		const bool bad_key = checked && checked->key && checked->key->bad_key;
+		const bool ready = !check_pending && packer_usable && !checked->refusal && checked->project_exists && checked->key_exists
+			&& !bad_key && !passwords && context.save;
 		d.build->setEnabled(ready);
 		d.build->setVisible(!built);
 		d.cancel->hide();
@@ -467,8 +527,9 @@ struct WarMashBuildDialog::Flow {
 				QString hint_text;
 				if (check_pending || !checked) {
 					hint_text = "Checking...";
-				} else if (checked->packer) {
-					hint_text = "Choose wmprotect.exe to build.";
+				} else if (!packer_usable) {
+					hint_text = checked->version && checked->version->too_new ? "Choose an older wmprotect.exe, or update HiveWE."
+																			  : "Choose wmprotect.exe to build.";
 				} else if (!checked->project_exists) {
 					hint_text = "Create the project id to build.";
 				} else if (d.key->text().isEmpty()) {
@@ -646,6 +707,68 @@ struct WarMashBuildDialog::Flow {
 			d.key_password->setFocus();
 		}
 		show_failure(result);
+	}
+
+	void create_project_id() {
+		const auto project_file = wmprotect::project_file_path(to_path(context.map_folder));
+		if (run || creating_project || !project_file) {
+			return;
+		}
+		creating_project = true;
+		project_error.clear();
+		present();
+		// Not cancelled when the window goes: the file is small and the run has a time limit.
+		std::thread([this, to = gate, packer = to_path(d.packer->text()), project = *project_file]() {
+			std::wstring error;
+			try {
+				if (const auto created = wmprotect::create_project_file(packer, project); !created) {
+					error = created.error();
+				}
+			} catch (const std::exception& e) {
+				std::println("Protected build: creating the project id failed: {}", e.what());
+				error = L"The project id could not be created.";
+			}
+			to->post([this, error]() {
+				creating_project = false;
+				project_error = test_launch::shown_message(to_text(error));
+				if (!run) {
+					check_pending = true;
+					present();
+					check_now();
+				}
+			});
+		}).detach();
+	}
+
+	void choose_packer() {
+		const QPointer<WarMashBuildDialog> alive(&d);
+		const QString picked = test_launch::pick_file(&d, "Choose wmprotect.exe", d.packer->text(), "wmprotect (wmprotect.exe)");
+		if (alive && !picked.isEmpty()) {
+			QSettings().setValue(wmprotect_setting::packer, picked);
+			set_path(d.packer, picked);
+		}
+	}
+
+	/// A key file was picked or made.
+	void use_key(const QString& path) {
+		QSettings().setValue(wmprotect_setting::developer_key, path);
+		if (d.key->text() == path) {
+			// The same name, but perhaps another file.
+			if (checked) {
+				checked->key.reset();
+				checked->key_stale = true;
+			}
+			changed();
+		} else {
+			d.key->setText(path);
+		}
+	}
+
+	void new_key() {
+		auto* dialog = new NewDevKeyDialog(d.packer->text(), context.map_folder, NewDevKeyDialog::suggested_key_file(), &d);
+		// The dialog is a child of the window, which therefore outlives it.
+		dialog->created = [this](const QString& path) { use_key(path); };
+		dialog->open();
 	}
 
 	/// The failures that get a box of their own (frames B12 to B15). Modal to the window, without a nested event loop.
@@ -931,6 +1054,21 @@ void WarMashBuildDialog::open_map(Context context) {
 	engine_hint->setText("A file built with the test key opens only in WarMash development builds.");
 
 	flow = std::make_unique<Flow>(*this, std::move(context));
+	// Answers about another file must not stand next to the new path.
+	connect(packer, &QLineEdit::textChanged, this, [this]() {
+		if (flow->checked) {
+			flow->checked->version.reset();
+			flow->checked->packer.reset();
+			flow->checked->key.reset();
+		}
+		flow->changed();
+	});
+	connect(key, &QLineEdit::textChanged, this, [this]() {
+		if (flow->checked) {
+			flow->checked->key.reset();
+			flow->checked->key_stale = true;
+		}
+	});
 	for (QLineEdit* edit : { key, output, backup_file }) {
 		connect(edit, &QLineEdit::textChanged, this, [this, edit]() {
 			edit->setToolTip(edit->text());
@@ -965,9 +1103,12 @@ void WarMashBuildDialog::open_map(Context context) {
 		const QPointer<WarMashBuildDialog> alive(this);
 		const QString picked = test_launch::pick_file(this, "Developer Key", key->text(), "Developer key (*.wmdevkey)");
 		if (alive && !picked.isEmpty()) {
-			key->setText(picked);
+			flow->use_key(picked);
 		}
 	});
+	connect(packer_browse, &QPushButton::clicked, this, [this]() { flow->choose_packer(); });
+	connect(create_project_id, &QPushButton::clicked, this, [this]() { flow->create_project_id(); });
+	connect(new_key, &QPushButton::clicked, this, [this]() { flow->new_key(); });
 	connect(output_browse, &QPushButton::clicked, this, [this]() {
 		flow->browse_output(output, "Output File", "Protected WarMash map (*.wmmap)");
 	});
