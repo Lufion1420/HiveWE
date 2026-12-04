@@ -1,34 +1,35 @@
 # Session handoff
 
-Written 2026-12-04 (session 63 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator; subagents Sonnet.
-- Spawn count this session: 6 (plus resumes).
+Written 2026-12-04 (session 64 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator; subagents Sonnet, Opus for the restore review.
+- Spawn count this session: 9 (plus resumes).
 
 ## Checks waiting on the user
 1. Optional, 2 minutes: open a copy of a map that places a large Storm effect and click the effect to select it (real mouse picking on the new skin layout is untested).
 
-Passed: Tools menu "Build Protected WarMash Map..." entry (user, 2026-12-04). Earlier passes: see this file at 7498a2c8 / 0e60921c history. Deferred by the user: `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
+Passed earlier: see this file at f776d125 and its history. Deferred by the user: `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Map effects 1220963821845299: step 3 shipped (cdb3c649, pushed, deployed; review APPROVE, QA PASS, ctest 1043/1043). Map view warning dropped by the user. Ticket completed and in Done.
-- Protected build 1220968666340981 (back in the roadmap column): step 8 (restore) approved. Only the Qt prototype is done and it is UNCOMMITTED: `src/menus/warmash_restore_dialog.{h,cpp}` (new), `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, `src/menus/test_launch_dialogs.cpp`, and the `restore-*.png` files. cpp-dev ran build and ctest 1043/1043; not reviewed or QA'd. The user APPROVED the screenshots (gate 2) on 2026-12-04, including the listed differences from the mockup. The deployed app is cdb3c649 without it.
-- CI: cdb3c649 passed.
+- Protected build 1220968666340981: step 8 (Restore Source Backup) shipped in 6f6b1e60, deployed. Stub packer only; step 9 (real packer) open. Ticket back in the roadmap column; minor review notes are in its comment.
+- Image loading 1220936645897527: memory-safety part shipped in 93071148, pushed. Leftovers: ticket renamed and moved to Backlog.
+- CI: check the run for 93071148 (not seen at writing).
+- Untracked stray file `512684032` in the repo root predates the session; never commit it.
 - Older open items: see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Protected build 1220968666340981, step 8 (screenshots approved): review, QA and commit the prototype, then wire the restore (`.claude/plans/protected_build_plan.md` "Step 8").
+1. Protected build 1220968666340981, step 9: coverage with the real packer (`.claude/plans/protected_build_plan.md` "Step 9"; first confirm the packer is available).
 
 ## Backlog only, not next steps
-Asana "Backlog" and "Harness and quality follow-ups" columns. Top roadmap ticket "Image loading leftovers" 1220936645897527. Protected build step 9 (real packer). `designs/README.md` still names the old headless Chrome path.
+Asana "Backlog" and "Harness and quality follow-ups" columns. Next roadmap bug: ParticleEmitter2 squirt and axes 1220963799571115. `designs/README.md` still names the old headless Chrome path.
 
 ## Decisions
-User (2026-12-04, session 63): approved map effects step 3 and protected build step 8; dropped the map view warning as an edge case.
-Orchestrator (2026-12-04, user may overrule): accepted the benchmark result (all within 10 percent after alternated runs, small real GPU cost on high instance counts).
-Earlier decisions still apply: see "Decisions" in this file at 7498a2c8, 7a4d3211 and 0e60921c.
+User (2026-12-04, session 64): approved protected build step 8 and the image loading fix.
+Orchestrator (2026-12-04, user may overrule): accepted the new refusals (QOI, DDS with too many mips, cut-short uncompressed DDS show the placeholder; no stock file affected); heightmap import now also accepts BLP; reviewed and committed the restore prototype together with its wiring.
+Earlier decisions still apply: see "Decisions" in this file at f776d125.
 
 ## Retro
-Session 63: 6 spawns, 1 step shipped plus 1 prototype, 0 review rejections, 0 QA failures, 0 defects after approval. Minutes: cpp-dev 18 (252k) and 21 (170k), QA about 31, review 1. Slowest part: QA's 12-pair benchmark; kept, because it settled a real concern. No rule change proposed.
+Session 64: 9 spawns, 2 tasks shipped, 1 review rejection (stricter image check refused top-down BMP; placeholder override over-read), 0 QA failures, 0 defects after approval. Minutes: restore cpp-dev 18, review 2, QA 10; image cpp-dev 34 + 15, QA 24 + 2. Slowest: stock sweep (15 min) and pixel comparison, both kept. Editor window restart interrupted one re-review. Added one brief rule (rare legal format variants).
 
 ## Scratch
 Not needed for the next step.
