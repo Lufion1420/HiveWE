@@ -374,6 +374,23 @@ export namespace wmprotect {
 			&& wmprotect_process_detail::equal_ignoring_case(name.substr(name.size() - end.size()), end);
 	}
 
+	/// Removes one temporary file. True when it is gone, also when it was gone already. Waits at most until `deadline` for whoever still
+	/// holds it; any other failure is final at once.
+	bool remove_when_free(const fs::path& path, const std::chrono::steady_clock::time_point deadline) {
+		while (true) {
+			std::error_code ec;
+			fs::remove(path, ec);
+			if (!ec) {
+				return true;
+			}
+			const bool held =
+				ec.value() == ERROR_SHARING_VIOLATION || ec.value() == ERROR_ACCESS_DENIED || ec.value() == ERROR_LOCK_VIOLATION;
+			if (!held || std::chrono::steady_clock::now() >= deadline) {
+				return false;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+	}
 } // namespace wmprotect
 
 namespace wmprotect_process_detail {
@@ -477,18 +494,6 @@ namespace wmprotect_process_detail {
 	void remove_temp_files(const std::vector<fs::path>& outputs, RunResult& result) {
 		// A job counts a process as ended before Windows has closed its handles, so a file can stay held for a moment longer.
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-		const auto remove_when_free = [&](const fs::path& path) {
-			while (true) {
-				std::error_code ec;
-				if (fs::remove(path, ec) && !ec) {
-					return true;
-				}
-				if (std::chrono::steady_clock::now() >= deadline) {
-					return false;
-				}
-				std::this_thread::sleep_for(std::chrono::milliseconds(20));
-			}
-		};
 		for (const fs::path& output : outputs) {
 			const std::wstring name = output.filename().native();
 			std::error_code ec;
@@ -503,7 +508,7 @@ namespace wmprotect_process_detail {
 					|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
 					continue;
 				}
-				if (remove_when_free(path)) {
+				if (wmprotect::remove_when_free(path, deadline)) {
 					result.temp_files_removed.push_back(path);
 				} else {
 					result.temp_files_left.push_back(path);

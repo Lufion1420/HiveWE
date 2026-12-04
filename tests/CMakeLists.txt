@@ -61,6 +61,7 @@ add_executable(HiveWE_tests
 	wm_protected_test.cpp
 	wmprotect_client_test.cpp
 	wmprotect_process_test.cpp
+	wmprotect_build_test.cpp
 	model_import_paths_test.cpp
 	model_import_plan_test.cpp
 	model_import_execute_test.cpp

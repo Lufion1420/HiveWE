@@ -16,11 +16,17 @@
 //   holdchild=<path>   start a copy of this program that creates the file, keeps it open without sharing and waits 60 s; returns
 //                      once the copy holds it (it writes "<path>.held")
 //   exit=<code>        stop with that exit code (the default is 0)
+// For tests/wmprotect_build_test.cpp, whose runs are `pack` and then `inspect` of the same program:
+//   oninspect=<text>   read stdin to its end; for `inspect` create "<own path>.inspected", print the text and stop with 0, otherwise
+//                      keep stdin as "stdin" does
+//   liststage          write the files of the folder `pack` was given to "<own path>.stage", one relative UTF-8 path per line
+//   holdstage=<name>   "holdchild" for the file <name> in that folder
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -92,6 +98,36 @@ namespace {
 			}
 		}
 		report(self, "pipes=" + std::to_string(pipes));
+	}
+
+	/// The second string of the argument line in "<own path>.stdin": ["pack","<staging folder>",...
+	std::wstring staging_folder(const std::wstring& self) {
+		std::ifstream file(self + L".stdin", std::ios::binary);
+		std::string line;
+		std::getline(file, line);
+		const std::string start = "[\"pack\",\"";
+		std::string folder;
+		for (std::size_t at = start.size(); line.compare(0, start.size(), start) == 0 && at < line.size() && line[at] != '"'; ++at) {
+			if (line[at] == '\\') {
+				++at;
+			}
+			folder += line[at];
+		}
+		return from_utf8(folder);
+	}
+
+	void hold_in_child(const std::wstring& self, const std::wstring& path) {
+		std::wstring child = L"\"" + self + L"\" --hold " + path;
+		STARTUPINFOW startup { .cb = sizeof(STARTUPINFOW) };
+		PROCESS_INFORMATION started {};
+		if (CreateProcessW(self.c_str(), child.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &started)) {
+			CloseHandle(started.hThread);
+			CloseHandle(started.hProcess);
+		}
+		const std::wstring held = path + L".held";
+		for (int i = 0; i < 1000 && GetFileAttributesW(held.c_str()) == INVALID_FILE_ATTRIBUTES; ++i) {
+			Sleep(10);
+		}
 	}
 }
 
@@ -179,17 +215,32 @@ int main() {
 		} else if (command == "mark") {
 			std::ofstream(from_utf8(value), std::ios::binary) << "x";
 		} else if (command == "holdchild") {
-			const std::wstring path = from_utf8(value);
-			std::wstring child = L"\"" + self + L"\" --hold " + path;
-			STARTUPINFOW startup { .cb = sizeof(STARTUPINFOW) };
-			PROCESS_INFORMATION started {};
-			if (CreateProcessW(self.c_str(), child.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &started)) {
-				CloseHandle(started.hThread);
-				CloseHandle(started.hProcess);
+			hold_in_child(self, from_utf8(value));
+		} else if (command == "holdstage") {
+			hold_in_child(self, staging_folder(self) + L"\\" + from_utf8(value));
+		} else if (command == "oninspect") {
+			const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+			std::string received;
+			char buffer[4096];
+			DWORD read = 0;
+			while (ReadFile(in, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
+				received.append(buffer, read);
 			}
-			const std::wstring held = path + L".held";
-			for (int i = 0; i < 1000 && GetFileAttributesW(held.c_str()) == INVALID_FILE_ATTRIBUTES; ++i) {
-				Sleep(10);
+			if (received.rfind("[\"inspect\",", 0) == 0) {
+				std::ofstream(self + L".inspected", std::ios::binary) << received;
+				write_all(out, value + "\n");
+				return 0;
+			}
+			std::ofstream(self + L".stdin", std::ios::binary | std::ios::trunc) << received;
+			report(self, "stdin_eof");
+		} else if (command == "liststage") {
+			const std::filesystem::path folder = staging_folder(self);
+			std::ofstream file(self + L".stage", std::ios::binary | std::ios::trunc);
+			std::error_code ec;
+			for (std::filesystem::recursive_directory_iterator entry(folder, ec), end; !ec && entry != end; entry.increment(ec)) {
+				if (!entry->is_directory()) {
+					file << to_utf8(entry->path().lexically_relative(folder).generic_wstring()) << '\n';
+				}
 			}
 		} else if (command == "exit") {
 			return std::stoi(value);

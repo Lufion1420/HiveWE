@@ -762,6 +762,33 @@ TEST_CASE("wmprotect process: the packer is started only while process_start_mut
 	CHECK(fs::exists(started));
 }
 
+TEST_CASE("wmprotect process: a temporary file that is already gone counts as removed without waiting") {
+	Scratch scratch;
+	const auto within = [](const std::chrono::milliseconds time) { return std::chrono::steady_clock::now() + time; };
+
+	auto started = std::chrono::steady_clock::now();
+	CHECK(remove_when_free(scratch.root / L"gone.tmp", within(2s)));
+	CHECK(remove_when_free(scratch.root / L"no folder" / L"gone.tmp", within(2s)));
+	CHECK(std::chrono::steady_clock::now() - started < 1s);
+
+	// A folder with content is not a file somebody still holds: no waiting for it.
+	write_file(scratch.root / L"folder" / L"inside", "x");
+	started = std::chrono::steady_clock::now();
+	CHECK_FALSE(remove_when_free(scratch.root / L"folder", within(2s)));
+	CHECK(std::chrono::steady_clock::now() - started < 1s);
+
+	// A held file is waited for until the deadline.
+	const fs::path held = scratch.root / L"held.tmp";
+	const HANDLE file = CreateFileW(held.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	REQUIRE(file != INVALID_HANDLE_VALUE);
+	started = std::chrono::steady_clock::now();
+	CHECK_FALSE(remove_when_free(held, within(200ms)));
+	CHECK(std::chrono::steady_clock::now() - started >= 200ms);
+	CloseHandle(file);
+	CHECK(remove_when_free(held, within(2s)));
+	CHECK_FALSE(fs::exists(held));
+}
+
 TEST_CASE("wmprotect process: names of the packer's temporary files") {
 	CHECK(is_output_temp_name(L"Map.wmmap", L"Map.wmmap.wmprotect-0123456789abcdef.tmp"));
 	CHECK(is_output_temp_name(L"Map.wmmap", L"MAP.WMMAP.WMPROTECT-0123456789ABCDEF.TMP"));
