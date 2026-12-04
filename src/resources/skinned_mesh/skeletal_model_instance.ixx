@@ -231,27 +231,17 @@ export class SkeletalModelInstance {
 	std::optional<long long> global_time_ms;
 
 	/// The camera that camera-facing nodes turn to (camera_basis_from_view of the view drawing this instance). Set it before update() in
-	/// the same frame, after the camera moved. Unset: the global map camera, with the billboard rules chosen by the switch below.
+	/// the same frame, after the camera moved. Unset (map units, items and doodads, brushes, click helpers): the global map camera.
 	std::optional<glm::mat3> camera_basis;
-
-	/// The switch for instances without a camera_basis (map units, items and doodads, brushes, click helpers). false: they keep the
-	/// billboard math HiveWE had before WarMash's rules (local rotation and lock axes ignored). true: they get WarMash's rules with the
-	/// map camera, like the Model Editor views.
-	static constexpr bool warmash_billboards_without_camera_basis = false;
-
-	/// Whether update() poses camera-facing nodes with WarMash's rules (billboard_rotation) rather than the earlier math.
-	bool uses_warmash_billboards() const {
-		return camera_basis.has_value() || warmash_billboards_without_camera_basis;
-	}
 
 	/// The basis the next update() turns camera-facing nodes to.
 	glm::mat3 effective_camera_basis() const {
 		return camera_basis.value_or(glm::mat3(camera.view_inverse));
 	}
 
-	/// Rotation of the instance (update_location), the parent rotation of root nodes under WarMash's rules.
+	/// Rotation of the instance (update_location), the parent rotation of root nodes.
 	glm::quat instance_rotation = glm::quat(1.f, 0.f, 0.f, 0.f);
-	/// World rotation of every node, kept by WarMash's rules only (a product of rotations; scale never enters it).
+	/// World rotation of every node (a product of rotations; scale never enters it).
 	std::vector<glm::quat> world_rotations;
 	/// Each node's parent, or -1 for a root or a parent id that names no other node.
 	std::vector<std::int32_t> parents;
@@ -450,69 +440,12 @@ export class SkeletalModelInstance {
 		}
 	}
 
-	/// Poses every node, parents first (update_order), so a child never uses its parent's pose of the previous update.
+	/// Poses every node, parents first (update_order), so a child never uses its parent's pose of the previous update. WarMash's node
+	/// rules (SkeletalNode): world rotation = parent world rotation * the node's rotation, camera-facing nodes turned by
+	/// billboard_rotation to effective_camera_basis(), world matrix = parent world matrix * local matrix. Allocates nothing.
 	void update_nodes() {
 		assert(sequence_index >= 0 && sequence_index < model->sequences.size());
 
-		if (uses_warmash_billboards()) {
-			update_nodes_warmash();
-			return;
-		}
-
-		const glm::mat3 inverse_model_rotation = glm::transpose(
-			glm::mat3 {
-				glm::normalize(glm::vec3(matrix[0])),
-				glm::normalize(glm::vec3(matrix[1])),
-				glm::normalize(glm::vec3(matrix[2])),
-			}
-		);
-
-		// The billboard math HiveWE had before WarMash's rules (warmash_billboards_without_camera_basis).
-		for (const std::uint32_t index : update_order) {
-			const RenderNode& node = render_nodes[index];
-			if (!node.node) {
-				continue;
-			}
-			const int parent = parents[index];
-			const glm::vec3 position = interpolate_keyframes(node.node->KGTR, TRANSLATION_IDENTITY);
-			const glm::quat rotation = interpolate_keyframes(node.node->KGRT, ROTATION_IDENTITY);
-			const glm::vec3 scale = interpolate_keyframes(node.node->KGSC, SCALE_IDENTITY);
-
-			glm::quat final_rotation = rotation;
-			if (node.billboarded) {
-				const glm::mat3 cam_world = inverse_model_rotation * glm::mat3(camera.view_inverse);
-				const glm::mat3 inverse_camera_world = glm::mat3(cam_world[2], cam_world[0], cam_world[1]);
-
-				if (parent != -1) {
-					// Extract and invert parent rotation to keep billboard effect
-					const glm::mat4& parent_matrix = world_matrices[parent];
-					const glm::vec3 parent_scale = glm::vec3(
-						glm::length(glm::vec3(parent_matrix[0])),
-						glm::length(glm::vec3(parent_matrix[1])),
-						glm::length(glm::vec3(parent_matrix[2]))
-					);
-					const glm::mat3 parent_rotation = glm::mat3(
-						glm::vec3(parent_matrix[0]) / parent_scale.x,
-						glm::vec3(parent_matrix[1]) / parent_scale.y,
-						glm::vec3(parent_matrix[2]) / parent_scale.z
-					);
-					final_rotation = glm::quat_cast(glm::transpose(parent_rotation)) * glm::quat_cast(inverse_camera_world);
-				} else {
-					final_rotation = glm::quat_cast(inverse_camera_world);
-				}
-			}
-
-			from_rotation_translation_scale_origin(final_rotation, position, scale, world_matrices[index], node.pivot);
-
-			if (parent != -1) {
-				world_matrices[index] = world_matrices[parent] * world_matrices[index];
-			}
-		}
-	}
-
-	/// WarMash's node rules (SkeletalNode): world rotation = parent world rotation * the node's rotation, camera-facing nodes turned by
-	/// billboard_rotation to effective_camera_basis(), world matrix = parent world matrix * local matrix. Allocates nothing.
-	void update_nodes_warmash() {
 		const glm::mat3 basis = effective_camera_basis();
 		for (const std::uint32_t index : update_order) {
 			const RenderNode& node = render_nodes[index];
@@ -566,7 +499,7 @@ export class SkeletalModelInstance {
 		const glm::mat3 basis = effective_camera_basis();
 		const glm::vec3 back = basis[2];
 		if (mode == BillboardMode::full) {
-			const glm::quat local = uses_warmash_billboards() ? interpolate_keyframes(node.KGRT, ROTATION_IDENTITY) : ROTATION_IDENTITY;
+			const glm::quat local = interpolate_keyframes(node.KGRT, ROTATION_IDENTITY);
 			// The facing turn maps (a, b, c) to (b, c, a): model +X to the back axis, +Y to right, +Z to up.
 			const glm::vec3 turned = glm::normalize(local) * glm::vec3(1.f, 0.f, 0.f);
 			return glm::dot(x, glm::normalize(basis * glm::vec3(turned.y, turned.z, turned.x)));

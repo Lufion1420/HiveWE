@@ -4,7 +4,7 @@ Read-only plan, 2026-12-04, from HEAD 7a4d3211. Nothing was built or run. One UI
 
 ## Status (2026-12-04)
 
-Asana 1220963821845299. Approved by the user 2026-12-04. Not started.
+Asana 1220963821845299. Approved by the user 2026-12-04. Step 1 (billboards on the map) done 2026-12-04; steps 2 to 5 not started.
 
 User decisions 2026-12-04:
 1. Accept about 64 MB more GPU memory for the map skin buffer.
@@ -22,31 +22,6 @@ User decisions 2026-12-04:
 HD UV animation is missing in both renderers (`skinned_mesh.ixx:623`), so it is parity, not part of this ticket.
 
 ## Remaining
-
-### A. Billboards (user decision 2026-11-28)
-
-Current:
-- `src/resources/skinned_mesh/skeletal_model_instance.ixx:240` `warmash_billboards_without_camera_basis = false`.
-- `:462-510` old path: only the full billboard flag, ignores the local KGRT rotation and lock X/Y/Z.
-- `:515-540` WarMash path; `:248-250` falls back to `camera.view_inverse` when no `camera_basis`.
-- Editor views, thumbnails, object grid and VFX sandbox set `camera_basis`; only map instances, brush previews and click helpers do not.
-- `map.ixx:759` updates the camera before the skeletons (`:795-821`); brushes re-pose each frame (`doodad_brush.cpp:547,620`, `unit_brush.cpp:341,387`). `instance_rotation` is set by `update_location` for every placed object. No new plumbing needed.
-
-Change:
-- Use the WarMash path for all instances. Recommended: delete the switch, the old path (`:462-510`) and `uses_warmash_billboards` (simplify `billboard_facing` `:569`) instead of leaving dead code behind a `true` constant.
-- Tests: replace `tests/billboard_test.cpp:320-399` (they assert the switch is false and pin the old math, including `earlier_pose` `:112-148`).
-- QA hook bug that must be fixed first: `src/main_window/map_instances_qa.cpp` `place()` poses instances (`:100`) BEFORE it sets the camera (`:103-108`), so billboard shots would face the previous camera. Move the camera block above the loop (needs radius/half only).
-
-Risk:
-- Non-billboard models: both paths build the same matrices (same TRS call, same parent multiply). Pin with a test.
-- Billboard models change on the map, on purpose: local rotation now applies, lock axes now turn. Emitters on billboarded nodes change spawn direction.
-- Performance: one quaternion product per node more, no per-instance matrix inverse; allocates nothing. Verify with `bench`.
-- Non-uniformly scaled objects: facing cannot be exact (`billboard_facing` returns nothing). Expected, not chased.
-- Special doodads are never updated (`Map::update`), unchanged.
-
-Proof:
-- Unit: instance without basis, global camera set (`MapCamera` helper), `update_map_location` with rotation and 1/128 scale, `billboard_facing > 0.999` at two cameras for full and lock X/Y/Z; model without billboard flags equals a plain TRS pose.
-- Hook: new `--qa-map-instances` command `facing;<model>;<seq>;<ms>;<yaw>;<pitch>` logs checked nodes and the minimum facing of the placed instance; FAIL below 0.999 or with 0 nodes. Plus `shot;` pictures old exe vs new exe (Storm VFX billboard model), and one `particles;` line (goes through the real `Map::update`).
 
 ### B. Bone limit / skinning
 
@@ -95,17 +70,14 @@ Estimates are cpp-dev totals (reading, edits, clean build, ctest, hook runs), al
 
 | Step | Content | Estimate |
 |---|---|---|
-| 1 | Billboards: switch + remove old path, tests, `place()` camera fix, `facing` command | 220k |
+| 1 | Billboards on the map (done 2026-12-04) | 220k |
 | 2 | Skinning proof first: `skin` and `pick` commands, GL-free helper + tests + sweep counts, baseline pictures/bench from the unchanged renderer (keep a copy of the exe) | 220k |
-| 3 | Switch the map to the new skin layout, shaders, bone_count, picking; compare against step 2 baseline | 280k |
+| 3 | Switch the map to the new skin layout, shaders, bone_count, picking; compare against step 2 baseline; remove the now unused `RenderNode::billboarded*` fields (layout change, `--clean-first`) | 280k |
 
 | 4 | Warning (section C): Qt prototype and screenshot, stop for gate 2 | not estimated |
 | 5 | Warning wiring: detection before the clamp, tests | not estimated |
 
-Steps 1 to 3 total about 720k, plus QA/review about 400k. Each step is one commit. Step 1 is independent of 2 and 3. If step 2 sweep shows no affected models, step 3 still stands (Storm VFX large skeletons are the stated reason), but tell the user.
-
-### Brief 1 (cpp-dev): billboards on the map
-Read `.claude/rules/hivewe-rendering.md`, `hivewe-core.md`, `hivewe-cpp-modules.md`, `hivewe-build-policy.md`; section A above; ui-capture README "Offscreen QA runs". Do: section A change, tests, hook fix and `facing` command (document in `map_instances_qa.h`). Do not touch `billboard_rotation` itself. Done when: ctest green, `facing` PASS on a Storm VFX billboard model in a sandbox, old/new `shot` pictures saved, `bench` before/after reported. Offscreen, no input, no sound; build lock; Agent preset only; build and ctest on separate lines.
+Steps 1 to 3 total about 720k, plus QA/review about 400k. Each step is one commit. If step 2 sweep shows no affected models, step 3 still stands (Storm VFX large skeletons are the stated reason), but tell the user.
 
 ### Brief 2 (cpp-dev): skinning checks and baseline
 Section B "Proof" and the helper. No renderer behaviour change. `pick`/`shot` must record the current results (expected to FAIL or look wrong for affected models: record, do not fix). Report sweep counts and baseline numbers; save the old exe copy in the scratchpad.
@@ -115,4 +87,4 @@ Section B "Change". Clean-first build plus smoke run. Done when: ctest green, `s
 
 Steps 4 and 5 have no briefs yet.
 
-After the steps: release-manager CHANGELOG; docs-keeper updates `hivewe-rendering.md` camera-facing and bone-matrix bullets and `hivewe-file-formats.md:144`.
+After the steps: release-manager CHANGELOG; docs-keeper updates `hivewe-rendering.md` bone-matrix bullet and `hivewe-file-formats.md:144`.

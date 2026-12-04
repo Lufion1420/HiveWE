@@ -11,7 +11,7 @@ Passed: map view particles (user, 2026-12-04). Deferred by the user: the `SetUni
 
 ## State
 - Protected build 1220968666340981: step 7 shipped (7a 09f750a7, 7b ffb11f4f), pushed and deployed; review APPROVE and QA PASS, ctest 1033/1033, stub packer only. Steps 8 (restore) and 9 (real packer) remain. Leftovers are in the plan's Status.
-- Map effects 1220963821845299: approved this session, planned (`.claude/plans/map_effects_plan.md`), not started. Warning mockup approved (gate 1).
+- Map effects 1220963821845299 (plan `.claude/plans/map_effects_plan.md`): step 1 (billboards) done in session 62 (review APPROVE, QA PASS, ctest 1034/1034); step 2 next. Warning mockup approved (gate 1).
 - WarMash request done: both `W30_SpikyDragon` v1800 models open in HiveWE; result sent to session warmash-2d.
 - CI: 7a run 47306214218 passed. Check the run for ffb11f4f.
 - Older open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted, `QDesktopServices::openUrl` handle question): see this file at 55eabdbe.

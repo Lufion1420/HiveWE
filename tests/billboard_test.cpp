@@ -110,44 +110,6 @@ namespace {
 		skeleton.update(0.0, false, false);
 	}
 
-	/// HiveWE's billboard math before WarMash's rules, in node id order, `passes` times: the reference for instances without a camera
-	/// basis (the map). A copy of the earlier SkeletalModelInstance::update_nodes.
-	std::vector<glm::mat4> earlier_pose(const SkeletalModelInstance& skeleton, const int passes) {
-		std::vector<glm::mat4> world(skeleton.render_nodes.size(), glm::mat4(1.f));
-		const glm::mat3 inverse_model_rotation = glm::transpose(glm::mat3 {
-			glm::normalize(glm::vec3(skeleton.matrix[0])),
-			glm::normalize(glm::vec3(skeleton.matrix[1])),
-			glm::normalize(glm::vec3(skeleton.matrix[2])),
-		});
-		for (int pass = 0; pass < passes; ++pass) {
-			for (const auto& node : skeleton.render_nodes) {
-				const glm::vec3 position = skeleton.interpolate_keyframes(node.node->KGTR, glm::vec3(0.f));
-				const glm::quat rotation = skeleton.interpolate_keyframes(node.node->KGRT, glm::quat(1.f, 0.f, 0.f, 0.f));
-				const glm::vec3 scale = skeleton.interpolate_keyframes(node.node->KGSC, glm::vec3(1.f));
-				glm::quat final_rotation = rotation;
-				if (node.billboarded) {
-					const glm::mat3 cam_world = inverse_model_rotation * glm::mat3(camera.view_inverse);
-					const glm::mat3 inverse_camera_world = glm::mat3(cam_world[2], cam_world[0], cam_world[1]);
-					if (node.node->parent_id != -1) {
-						const glm::mat4& parent_matrix = world[node.node->parent_id];
-						const glm::vec3 parent_scale(glm::length(glm::vec3(parent_matrix[0])), glm::length(glm::vec3(parent_matrix[1])),
-							glm::length(glm::vec3(parent_matrix[2])));
-						const glm::mat3 parent_rotation(glm::vec3(parent_matrix[0]) / parent_scale.x, glm::vec3(parent_matrix[1]) / parent_scale.y,
-							glm::vec3(parent_matrix[2]) / parent_scale.z);
-						final_rotation = glm::quat_cast(glm::transpose(parent_rotation)) * glm::quat_cast(inverse_camera_world);
-					} else {
-						final_rotation = glm::quat_cast(inverse_camera_world);
-					}
-				}
-				from_rotation_translation_scale_origin(final_rotation, position, scale, world[node.node->id], node.pivot);
-				if (node.node->parent_id != -1) {
-					world[node.node->id] = world[node.node->parent_id] * world[node.node->id];
-				}
-			}
-		}
-		return world;
-	}
-
 	/// Sets the global map camera for a test and puts it back afterwards.
 	struct MapCamera {
 		glm::mat4 saved = camera.view_inverse;
@@ -316,67 +278,80 @@ TEST_CASE("billboard: the mirror of a lock X node keeps its pivot in place") {
 	}
 }
 
-// Decision (2026-11-28, orchestrator default): the map keeps its billboard math. These pin it for instances without a camera basis.
-TEST_CASE("billboard: without a camera basis the map camera and the earlier billboard math are used") {
-	CHECK_FALSE(SkeletalModelInstance::warmash_billboards_without_camera_basis);
-	const MapCamera map_camera(orbit_view(30.f, -40.f));
+// Instances without a camera basis (map units, items and doodads, brush previews) follow WarMash's rules with the map camera.
+TEST_CASE("billboard: a placed instance without a camera basis faces the map camera under WarMash's rules") {
 	const glm::quat parent_turn = glm::angleAxis(glm::radians(45.f), glm::normalize(glm::vec3(1.f, 0.f, 1.f)));
-	// Parents before children by id, a billboard with a local rotation (dropped by the earlier math), one under a rotating parent.
+	const glm::quat local_turn = glm::angleAxis(glm::radians(40.f), glm::vec3(0.f, 0.f, 1.f));
+	// Node 1: a full billboard with a local rotation under a rotating parent. Nodes 2 to 4: lock X, Y, Z.
 	const auto model = make_model({
 		{ 0, -1, 0x100, glm::vec3(0.f, 0.f, 4.f), parent_turn },
-		{ 1, 0, 0x108, glm::vec3(1.f, 0.f, 0.f), quarter_turn_x },
-		{ 2, -1, 0x108, glm::vec3(0.f), quarter_turn_x },
-		{ 3, 1, 0x100, glm::vec3(0.f, 2.f, 0.f) },
-		{ 4, -1, 0x140 },
+		{ 1, 0, 0x108, glm::vec3(1.f, 0.f, 0.f), local_turn },
+		{ 2, -1, 0x110 },
+		{ 3, -1, 0x120 },
+		{ 4, 0, 0x140 },
 	});
+	const glm::quat object_turn = glm::angleAxis(glm::radians(20.f), glm::vec3(0.f, 0.f, 1.f));
 	SkeletalModelInstance skeleton(model);
-	REQUIRE(!skeleton.uses_warmash_billboards());
-	pose(skeleton, glm::angleAxis(glm::radians(20.f), glm::vec3(0.f, 0.f, 1.f)));
-	const std::vector<glm::mat4> earlier = earlier_pose(skeleton, 1);
-	for (std::size_t node = 0; node < earlier.size(); ++node) {
-		CAPTURE(node);
-		for (int column = 0; column < 4; ++column) {
-			check_near(glm::vec3(skeleton.world_matrices[node][column]), glm::vec3(earlier[node][column]));
+	for (const auto [yaw, pitch] : { std::pair { 30.f, -40.f }, std::pair { -120.f, -56.f } }) {
+		CAPTURE(yaw);
+		const MapCamera map_camera(orbit_view(yaw, pitch));
+		skeleton.update_map_location(glm::vec3(3.f, 4.f, 1.f), object_turn, glm::vec3(SkeletalModelInstance::map_units_per_model_unit));
+		skeleton.update(0.0, false, false);
+		REQUIRE(!skeleton.camera_basis);
+		for (std::size_t node = 1; node < 5; ++node) {
+			CAPTURE(node);
+			const auto facing = skeleton.billboard_facing(node);
+			REQUIRE(facing.has_value());
+			CHECK(*facing > 0.999f);
+		}
+		// The local rotation applies in the camera frame: model +X to the back axis, +Y to right, +Z to up, then the local turn.
+		const glm::mat3 frame(glm::vec3(0.f, 0.f, 1.f), glm::vec3(1.f, 0.f, 0.f), glm::vec3(0.f, 1.f, 0.f));
+		const glm::mat3 wanted = glm::mat3(camera.view_inverse) * frame * glm::mat3_cast(local_turn);
+		const glm::mat3 full = drawn(skeleton, 1);
+		for (int column = 0; column < 3; ++column) {
+			check_near(glm::normalize(full[column]), wanted[column]);
 		}
 	}
-	// The earlier math faces the map camera and ignores the local rotation; the lock Z node is left as a plain node.
-	const glm::mat3 basis = glm::mat3(camera.view_inverse);
-	check_near(drawn(skeleton, 2)[0], basis[2]);
-	check_near(drawn(skeleton, 2)[1], basis[0]);
-	check_near(drawn(skeleton, 4)[0], glm::mat3(skeleton.matrix)[0]);
-
-	// What the switch would give the map: WarMash's rules with the map camera (local rotation applied).
-	SkeletalModelInstance warmash(model);
-	warmash.camera_basis = glm::mat3(camera.view_inverse);
-	pose(warmash, glm::angleAxis(glm::radians(20.f), glm::vec3(0.f, 0.f, 1.f)));
-	check_near(drawn(warmash, 2)[0], basis[2]);
-	check_near(drawn(warmash, 2)[1], (basis * glm::mat3(glm::vec3(0.f, 0.f, 1.f), glm::vec3(1.f, 0.f, 0.f), glm::vec3(0.f, 1.f, 0.f))
-										 * glm::mat3_cast(quarter_turn_x))[1]);
-	CHECK(glm::length(drawn(warmash, 2)[1] - basis[0]) > 0.5f);
 }
 
-TEST_CASE("billboard: parents first changes the earlier math only by the lag of a child whose parent has a higher id") {
-	const MapCamera map_camera(orbit_view(-90.f, -56.f));
-	const glm::quat parent_turn = glm::angleAxis(glm::radians(60.f), glm::vec3(0.f, 0.f, 1.f));
-	// Billboard 0 under node 2, plain 1 under billboard 0: one update now equals the earlier math once it has settled.
-	const auto model = make_model({
-		{ 0, 2, 0x108, glm::vec3(1.f, 0.f, 0.f) },
-		{ 1, 0, 0x100, glm::vec3(0.f, 0.f, 3.f) },
-		{ 2, -1, 0x100, glm::vec3(0.f, 5.f, 0.f), parent_turn },
-	});
-	SkeletalModelInstance skeleton(model);
-	pose(skeleton);
-	const std::vector<glm::mat4> settled = earlier_pose(skeleton, 3);
-	const std::vector<glm::mat4> lagging = earlier_pose(skeleton, 1);
-	for (std::size_t node = 0; node < settled.size(); ++node) {
-		CAPTURE(node);
-		for (int column = 0; column < 4; ++column) {
-			check_near(glm::vec3(skeleton.world_matrices[node][column]), glm::vec3(settled[node][column]));
+TEST_CASE("billboard: a model without billboard flags poses as plain translation, rotation and scale, parents first") {
+	const MapCamera map_camera(orbit_view(30.f, -40.f));
+	const glm::quat turn = glm::angleAxis(glm::radians(50.f), glm::normalize(glm::vec3(1.f, 2.f, 3.f)));
+	const glm::vec3 scaling(2.f, 0.5f, 1.5f);
+	// Node 0 hangs below node 1, so the order matters.
+	const auto model = make_model({ { 0, 1, 0x100, glm::vec3(1.f, 0.f, 0.f), quarter_turn_x }, { 1, -1, 0x100, glm::vec3(0.f, 5.f, 0.f), turn } });
+	model->bones[1].node.KGSC.id = model->unique_tracks++;
+	model->bones[1].node.KGSC.tracks.push_back({ 0, scaling, scaling, scaling });
+	model->pivots = { glm::vec3(1.f, 2.f, 3.f), glm::vec3(-2.f, 0.f, 1.f) };
+
+	glm::mat4 child;
+	glm::mat4 parent;
+	from_rotation_translation_scale_origin(quarter_turn_x, glm::vec3(1.f, 0.f, 0.f), glm::vec3(1.f), child, model->pivots[0]);
+	from_rotation_translation_scale_origin(turn, glm::vec3(0.f, 5.f, 0.f), scaling, parent, model->pivots[1]);
+	const std::array<glm::mat4, 2> wanted = { parent * child, parent };
+
+	for (const bool with_basis : { false, true }) {
+		CAPTURE(with_basis);
+		SkeletalModelInstance skeleton(model);
+		if (with_basis) {
+			skeleton.camera_basis = camera_basis_from_view(orbit_view(0.f, -20.f));
+		}
+		pose(skeleton, glm::angleAxis(glm::radians(20.f), glm::vec3(0.f, 0.f, 1.f)));
+		for (std::size_t node = 0; node < wanted.size(); ++node) {
+			CAPTURE(node);
+			for (int column = 0; column < 4; ++column) {
+				check_near(glm::vec3(skeleton.world_matrices[node][column]), glm::vec3(wanted[node][column]));
+			}
 		}
 	}
-	CHECK(glm::length(glm::vec3(lagging[1][3]) - glm::vec3(settled[1][3])) > 1.f); // the lag the order removes
+}
 
-	// Updating allocates nothing, with either math. First: the counter sees an allocation at all.
+TEST_CASE("billboard: updating the nodes allocates nothing, with and without a camera basis") {
+	const auto model = make_model({ { 0, 2, 0x108 }, { 1, 0, 0x110 }, { 2, -1, 0x140 } });
+	SkeletalModelInstance skeleton(model);
+	pose(skeleton);
+
+	// First: the counter sees an allocation at all.
 	allocations = 0;
 	counting = true;
 	auto probe = std::make_unique<std::vector<int>>(1000);

@@ -11,6 +11,9 @@ class QWidget;
 ///   bench;<model .mdx>;<count>;<frames>        median CPU time of queue_render + render, and with glFinish
 ///   viewport;<name.png>;<frames>               median time of a grabFramebuffer() of the map viewport
 ///   cycles;<model .mdx>;<n>                    n times: load the mesh, draw it, destroy it; private memory is logged
+///   facing;<model .mdx>;<sequence index>;<ms>;<yaw deg>;<pitch deg>   poses one instance, placed as an object turned by 37 degrees,
+///     and logs how many camera-facing nodes were checked and their minimum SkeletalModelInstance::billboard_facing against the camera.
+///     Fails below 0.999 or with no node checked
 ///   particles;<name>;<count>;<ms1>;<ms2>;[<kind>=]<model .mdx>[;...]   puts each model on the open map, side by side, and captures the
 ///     map view before and ms1 and ms2 after (<name>-before.png, -t1.png, -t2.png). Kinds: destructible (default; `count` placed
 ///     LTlt records with the model), unit (`count` placed units), selected (`count` selected doodads with their selection circle),

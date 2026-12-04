@@ -83,6 +83,14 @@ namespace {
 		const float spacing = radius * 1.8f;
 		const float half = spacing * static_cast<float>(columns - 1) * 0.5f;
 
+		// Before the instances are posed: camera-facing nodes turn to the camera as it is during update().
+		camera.horizontal_angle = glm::radians(yaw_degrees);
+		camera.vertical_angle = glm::radians(pitch_degrees);
+		camera.position = (minimum + maximum) * 0.5f;
+		camera.distance = (radius + half) * 2.1f;
+		camera.aspect_ratio = 1.f;
+		camera.update(0.0);
+
 		std::vector<SkeletalModelInstance> instances;
 		instances.reserve(count);
 		for (int i = 0; i < count; ++i) {
@@ -99,13 +107,6 @@ namespace {
 			instance.current_frame = static_cast<int>(chosen.start_frame) + std::clamp(time, 0, length);
 			instance.update(0.0, false);
 		}
-
-		camera.horizontal_angle = glm::radians(yaw_degrees);
-		camera.vertical_angle = glm::radians(pitch_degrees);
-		camera.position = (minimum + maximum) * 0.5f;
-		camera.distance = (radius + half) * 2.1f;
-		camera.aspect_ratio = 1.f;
-		camera.update(0.0);
 		return instances;
 	}
 
@@ -407,6 +408,50 @@ namespace {
 
 		if (command == "particles") {
 			return run_particles(viewport, fields, out);
+		}
+
+		if (command == "facing") {
+			viewport.makeCurrent();
+			const auto mesh = load_mesh(fields.value(1));
+			auto instances = place(
+				*mesh,
+				static_cast<int>(number(2, 0)),
+				static_cast<int>(number(3, 0)),
+				1,
+				0,
+				static_cast<float>(number(4, -90)),
+				static_cast<float>(number(5, -56))
+			);
+			// Placed as a turned object on the map is, so the object's rotation takes part.
+			SkeletalModelInstance& instance = instances.front();
+			instance.update_map_location(glm::vec3(0.f), glm::radians(37.f), glm::vec3(map_scale));
+			instance.update(0.0, false);
+
+			int checked = 0;
+			int skipped = 0;
+			float minimum = 1.f;
+			for (std::size_t i = 0; i < instance.render_nodes.size(); ++i) {
+				const mdx::Node* node = instance.render_nodes[i].node;
+				if (!node || billboard_mode(node->flags) == BillboardMode::none) {
+					continue;
+				}
+				if (const std::optional<float> facing = instance.billboard_facing(i)) {
+					++checked;
+					minimum = std::min(minimum, *facing);
+				} else {
+					++skipped;
+				}
+			}
+			const QString result = QString("facing %1: %2 camera-facing nodes checked, %3 not measurable, minimum facing %4")
+									   .arg(fields.value(1))
+									   .arg(checked)
+									   .arg(skipped)
+									   .arg(minimum, 0, 'f', 6);
+			// Written so that a NaN fails too.
+			if (checked == 0 || !(minimum >= 0.999f)) {
+				throw std::runtime_error(result.toStdString());
+			}
+			return result;
 		}
 
 		viewport.makeCurrent();

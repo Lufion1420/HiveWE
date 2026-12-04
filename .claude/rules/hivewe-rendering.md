@@ -41,7 +41,7 @@ paths:
 - `SkeletalModelInstance::sequence_index` stays 0 when a model has no sequences (only MDX load adds one, MDL does not), so `sequence_index >= 0` is no guard.
 - OpenGL vertex arrays are per context and keep deleted buffers alive. Every `EditableMesh` owner must destroy it with the context it was built in current: a wrong-context delete removes another context's array of the same name.
 - ADS float/dock gives a `QOpenGLWidget` a new context (Needs verification: `src/main.cpp` sets `AA_ShareOpenGLContexts`, and QA saw `initializeGL` apparently not rerun on 2026-11-28), so `ModelEditorGLWidget` releases on `aboutToBeDestroyed`. `ModelGridGLWidget` has no such handler. The `GLWidget` destructor does not make its context current.
-- Camera-facing nodes (Storm VFX R2): editor views set `SkeletalModelInstance::camera_basis` and get WarMash billboard rules; instances without one (map view) keep the old math while `warmash_billboards_without_camera_basis` is false.
+- Camera-facing nodes: every instance poses with the one WarMash billboard path. Views with their own camera set `SkeletalModelInstance::camera_basis` before `update()`; instances without one (map objects, brush previews, click helpers) face the global map camera, so move the camera before posing.
 - Model Editor bone matrices are a storage buffer at binding 7 with u16 node indices (`src/resources/editor_skin.ixx`); the map's `SkinnedMesh` keeps its own one-byte layout.
 - `glm::quat()` is all zeros in this build (no `GLM_FORCE_CTOR_INIT`): treat a zero quaternion as identity.
 - `from_rotation_translation_scale_origin` scales after rotating, the reverse of gl-matrix/WarMash, so a ported negative scale mirrors the wrong axis (see `mirror_own_z`).

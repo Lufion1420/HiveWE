@@ -275,7 +275,7 @@ export namespace vfx {
 		  instance(model) {
 		sanitize(current);
 		instance.emitters_follow_matrix = true;
-		// Never the global map camera (the old billboard math)
+		// Never the global map camera
 		instance.camera_basis = camera_basis_from_direction(glm::vec3(-1.f, 0.f, -0.5f));
 		if (model->sequences.empty()) {
 			// Nothing ever poses the nodes: show the bind pose.
