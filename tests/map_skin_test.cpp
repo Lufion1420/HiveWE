@@ -138,6 +138,49 @@ TEST_CASE("map skin: an ordinary model needs no more matrices than its bones") {
 }
 
 namespace {
+	mdx::MDX minimal_model() {
+		std::ifstream file(fs::path(MDL_FIXTURES_DIR) / "minimal_v800.mdl", std::ios::binary);
+		const std::string text { std::istreambuf_iterator<char>(file), {} };
+		auto parsed = mdx::MDX::from_mdl(text);
+		REQUIRE(parsed.has_value());
+		return std::move(parsed.value());
+	}
+
+	/// `model` written as MDX and read back as the map reads a model file, with the load's validation.
+	mdx::MDX reloaded(const mdx::MDX& model) {
+		const BinaryWriter writer = model.to_mdx(800);
+		BinaryReader reader(writer.buffer);
+		return mdx::MDX(reader);
+	}
+}
+
+TEST_CASE("map skin: a loaded model's empty or oversized matrix group falls back to node 0") {
+	// Both ended the program in the old map packing (divide by zero, access violation).
+	for (const std::vector<std::uint32_t>& groups : { std::vector<std::uint32_t> { 0 }, std::vector<std::uint32_t> { 0xFFFFFFFF, 1 } }) {
+		mdx::MDX damaged = minimal_model();
+		damaged.geosets[0].matrix_groups = groups;
+		const mdx::MDX model = reloaded(damaged);
+		REQUIRE(model.geosets[0].matrix_groups == groups);
+		check_on_node_zero(editor_skin::pack_for_map(model.geosets[0], skeleton_node_count(model), "damaged"), 3);
+	}
+}
+
+TEST_CASE("map skin: a vertex skinned to a helper needs more matrices than the model has bones") {
+	mdx::MDX source = minimal_model();
+	REQUIRE(!source.help_bones.empty());
+	const int helper = source.help_bones[0].id;
+	source.geosets[0].matrix_groups = { 1 };
+	source.geosets[0].matrix_indices = { static_cast<std::uint32_t>(helper) };
+	const mdx::MDX model = reloaded(source);
+	REQUIRE(model.help_bones[0].id == helper);
+	REQUIRE(static_cast<std::size_t>(helper) >= model.bones.size());
+	const auto packed = editor_skin::pack_for_map(model.geosets[0], skeleton_node_count(model), "helper");
+	CHECK(!packed.problem);
+	CHECK(packed.bone_count == static_cast<std::size_t>(helper) + 1);
+	CHECK(packed.bone_count > model.bones.size());
+}
+
+namespace {
 	/// Reads every .mdx below `root` the way the map does (no render_problem) and counts what the new packing would change.
 	void sweep_map_skins(const fs::path& root, const bool skip_underscore_folders) {
 		const ModelFolderScan scan = scan_model_folder(root);

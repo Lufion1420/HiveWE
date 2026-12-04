@@ -85,7 +85,7 @@ void main() {
 
 		// normal is a 2 channel normal map so we have to deduce the 3rd value
 		vec2 normal_texel = texture(textures[ids.normal], UV).xy * 2.0 - 1.0;
-		vec3 normal = vec3(normal_texel, sqrt(1.0 - dot(normal_texel, normal_texel)));
+		vec3 normal = vec3(normal_texel, sqrt(max(0.0, 1.0 - dot(normal_texel, normal_texel))));
 
 		float lambert = clamp(dot(normal, -tangent_light_direction), 0.f, 1.f);
 		color.rgb *= clamp(lambert + 0.1, 0.f, 1.f);

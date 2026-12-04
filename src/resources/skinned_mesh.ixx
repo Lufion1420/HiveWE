@@ -12,6 +12,7 @@ import Camera;
 import SkeletalModelInstance;
 import SkinnedMeshGlobals;
 import LayerAnimation;
+import EditorSkin;
 import Utilities;
 import <glm/glm.hpp>;
 import <glm/gtc/matrix_transform.hpp>;
@@ -33,6 +34,9 @@ export class SkinnedMesh: public Resource {
 		mdx::Extent extent;
 
 		mdx::GeosetAnimation* geoset_anim; // can be nullptr, often
+
+		/// editor_skin::MapSkin::average: the shaders average the weighted nodes instead of dividing by 255.
+		bool skin_average = true;
 	};
 
 	std::shared_ptr<mdx::MDX> mdx;
@@ -67,6 +71,10 @@ export class SkinnedMesh: public Resource {
 	}
 
 	uint32_t instance_vertex_count = 0;
+
+	/// Node matrices uploaded per instance: the highest node a weight of any drawn geoset uses, plus 1. Can exceed mdx->bones.size()
+	/// (a vertex skinned to a helper or another node).
+	uint32_t bone_count = 1;
 
 	// Offsets into the global SkinnedMeshGlobals buffers.
 	uint32_t vertex_base = 0;
@@ -115,6 +123,7 @@ export class SkinnedMesh: public Resource {
 		uint32_t layer_index_local; // mesh-local
 		int32_t animation_slot = -1; // index into animated_layers, -1 for a layer that does not change with time
 		uint32_t run = 0; // opaque entries only: layer_animation::state_runs
+		uint32_t skin_average = 1; // MeshEntry::skin_average of the layer's geoset
 	};
 
 	/// A layer whose texture or texture coordinates change with time (KMTF, TXAN); RenderManager samples it per instance.
@@ -209,10 +218,6 @@ export class SkinnedMesh: public Resource {
 			indices += i.faces.size();
 			matrices += i.matrix_groups.size();
 			total_layers += layers_of(i.material_id).size();
-			// Refuse before reserving GPU space: the weight buffer holds 8 one-byte entries per vertex.
-			if (!i.skin.empty() && (i.skin.size() != i.vertices.size() * 8 || !mdx::MDX::skin_fits_u8(i))) {
-				throw std::runtime_error(std::format("{}: skin weights do not fit the renderer's 8 bytes per vertex", path.string()));
-			}
 		}
 
 		// Reserve a contiguous range in each global mega-buffer. Mutex-protected; safe from worker threads.
@@ -234,7 +239,7 @@ export class SkinnedMesh: public Resource {
 
 		// Buffer Data
 		struct GeosetBuffers {
-			std::vector<glm::u8vec4> skin_weights;
+			editor_skin::MapSkin skin;
 			std::vector<glm::uvec2> vertices_snorm;
 			std::vector<uint32_t> uvs_snorm;
 			std::vector<uint32_t> normals_oct_snorm;
@@ -245,17 +250,20 @@ export class SkinnedMesh: public Resource {
 		// Pack vertices/uvs/normals
 		{
 			ScopedTimer t(profile_parse_ns);
+			// At least 1: MDX::validate gives a model without bones one.
+			const size_t node_count = skeleton_node_count(*mdx);
+			// path.string() throws for characters outside the system code page.
+			const std::u8string u8_name = path.u8string();
+			const std::string model_name(u8_name.begin(), u8_name.end());
 			for (const auto& i : mdx->geosets) {
 				if (i.lod != 0) {
 					continue;
 				}
 				GeosetBuffers buf;
 
-				if (i.skin.empty()) {
-					buf.skin_weights = mdx::MDX::matrix_groups_as_skin_weights(i);
-				} else {
-					buf.skin_weights = mdx::MDX::skin_as_u8_weights(i);
-				}
+				// Damaged skinning does not refuse the model: that geoset follows node 0.
+				buf.skin = editor_skin::pack_for_map(i, node_count, model_name);
+				bone_count = std::max(bone_count, static_cast<uint32_t>(buf.skin.bone_count));
 
 				buf.vertices_snorm.reserve(i.vertices.size());
 				for (const auto& j : i.vertices) {
@@ -299,17 +307,18 @@ export class SkinnedMesh: public Resource {
 			entry.geoset_anim = nullptr;
 			entry.extent = i.extent;
 
+			const GeosetBuffers& buf = packed_geosets[packed_index++];
+			entry.skin_average = buf.skin.average;
 			geosets.push_back(entry);
 
-			const GeosetBuffers& buf = packed_geosets[packed_index++];
 			const GLintptr v_off = vertex_base + local_base_vertex;
 			const GLintptr i_off = index_base + local_base_index;
 
 			glNamedBufferSubData(
 				skinned_mesh_globals.weight_buffer,
-				v_off * sizeof(glm::uvec2),
-				entry.vertices * 8,
-				buf.skin_weights.data()
+				v_off * sizeof(editor_skin::VertexSkin),
+				buf.skin.skin.size() * sizeof(editor_skin::VertexSkin),
+				buf.skin.skin.data()
 			);
 
 			glNamedBufferSubData(
@@ -462,6 +471,7 @@ export class SkinnedMesh: public Resource {
 					entry.state.cull_face = !(layer.shading_flags & 0x10);
 					entry.state.depth_test = !(layer.shading_flags & 0x40);
 					entry.state.depth_mask = !(layer.shading_flags & 0x80);
+					entry.skin_average = g.skin_average;
 					entry.count = static_cast<uint32_t>(g.indices);
 					entry.first_index = static_cast<uint32_t>(g.base_index + index_base);
 					entry.base_vertex = static_cast<int32_t>(g.base_vertex + vertex_base);
@@ -671,7 +681,7 @@ export class SkinnedMesh: public Resource {
 		glUniform1i(7, id);
 
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, bones_ssbo_colored);
-		glNamedBufferData(bones_ssbo_colored, mdx->bones.size() * sizeof(glm::mat4), skeleton.world_matrices.data(), GL_DYNAMIC_DRAW);
+		glNamedBufferData(bones_ssbo_colored, bone_count * sizeof(glm::mat4), skeleton.world_matrices.data(), GL_DYNAMIC_DRAW);
 
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, skinned_mesh_globals.vertex_snorm_buffer);
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, skinned_mesh_globals.weight_buffer);
@@ -711,6 +721,7 @@ export class SkinnedMesh: public Resource {
 					glEnable(GL_CULL_FACE);
 				}
 
+				glUniform1i(2, i.skin_average);
 				glDrawElementsBaseVertex(
 					GL_TRIANGLES,
 					i.indices,

@@ -7,6 +7,7 @@ module;
 export module SkinnedMeshGlobals;
 
 import std;
+import EditorSkin;
 
 /// Shared mega-buffers for all SkinnedMesh static and per-frame data.
 /// init_gl() must run on the main GL context before any worker thread submits a SkinnedMesh constructor.
@@ -22,7 +23,7 @@ export class SkinnedMeshGlobals {
 		uint32_t texture_base;
 	};
 
-	// Mirrors std430 layout in skinned_mesh_*.vert - 36 bytes.
+	// Mirrors std430 layout in skinned_mesh_*.vert - 40 bytes.
 	struct DrawInfo {
 		uint32_t instance_offset;
 		uint32_t bone_offset;
@@ -34,7 +35,9 @@ export class SkinnedMeshGlobals {
 		// Into layer_animations_ssbo for instance 0 of the draw; 0xFFFFFFFF for a layer that does not change with time.
 		uint32_t layer_animation_offset;
 		uint32_t layer_animation_stride; // entries per instance
+		uint32_t skin_average; // editor_skin::MapSkin::average of the drawn geoset
 	};
+	static_assert(sizeof(DrawInfo) == 40);
 
 	struct DrawElementsIndirectCommand {
 		GLuint count;
@@ -91,7 +94,7 @@ export class SkinnedMeshGlobals {
 		glNamedBufferStorage(tangent_buffer, max_vertices * 16, nullptr, GL_DYNAMIC_STORAGE_BIT);
 
 		glCreateBuffers(1, &weight_buffer);
-		glNamedBufferStorage(weight_buffer, max_vertices * sizeof(uint64_t), nullptr, GL_DYNAMIC_STORAGE_BIT);
+		glNamedBufferStorage(weight_buffer, max_vertices * sizeof(editor_skin::VertexSkin), nullptr, GL_DYNAMIC_STORAGE_BIT);
 
 		glCreateBuffers(1, &index_buffer);
 		glNamedBufferStorage(index_buffer, max_indices * sizeof(uint16_t), nullptr, GL_DYNAMIC_STORAGE_BIT);

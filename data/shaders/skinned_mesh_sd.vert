@@ -25,8 +25,9 @@ layout(std430, binding = 5) buffer layoutName5 {
     mat4 instance_matrices[];
 };
 
+// editor_skin::VertexSkin, 6 uints per vertex: 8 u16 node indices (two per uint), then 8 u8 weights (four per uint).
 layout(std430, binding = 6) buffer layoutName6 {
-	uvec2 skins[];
+	uint skins[];
 };
 
 layout(std430, binding = 7) buffer layoutName7 {
@@ -47,6 +48,7 @@ struct DrawInfo {
 	uint layer_index_local;
 	uint layer_animation_offset;
 	uint layer_animation_stride;
+	uint skin_average;
 };
 
 layout(std430, binding = 12) buffer DrawInfos {
@@ -129,21 +131,28 @@ vec3 unpack_uvec2_to_vec3(const uvec2 v, const float extent) {
 	return vec3(xf, yf, zf);
 }
 
+// As editable_mesh_sd.vert. SD matrix groups (average): the plain average of the weighted nodes. HD skin: weights out of 255.
+mat4 skin(const uint first_bone, const bool average) {
+	const uint base = uint(gl_VertexID) * 6u;
+	mat4 sum = mat4(0.0);
+	float total = 0.0;
+	for (uint i = 0u; i < 8u; i++) {
+		const float weight = float((skins[base + 4u + i / 4u] >> (8u * (i % 4u))) & 0xFFu);
+		// Only weighted influences are within the instance's bone_count.
+		if (weight > 0.0) {
+			sum += bone_matrices[first_bone + ((skins[base + i / 2u] >> (16u * (i % 2u))) & 0xFFFFu)] * weight;
+			total += weight;
+		}
+	}
+	return average ? (total > 0.0 ? sum / total : sum) : sum / 255.0;
+}
+
 void main() {
 	DrawInfo info = draw_infos[draw_info_base + uint(gl_DrawIDARB)];
 	const int instance_id = gl_InstanceID;
 	const uint instance_idx = info.instance_offset + uint(instance_id);
 
-	const uvec2 skin = skins[gl_VertexID];
-	const mat4 b0 = bone_matrices[info.bone_offset + uint(instance_id) * info.bone_count + (skin.x & 0x000000FFu)];
-	const mat4 b1 = bone_matrices[info.bone_offset + uint(instance_id) * info.bone_count + ((skin.x & 0x0000FF00u) >> 8)];
-	const mat4 b2 = bone_matrices[info.bone_offset + uint(instance_id) * info.bone_count + ((skin.x & 0x00FF0000u) >> 16)];
-	const mat4 b3 = bone_matrices[info.bone_offset + uint(instance_id) * info.bone_count + ((skin.x & 0xFF000000u) >> 24)];
-	const float w0 = (skin.y & 0x000000FFu) / 255.f;
-	const float w1 = ((skin.y & 0x0000FF00u) >> 8) / 255.f;
-	const float w2 = ((skin.y & 0x00FF0000u) >> 16) / 255.f;
-	const float w3 = ((skin.y & 0xFF000000u) >> 24) / 255.f;
-	const mat4 skin_matrix = b0 * w0 + b1 * w1 + b2 * w2 + b3 * w3;
+	const mat4 skin_matrix = skin(info.bone_offset + uint(instance_id) * info.bone_count, info.skin_average != 0u);
 
 	const vec3 vertex = unpack_uvec2_to_vec3(vertices[gl_VertexID], 8192.f);
 

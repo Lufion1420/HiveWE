@@ -128,6 +128,8 @@ Captures are written to a `captures\` folder next to the scripts. Copy the scrip
 - `--qa-map-instances <spec> --qa-offscreen --qa-script-out <log>`: renders placed model instances with the map renderer (pictures, timings, load/destroy cycles). Spec commands and exit codes: `src/main_window/map_instances_qa.h`.
   - `bench` times only queue and render, not skeleton posing. To run a model through `Map::update`, use a `particles;` line with a placed entry; for a model without particles add a `doodadbrush=` entry, which waives the live-particle check (the brush preview itself is posed by the brush).
   - Billboards, old versus new: the Storm VFX model M006 shows the difference. B016_ShardSpray_Fan sequence 0 draws nothing from 200 ms: capture at 50-100 ms.
+  - Old versus new runs: each build's sandbox needs that build's own `data/shaders`.
+  - After a crashing exe the hook runner may refuse the next launch. A crash loses the hook log, so record the exit code.
   - Hook models resolve textures through the map hierarchy, not their own folder: put them in the sandbox's `data\overrides`.
   - `grabFramebuffer()` PNGs of the map view are un-premultiplied, so blended particles show false rectangles.
   - The startup camera is at the map centre. Something in `data/test map` animates, so pixel-diff checks need units hidden.

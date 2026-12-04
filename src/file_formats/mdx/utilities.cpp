@@ -142,58 +142,6 @@ namespace mdx {
 	}
 
 
-	/// Technically SD supports infinite bones per vertex, but we limit it to 4 like HD does.
-	/// This could cause graphical inconsistencies with the game, but after more than 4 bones the contribution per bone is low enough that we don't care
-	std::vector<glm::u8vec4> MDX::matrix_groups_as_skin_weights(const Geoset& geoset) {
-		std::vector<glm::u8vec4> groups;
-		groups.reserve(geoset.matrix_groups.size());
-		std::vector<glm::u8vec4> weights;
-		weights.reserve(geoset.matrix_groups.size());
-
-		size_t bone_offset = 0;
-		for (const auto& group_size : geoset.matrix_groups) {
-			const int bone_count = std::min(group_size, 4u);
-			glm::uvec4 indices(0);
-			glm::uvec4 weightss(0);
-
-			const int weight = 255 / bone_count;
-			for (size_t j = 0; j < bone_count; j++) {
-				indices[j] = geoset.matrix_indices[bone_offset + j];
-				weightss[j] = weight;
-			}
-			weightss[0] += 255 % bone_count;
-
-			groups.push_back(indices);
-			weights.push_back(weightss);
-			bone_offset += group_size;
-		}
-
-		std::vector<glm::u8vec4> skin_weights;
-		skin_weights.reserve(groups.size() * 2);
-		for (const auto& vertex_group : geoset.vertex_groups) {
-			skin_weights.push_back(groups[vertex_group]);
-			skin_weights.push_back(weights[vertex_group]);
-		}
-
-		return skin_weights;
-	}
-
-	bool MDX::skin_fits_u8(const Geoset& geoset) {
-		return std::ranges::all_of(geoset.skin, [](const uint16_t entry) { return entry <= 255; });
-	}
-
-	std::vector<glm::u8vec4> MDX::skin_as_u8_weights(const Geoset& geoset) {
-		if (!skin_fits_u8(geoset)) {
-			throw std::runtime_error("Skin bone index above 255: the renderer packs skin entries into one byte each");
-		}
-		std::vector<glm::u8vec4> packed;
-		packed.reserve(geoset.skin.size() / 4);
-		for (size_t i = 0; i + 4 <= geoset.skin.size(); i += 4) {
-			packed.emplace_back(geoset.skin[i], geoset.skin[i + 1], geoset.skin[i + 2], geoset.skin[i + 3]);
-		}
-		return packed;
-	}
-
 	MDX& MDX::calculate_extents() {
 		for (auto& geoset : geosets) {
 			geoset.extent.minimum = glm::vec3(std::numeric_limits<float>::max());

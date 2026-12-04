@@ -252,7 +252,7 @@ export class RenderManager {
 			staging_team_color
 				.insert(staging_team_color.end(), mesh->render_team_color_indexes.begin(), mesh->render_team_color_indexes.end());
 
-			const size_t bone_count = mesh->mdx->bones.size();
+			const size_t bone_count = mesh->bone_count;
 			for (size_t k = 0; k < mesh->render_jobs.size(); k++) {
 				staging_bones.insert(
 					staging_bones.end(),
@@ -578,7 +578,7 @@ export class RenderManager {
 				continue;
 			}
 			const GLuint instance_count = static_cast<GLuint>(mesh->render_jobs.size());
-			const uint32_t bone_count = static_cast<uint32_t>(mesh->mdx->bones.size());
+			const uint32_t bone_count = mesh->bone_count;
 			const uint32_t skip_count = static_cast<uint32_t>(mesh->skip_count);
 
 			for (const auto& e : entries) {
@@ -599,6 +599,7 @@ export class RenderManager {
 				di.layer_index_local = e.layer_index_local;
 				di.layer_animation_stride = static_cast<uint32_t>(mesh->animated_layers.size());
 				di.layer_animation_offset = e.animation_slot < 0 ? no_layer_animation : off.layer_animation_offset + e.animation_slot;
+				di.skin_average = e.skin_average;
 				draw_infos.push_back(di);
 				keys.emplace_back(e.run, e.state);
 			}
@@ -694,7 +695,7 @@ export class RenderManager {
 			if (entries.empty()) {
 				continue;
 			}
-			const uint32_t bone_count = static_cast<uint32_t>(mesh->mdx->bones.size());
+			const uint32_t bone_count = mesh->bone_count;
 			const uint32_t skip_count = static_cast<uint32_t>(mesh->skip_count);
 			const uint32_t instance_id = inst.instance_id;
 
@@ -723,6 +724,7 @@ export class RenderManager {
 				di.layer_animation_offset = e.animation_slot < 0
 					? no_layer_animation
 					: layer_animation_offset + instance_id * di.layer_animation_stride + e.animation_slot;
+				di.skin_average = e.skin_average;
 				draw_infos.push_back(di);
 				states.push_back(e.state);
 			}

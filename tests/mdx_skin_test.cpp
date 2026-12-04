@@ -227,20 +227,6 @@ TEST_CASE("MDX SKIN: a bone index above 255 is refused when writing below v1400"
 	CHECK_NOTHROW((void)model.to_mdx(1800));
 }
 
-TEST_CASE("MDX SKIN: GPU packing keeps one byte per entry and refuses an index above 255") {
-	const mdx::MDX model = parse(build_model(1800, sample_skin()));
-	REQUIRE(mdx::MDX::skin_fits_u8(model.geosets[0]));
-	const auto packed = mdx::MDX::skin_as_u8_weights(model.geosets[0]);
-	REQUIRE_EQ(packed.size(), vertex_count * 2);
-	CHECK(packed[0] == glm::u8vec4(7, 1, 0, 0));
-	CHECK(packed[1] == glm::u8vec4(255, 0, 0, 0));
-	CHECK(packed[3] == glm::u8vec4(100, 80, 50, 25));
-
-	const mdx::MDX wide = parse(build_model(1800, sample_skin(300)));
-	CHECK_FALSE(mdx::MDX::skin_fits_u8(wide.geosets[0]));
-	CHECK_THROWS_AS(mdx::MDX::skin_as_u8_weights(wide.geosets[0]), std::runtime_error);
-}
-
 TEST_CASE("MDX SKIN: a v1800 SKIN count past the end of the file is refused") {
 	Bytes bytes = build_model(1800, sample_skin());
 	for (size_t i = 0; i + 8 <= bytes.size(); i++) {

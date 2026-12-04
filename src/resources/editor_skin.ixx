@@ -3,8 +3,8 @@ export module EditorSkin;
 import std;
 import MDX;
 
-/// Vertex skinning of the Model Editor renderer (EditableMesh and the editable_mesh_sd/hd shaders), GL-free so tests reach it. The
-/// map renderer (SkinnedMesh) keeps its own one-byte layout.
+/// Vertex skinning of the Model Editor renderer (EditableMesh and the editable_mesh_sd/hd shaders) and of the map renderer
+/// (SkinnedMesh and the skinned_mesh shaders), GL-free so tests reach it.
 export namespace editor_skin {
 	/// Node matrices the bone buffer can hold: indices are 16 bits.
 	constexpr std::size_t max_nodes = 65536;
@@ -123,7 +123,8 @@ export namespace editor_skin {
 	};
 
 	/// pack() that never refuses a geoset: when geoset_problem reports something, every vertex follows node 0 and one line naming
-	/// `model` is logged. Not yet used by the renderer (SkinnedMesh still packs one byte per entry).
+	/// `model` is logged. `node_count` is at least 1 for a loaded model (MDX::validate adds a bone to a model without one); with 0 the
+	/// result still says bone_count 1, so the caller must not upload more matrices than it has.
 	MapSkin pack_for_map(const mdx::Geoset& geoset, const std::size_t node_count, const std::string_view model) {
 		MapSkin result;
 		result.problem = geoset_problem(geoset, node_count);

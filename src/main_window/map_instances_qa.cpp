@@ -176,6 +176,9 @@ namespace {
 
 	/// The `skin` command: see map_instances_qa.h. Reads the model again, as SkinnedMesh drops the geometry after its upload.
 	QString run_skin(const QString& path) {
+		if (path.isEmpty()) {
+			throw std::runtime_error("skin needs a model path");
+		}
 		auto file = hierarchy.open_file(path.toStdString());
 		if (!file) {
 			throw std::runtime_error(file.error());
@@ -208,7 +211,7 @@ namespace {
 				}
 			}
 		}
-		return QString("skin %1: %2 node slots, %3 bones (matrices uploaded per instance today), bone_count needed %4, max influences %5, "
+		return QString("skin %1: %2 node slots, %3 bones, bone_count (matrices uploaded per instance) %4, max influences %5, "
 					   "%6 of %7 geosets fall back to node 0")
 			.arg(path)
 			.arg(node_count)
