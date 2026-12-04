@@ -78,7 +78,7 @@ Captures are written to a `captures\` folder next to the scripts. Copy the scrip
 
 ## Offscreen QA runs (user request 2026-11-22: test windows must not disturb the user)
 
-- Launch HiveWE only with `--qa-offscreen --theme "<name>" --palette <terrain|doodads|units|pathing|regions> --window-size WxH`. `--qa-dump-layout <file>` writes widget widths and the markers `OVER_VIEWPORT` and `DEEPEST_OFFENDER`.
+- Launch HiveWE only with `--qa-offscreen --theme "<name>" --palette <terrain|doodads|units|pathing|regions> --window-size WxH`. `--qa-dump-layout <file>` writes widget widths and the markers `OVER_VIEWPORT` and `DEEPEST_OFFENDER`. Leaving `--palette` out keeps the old themes' ribbon on the Home tab (for captures of that tab).
 - Before EVERY launch of a copied exe, with any flags (`--resave` included), verify that `platforms\qwindows.dll` and all Qt DLLs are beside it, and abort otherwise: launch through a runner script that refuses without them. No flag suppresses Qt's "no platform plugin" box, which appeared on the user's screen on 2026-11-28 and again on 2026-12-03 (a `--resave` run before `platforms\` was copied).
 - Start it with .NET `ProcessStartInfo` (`UseShellExecute=false`, `CreateNoWindow=true`). `Start-Process` on the console-subsystem exe pops a console window that takes foreground; `-WindowStyle Hidden` leaves the Qt window unpainted.
 - A PowerShell runner that samples memory: `Process.PeakWorkingSet64` throws while HiveWE is exiting. Retry until `HasExited`, or a

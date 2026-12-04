@@ -1,6 +1,6 @@
 # deploy-local
 
-`deploy.ps1 [-Target <folder>]` replaces a local HiveWE install with the current `build/Agent/Release` output. It never builds.
+`deploy.ps1 [-Target <folder>] [-Scratch <folder>]` replaces a local HiveWE install with the current `build/Agent/Release` output. It never builds. It deletes the whole `-Scratch` folder (at start and after success): pass a dedicated subfolder, never the session scratchpad itself.
 
 A check for sources newer than the exe (is the build stale?) must ignore `data/tools/logs`, `data/tools/backups` and `data/tools/{blizzard,common,war3map}.j`: gitignored runtime output, not sources.
 

@@ -29,6 +29,7 @@ Qt Widgets + docking (`ads::CDockManager`). Respect `.ui` layout files.
 
 - `window_handler.create_or_raise<T>()` for singleton-like tool windows. A window showing map data must be opened this way with `WA_DeleteOnClose`, so `window_handler.close_all()` on a map change drops it. Save As closes nothing: before a destructive action on map-relative paths, re-check the map and its folder.
 - Editor text (for example a Trigger Editor tab) reaches `map->triggers` only when saved or closed. A feature that only inspects the current state must read the open windows too, without writing into the map. One that outputs the map as Save does (Save, Test Map, protected build) calls `HiveWE::apply_open_editors()`, which writes that text into the open map.
+- A window-modal dialog on the main window does not block the parentless Trigger and Object Editors. They are safe during it only while they have no save, load or application-wide shortcut.
 - `Palette` subclasses for brush/context tools.
 - Sidebar palettes orchestrated from `src/main_window/hivewe.cpp` — visibility vs active brush are separate.
 - Models in `src/models/` — extend models, not duplicate widget state.

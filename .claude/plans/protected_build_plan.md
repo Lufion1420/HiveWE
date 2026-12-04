@@ -4,7 +4,11 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-04)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring); the window has no menu entry until step 7. Steps 7 to 10 are not started. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring). Step 7 shipped 2026-12-04 (7a 09f750a7, 7b ffb11f4f), tested with the stub packer only. Steps 8 and 9 remain. Asana 1220968666340981.
+
+Minor leftovers from step 7:
+- No "waiting" text while Build waits up to 30 s for another packer run.
+- A doc comment in `hivewe.h` is misplaced above `open_warmash_build` (it belongs to `warmash_build_context`).
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -273,7 +277,7 @@ Notes still open:
 - The lock around the game launch in `play_test` is verified by reading only.
 - UNC output, backup and key paths are allowed: keep their disk checks off the UI thread.
 
-### Step 7 (Sonnet): setting, version check, project id, keygen
+### Step 7 (Sonnet): setting, version check, project id, keygen (shipped 2026-12-04, 09f750a7, ffb11f4f)
 Brief: Settings > Testing row; auto-detect (1.2); version check on a worker thread with a 10 s timeout (kill after); "Create Project Id" runs `project-init` and re-reads the file; "New Key..." dialog runs `keygen` (never killed by HiveWE; on failure checks whether a file now exists and says so); key path remembered; `fingerprint` shown.
 Acceptance:
 1. Stub: version interface 1 ok, 2 refused, garbage refused, timeout refused; result cached per exe path and modification time.
