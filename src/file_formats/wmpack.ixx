@@ -29,9 +29,10 @@ export module WmPack;
 
 namespace fs = std::filesystem;
 
-/// Reader for `.wmpack` effect packs, format version 1. The spec is WarMash docs/formats/effect-pack.md (check numbers and reason codes
+/// Reader for `.wmpack` effect packs, format version 1.1. The spec is WarMash docs/formats/effect-pack.md (check numbers and reason codes
 /// below are its "Reader check list"). A pack is untrusted input: no field is used before it is checked, and nothing is thrown out of
-/// WmPack::open or WmPack::unpack. Entry names are never used as filesystem paths. There is no writer.
+/// WmPack::open or WmPack::unpack. Entry names are never used as filesystem paths. A model payload (MDX8 or MDXR) is not checked against
+/// its VERS: the MDX reader loads it by the version it holds. There is no writer.
 
 /// Why a pack was refused. `code` is the spec reason code, or `read_error` / `out_of_memory` when the file could not be read at all.
 export struct PackRefusal {
@@ -348,7 +349,7 @@ namespace wmpack_detail {
 			entry.reason = reason;
 		};
 
-		const bool known_format = model ? format == "MDX8"
+		const bool known_format = model ? format == "MDX8" || format == "MDXR"
 			: texture                   ? format == "BLP1" || format == "TGA " || format == "DDS "
 										: format == "JSON";
 		if (entry.version != 1) {

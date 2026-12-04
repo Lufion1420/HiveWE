@@ -39,6 +39,12 @@ entry	full.wmpack	Shot.wmfx.json	SIDE	ok	66	c292f3b6	-
 entry	full.wmpack	Spark.dds	TEXR	ok	136	2a591bfd	-
 entry	full.wmpack	war3mapImported\fx\Glow.tga	TEXR	ok	22	e5c9395b	-
 entry	full.wmpack	war3mapImported\fx\Ring.blp	TEXR	ok	1212	85cb95de	-
+pack	mdxr_model.wmpack	load	-
+entry	mdxr_model.wmpack	Shot.mdx	MODL	ok	672	54a6567b	-
+entry	mdxr_model.wmpack	Spark.dds	TEXR	ok	136	2a591bfd	-
+pack	mdxr_payload_v800.wmpack	load	-
+entry	mdxr_payload_v800.wmpack	Ring.blp	TEXR	ok	1212	85cb95de	-
+entry	mdxr_payload_v800.wmpack	Shot.mdx	MODL	ok	672	49c52813	-
 pack	minimal.wmpack	load	-
 entry	minimal.wmpack	a.tga	TEXR	ok	22	e5c9395b	-
 pack	misaligned_offset.wmpack	refuse	misaligned_offset

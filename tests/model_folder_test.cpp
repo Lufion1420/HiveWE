@@ -1,5 +1,6 @@
 #define DOCTEST_CONFIG_USE_STD_HEADERS
 #include <doctest/doctest.h>
+#include <zlib.h>
 
 import std;
 import BinaryReader;
@@ -13,6 +14,8 @@ import SkeletalModelInstance;
 import Utilities;
 import <glm/glm.hpp>;
 import <glm/gtc/quaternion.hpp>;
+
+#include "wmpack_builder.h"
 
 namespace fs = std::filesystem;
 
@@ -566,6 +569,49 @@ TEST_CASE("model folder: a forged bind pose count is refused, not wrapped") {
 	}
 	BinaryReader reader(std::vector<u8, default_init_allocator<u8>>(writer.buffer.begin(), writer.buffer.end()));
 	CHECK_THROWS_AS(mdx::MDX { reader }, std::out_of_range);
+}
+
+// .wmpack 1.1 (Asana 1221176080680463): MDXR model entries are read by their own VERS, like a loose file.
+TEST_CASE("model folder: the MDXR test packs load through the loader with their own version") {
+	const fs::path fixtures = fs::path(WMPACK_FIXTURES_DIR);
+	const std::vector<std::pair<const char*, std::uint32_t>> packs { { "mdxr_model.wmpack", 1000 }, { "mdxr_payload_v800.wmpack", 800 } };
+	for (const auto& [pack, version] : packs) {
+		CAPTURE(pack);
+		const auto loaded = load_model_from_disk(fixtures / pack / "Shot.mdx");
+		REQUIRE_MESSAGE(loaded.has_value(), (loaded ? std::string() : loaded.error()));
+		CHECK(loaded->mdx->version == version);
+	}
+
+	const auto loaded = load_model_from_disk(fixtures / "mdxr_model.wmpack" / "Shot.mdx");
+	REQUIRE(loaded.has_value());
+	CHECK(std::ranges::any_of(loaded->mdx->textures, [](const mdx::Texture& texture) { return texture.file_name == fs::path("Spark.dds"); }));
+	const auto names = list_pack_models(fixtures / "mdxr_model.wmpack");
+	REQUIRE(names.has_value());
+	CHECK(*names == std::vector<std::string> { "Shot.mdx" });
+}
+
+// The container does not look into the payload: the same bytes load as MDXR and as MDX8.
+TEST_CASE("model folder: Reforged version models in a pack load as MDXR and as MDX8") {
+	const ScratchFolder scratch;
+	const mdx::MDX model = minimal_model("minimal_v1000.mdl");
+	for (const std::uint32_t version : { 1000u, 1100u, 1200u }) {
+		const auto buffer = model.to_mdx(version).buffer;
+		const wmpack_build::Bytes bytes(buffer.begin(), buffer.end());
+		for (const std::string format : { "MDXR", "MDX8" }) {
+			CAPTURE(version);
+			CAPTURE(format);
+			wmpack_build::Item item = wmpack_build::model_item("Shot.mdx", bytes);
+			item.format = format;
+			const fs::path pack = scratch.root / std::format("{}_{}.wmpack", format, version);
+			wmpack_build::write_bytes(pack, wmpack_build::build({ item }));
+
+			const auto loaded = load_model_from_disk(pack / "Shot.mdx");
+			REQUIRE_MESSAGE(loaded.has_value(), (loaded ? std::string() : loaded.error()));
+			CHECK(loaded->mdx->version == version);
+			CHECK(loaded->mdx->geosets.size() == 1);
+			CHECK(loaded->mdx->materials.size() == 1);
+		}
+	}
 }
 
 // Optional sweep (prints counts, asserts no crash): set HIVEWE_BROWSER_MODEL_DIR to a folder of models (read only). "parsed" is what the

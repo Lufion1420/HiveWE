@@ -185,7 +185,7 @@ TEST_CASE("wmpack: every line of the vendored expected.txt") {
 			files.insert(file.path().filename().string());
 		}
 	}
-	REQUIRE(files.size() == 43);
+	REQUIRE(files.size() == 45);
 	REQUIRE(expected.size() == files.size());
 
 	std::size_t checked = 0;
@@ -417,6 +417,18 @@ TEST_CASE("wmpack: entry checks at open and the required flag") {
 	CHECK(status(item("META.JSON", "META", "JSON")) == "ok");
 	CHECK(status(item("a.bin", "modl", "MDX8")) == "skipped");
 	CHECK(status(item("a.mdx", "MODL", "MDX9")) == "unknown_format");
+	// Version 1.1: MDXR, compared byte for byte and for models only.
+	CHECK(status(item("a.mdx", "MODL", "MDXR")) == "ok");
+	CHECK(status(item("a.mdx", "MODL", "mdxr")) == "unknown_format");
+	CHECK(status(item("a.mdx", "MODL", "MDXr")) == "unknown_format");
+	CHECK(status(item("a.mdx", "MODL", "MDX7")) == "unknown_format");
+	CHECK(status(item("a.blp", "TEXR", "MDXR")) == "unknown_format");
+	CHECK(status(item("a.mdl", "MODL", "MDXR")) == "name_form");
+	{
+		Item required = item("a.mdx", "MODL", "MDXR");
+		required.flags = 1;
+		CHECK(open_code(build({ required })) == "load");
+	}
 	CHECK(status(item("a.tga", "TEXR", "TGA\0")) == "unknown_format");
 	CHECK(status(item("meta.json", "META", "BLP1")) == "unknown_format");
 	CHECK(status(item("a.png", "TEXR", "BLP1")) == "format_extension");
@@ -1261,70 +1273,91 @@ TEST_CASE("wmpack: bare and unreadable pack paths load no model") {
 }
 
 TEST_CASE("wmpack: damaged models in a pack are errors, never a crash") {
-	const ScratchFolder scratch(L"damaged_models");
-	const Bytes good = mdx_bytes({ "a.blp" });
-	int packs = 0;
-	// Loads `item` as the only model of a new pack.
-	const auto load = [&](const Item& item) {
-		const fs::path file = scratch.root / std::format("p{}.wmpack", packs++);
-		write_bytes(file, build({ item }));
-		std::expected<LoadedModel, std::string> loaded = std::unexpected(std::string("not run"));
-		CHECK_NOTHROW(loaded = load_model_from_disk(file / "Shot.mdx"));
-		return loaded;
-	};
-	REQUIRE(load(model_item("Shot.mdx", good)).has_value());
+	// Both model formats; plain loop, as SUBCASE is unreliable in one.
+	for (const std::string format : { "MDX8", "MDXR" }) {
+		CAPTURE(format);
+		const ScratchFolder scratch(std::format(L"damaged_models_{}", std::wstring(format.begin(), format.end())));
+		const Bytes good = mdx_bytes({ "a.blp" });
+		int packs = 0;
+		const auto model_item = [&](const std::string& name, const Bytes& raw) {
+			Item item = wmpack_build::model_item(name, raw);
+			item.format = format;
+			return item;
+		};
+		// Loads `item` as the only model of a new pack.
+		const auto load = [&](const Item& item) {
+			const fs::path file = scratch.root / std::format("p{}.wmpack", packs++);
+			write_bytes(file, build({ item }));
+			std::expected<LoadedModel, std::string> loaded = std::unexpected(std::string("not run"));
+			CHECK_NOTHROW(loaded = load_model_from_disk(file / "Shot.mdx"));
+			return loaded;
+		};
+		REQUIRE(load(model_item("Shot.mdx", good)).has_value());
 
-	CHECK(error_of(load(model_item("Shot.mdx", bytes_of("this is not a model")))) == "This is not an MDX file.");
-	CHECK(error_of(load(model_item("Shot.mdx", {}))) == "This is not an MDX file.");
+		CHECK(error_of(load(model_item("Shot.mdx", bytes_of("this is not a model")))) == "This is not an MDX file.");
+		CHECK(error_of(load(model_item("Shot.mdx", {}))) == "This is not an MDX file.");
 
-	// Cut short: what the same bytes give as a loose file, and an error text whenever that is no model.
-	std::size_t refused = 0;
-	for (std::size_t i = 1; i <= 10; ++i) {
-		const std::size_t length = good.size() * i / 11;
-		CAPTURE(length);
-		const Bytes cut(good.begin(), good.begin() + length);
-		const fs::path loose = scratch.root / "cut.mdx";
-		write_bytes(loose, cut);
-		const auto from_pack = load(model_item("Shot.mdx", cut));
-		CHECK(from_pack.has_value() == load_model_from_disk(loose).has_value());
-		if (!from_pack) {
-			CHECK_FALSE(from_pack.error().empty());
-			++refused;
+		// A wrong magic number, and a version 1000 header followed by garbage.
+		Bytes magic = good;
+		magic[0] = 'X';
+		CHECK(error_of(load(model_item("Shot.mdx", magic))) == "This is not an MDX file.");
+		Bytes garbage = bytes_of("MDLXVERS");
+		garbage.resize(16 + 64, 0xFF);
+		put<std::uint32_t>(garbage, 8, 4);
+		put<std::uint32_t>(garbage, 12, 1000);
+		const auto junk = load(model_item("Shot.mdx", garbage));
+		REQUIRE_FALSE(junk.has_value());
+		CHECK(junk.error().contains("is not a readable model"));
+
+		// Cut short: what the same bytes give as a loose file, and an error text whenever that is no model.
+		std::size_t refused = 0;
+		for (std::size_t i = 1; i <= 10; ++i) {
+			const std::size_t length = good.size() * i / 11;
+			CAPTURE(length);
+			const Bytes cut(good.begin(), good.begin() + length);
+			const fs::path loose = scratch.root / "cut.mdx";
+			write_bytes(loose, cut);
+			const auto from_pack = load(model_item("Shot.mdx", cut));
+			CHECK(from_pack.has_value() == load_model_from_disk(loose).has_value());
+			if (!from_pack) {
+				CHECK_FALSE(from_pack.error().empty());
+				++refused;
+			}
 		}
+		CHECK(refused > 0);
+
+		// A vertex count far past the chunk.
+		Bytes forged = good;
+		constexpr std::string_view tag = "VRTX";
+		const auto vertices = std::search(forged.begin(), forged.end(), tag.begin(), tag.end());
+		REQUIRE(vertices != forged.end());
+		put<std::uint32_t>(forged, static_cast<std::size_t>(vertices - forged.begin()) + 4, 0x7FFFFFFF);
+		const auto past = load(model_item("Shot.mdx", forged));
+		REQUIRE_FALSE(past.has_value());
+		CHECK(past.error().starts_with("Shot.mdx in "));
+		CHECK(past.error().contains("is not a readable model"));
+
+		const auto undrawable = load(model_item("Shot.mdx", mdx_bytes({}, [](mdx::MDX& m) { m.geosets[0].faces[2] = 9; })));
+		REQUIRE_FALSE(undrawable.has_value());
+		CHECK(undrawable.error().contains("damaged"));
+
+		Item bad_zlib = model_item("Shot.mdx", good);
+		bad_zlib.compression = 1;
+		CHECK(error_of(load(bad_zlib)).ends_with("cannot be used (bad_zlib)"));
+		Item bad_crc = model_item("Shot.mdx", good);
+		bad_crc.crc ^= 1;
+		CHECK(error_of(load(bad_crc)).ends_with("cannot be used (crc_mismatch)"));
+		// The same pack says the same of it the next time.
+		const fs::path last = scratch.root / std::format("p{}.wmpack", packs - 1);
+		CHECK(error_of(load_model_from_disk(last / "Shot.mdx")).ends_with("cannot be used (crc_mismatch)"));
+
+		// A lack of memory is reported and the next try works.
+		const fs::path file = scratch.root / "memory.wmpack";
+		write_bytes(file, build({ model_item("Shot.mdx", good) }));
+		wmpack_fail_next_allocation();
+		CHECK(error_of(load_model_from_disk(file / "Shot.mdx")) == "Shot.mdx in memory.wmpack cannot be used (out_of_memory)");
+		CHECK(load_model_from_disk(file / "Shot.mdx").has_value());
 	}
-	CHECK(refused > 0);
-
-	// A vertex count far past the chunk.
-	Bytes forged = good;
-	constexpr std::string_view tag = "VRTX";
-	const auto vertices = std::search(forged.begin(), forged.end(), tag.begin(), tag.end());
-	REQUIRE(vertices != forged.end());
-	put<std::uint32_t>(forged, static_cast<std::size_t>(vertices - forged.begin()) + 4, 0x7FFFFFFF);
-	const auto past = load(model_item("Shot.mdx", forged));
-	REQUIRE_FALSE(past.has_value());
-	CHECK(past.error().starts_with("Shot.mdx in "));
-	CHECK(past.error().contains("is not a readable model"));
-
-	const auto undrawable = load(model_item("Shot.mdx", mdx_bytes({}, [](mdx::MDX& m) { m.geosets[0].faces[2] = 9; })));
-	REQUIRE_FALSE(undrawable.has_value());
-	CHECK(undrawable.error().contains("damaged"));
-
-	Item bad_zlib = model_item("Shot.mdx", good);
-	bad_zlib.compression = 1;
-	CHECK(error_of(load(bad_zlib)).ends_with("cannot be used (bad_zlib)"));
-	Item bad_crc = model_item("Shot.mdx", good);
-	bad_crc.crc ^= 1;
-	CHECK(error_of(load(bad_crc)).ends_with("cannot be used (crc_mismatch)"));
-	// The same pack says the same of it the next time.
-	const fs::path last = scratch.root / std::format("p{}.wmpack", packs - 1);
-	CHECK(error_of(load_model_from_disk(last / "Shot.mdx")).ends_with("cannot be used (crc_mismatch)"));
-
-	// A lack of memory is reported and the next try works.
-	const fs::path file = scratch.root / "memory.wmpack";
-	write_bytes(file, build({ model_item("Shot.mdx", good) }));
-	wmpack_fail_next_allocation();
-	CHECK(error_of(load_model_from_disk(file / "Shot.mdx")) == "Shot.mdx in memory.wmpack cannot be used (out_of_memory)");
-	CHECK(load_model_from_disk(file / "Shot.mdx").has_value());
 }
 
 TEST_CASE("wmpack: real packs under HIVEWE_WMPACK_DIR") {

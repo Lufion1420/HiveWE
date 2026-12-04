@@ -41,7 +41,7 @@ WC3 compatibility is fragile — tiny ordering or field-size mistakes break save
 - `hive::unordered_map` (ankerl dense) iterates in insertion order until an erase, which moves the last entry into the gap.
 - A custom object's useSpecific fields resolve only through its row's `code`, so a row lost while copying shows up as a save failure, not a load failure.
 - To force a refused save in a test: `anam` with data_pointer=1 gives column `namea`, which has no meta id (`tests/fixtures/resave/unwritable_field.w3a`).
-- Effect packs (`.wmpack`, spec link and notes in `.claude/plans/wmpack_reader.md`): `WmPack::find` hides entries that an earlier unpack found broken, so plan-then-compare flows use `find_at_open` (a plan made again must say the same).
+- Effect packs (`.wmpack`, read only, format 1.1; spec link and notes in `.claude/plans/wmpack_reader.md`): `WmPack::find` hides entries that an earlier unpack found broken, so plan-then-compare flows use `find_at_open` (a plan made again must say the same).
 
 ## Game version support
 

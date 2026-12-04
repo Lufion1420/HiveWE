@@ -1,12 +1,13 @@
 # Storm VFX R4: open .wmpack effect packs (Asana 1220963798776370), implementation note
 
 Status (ticket 1220963798776370, 2026-11-29): step 1 (reader) shipped in ccc28358; step 2 (Model Editor, Model Browser, Import)
-built and verified (Targeted QA). Leftovers: Asana 1220988768248125.
+built and verified (Targeted QA). Leftovers: Asana 1220988768248125. Format 1.1 (MODL may be MDXR, MDX VERS >= 1000) is read since
+2026-12-04: no VERS check, a model loads by its own VERS. HiveWE writes no packs, so the spec's writer rules do not apply.
 - Orchestrator calls 2026-11-28 (user may overrule): the test packs are copied into `tests/fixtures/wmpack/`; the tables are read as a
   stream.
 
-Spec (link, do not copy): D:\Stuff\Warcraft_3_All_Assets\Projects\WarMash\docs\formats\effect-pack.md, WarMash commit 12e997ad
-(2026-11-28 16:37, "Define .wmpack flag classes with an encrypted bit"). Test vectors: same folder, effect-pack-testdata\ (same commit).
+Spec (link, do not copy): D:\Stuff\Warcraft_3_All_Assets\Projects\WarMash\docs\formats\effect-pack.md, WarMash commit 78c98bb9
+(2026-12-04, "Add .wmpack 1.1: MDXR model payload for v1000+ MDX"). Test vectors: same folder, effect-pack-testdata\ (same commit).
 Tags: [measured] = bytes or runs observed this session, [cited] = doc or code read, [inferred], unknown.
 
 ## 0. Evidence gathered
@@ -16,7 +17,7 @@ Tags: [measured] = bytes or runs observed this session, [cited] = doc or code re
 - oversize.wmpack: raw size field 268435457; the stream really inflates to 268435457 bytes (streamed check, 1 MiB chunks) [measured].
 - encrypted_opaque.wmpack: 40 bytes, flags 1, header size 0, every field from offset 16 all 0xFF [measured]. Doing 3a/3b before 4 is
   what makes it "encrypted", not "bad_header_size".
-- newer_minor.wmpack: minor 1, header size 48, record size 80, flags 0x80000000, entry flags 0x8000 on both records [measured].
+- newer_minor.wmpack (as of 12e997ad; minor 2 since 78c98bb9): minor 1, header size 48, record size 80, flags 0x80000000, entry flags 0x8000 on both records [measured].
 - minimal.wmpack equals the example table of the spec byte for byte (161 bytes, table CRC 62C0ED5F) [measured].
 - Real packs: C:\Users\mauri\Desktop\Model -Conversions WIP\Storm_VFX\_packs\ holds 150 .wmpack files in 10 groups, not 139
   [measured]. All 150 load; header minor 0, header size 40, flags 0 on all; 1579 entries, all ok: 1277 TEXR/BLP1/stored,
@@ -77,7 +78,7 @@ API sketch (names are suggestions):
  Entry checks at open (status only, unless check 16 fires):
    a type not MODL/TEXR/SIDE/META -> skipped, no further entry checks
    b version != 1 -> unknown_version
-   c format not listed (MODL: MDX8; TEXR: BLP1, "TGA ", "DDS "; SIDE and META: JSON) -> unknown_format
+   c format not listed (MODL: MDX8 or MDXR; TEXR: BLP1, "TGA ", "DDS "; SIDE and META: JSON) -> unknown_format
    d compression not 0 or 1 -> unknown_compression
    e TEXR key extension .blp/.tga/.dds must match BLP1/"TGA "/"DDS " -> format_extension
    f MODL key ends ".mdx", SIDE key ends ".wmfx.json", META key == "meta.json" -> name_form
@@ -127,7 +128,8 @@ Plan decisions the user may overrule:
 
 ## 5. Consumer-level risks of a crafted pack (pack content is as untrusted as a loose file)
 - MODL bytes are an arbitrary MDX: always through parse_drawable_mdx, never MDX::load alone. Known reader gaps still apply:
-  read_vector<float>(count * 12) 32-bit multiply near mdx_reader.cpp:750 (filed) [cited hivewe-file-formats.md]. MDX::load accepts any VERS, so a MODL marked MDX8 that holds v1000 bytes still loads; the container
+  read_vector<float>(count * 12) 32-bit multiply near mdx_reader.cpp:750 (filed) [cited hivewe-file-formats.md].
+  MDX::load accepts any VERS, so a MODL whose format (MDX8, MDXR) disagrees with its VERS still loads; the container
   must not inspect payloads (spec) [cited].
 - Textures: a BLP/TGA/DDS up to the 64 MiB cap reaches blp::load or SOIL as a loose file would (existing risk, not new) [inferred].
 - Names: a feature that extracts entries to disk under their own names needs Windows rules the spec lacks (segments ending in "." or
