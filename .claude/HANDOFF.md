@@ -5,20 +5,19 @@ Written 2026-12-04 (session 63 of the project). Overwritten at each handoff. For
 - Spawn count this session: 6 (plus resumes).
 
 ## Checks waiting on the user
-1. Approve (or correct) the restore window screenshots (gate 2): `designs/proposals/protected-build/prototype/restore-{r1,r2,r3,r4a,r4b,o2}-{dark,light}.png`. Known differences from the mockup: R4a focused password field has a red border (mockup blue); disabled "Source backup" check icon is grey, not faded green; taller busy bar; native title bar with minimize and maximize.
-2. Optional, 2 minutes: open a copy of a map that places a large Storm effect and click the effect to select it (real mouse picking on the new skin layout is untested).
+1. Optional, 2 minutes: open a copy of a map that places a large Storm effect and click the effect to select it (real mouse picking on the new skin layout is untested).
 
 Passed: Tools menu "Build Protected WarMash Map..." entry (user, 2026-12-04). Earlier passes: see this file at 7498a2c8 / 0e60921c history. Deferred by the user: `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
 - Map effects 1220963821845299: step 3 shipped (cdb3c649, pushed, deployed; review APPROVE, QA PASS, ctest 1043/1043). Map view warning dropped by the user. Ticket completed and in Done.
-- Protected build 1220968666340981 (in "Next up"): step 8 (restore) approved. Only the Qt prototype is done and it is UNCOMMITTED: `src/menus/warmash_restore_dialog.{h,cpp}` (new), `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, `src/menus/test_launch_dialogs.cpp`, and the `restore-*.png` files. cpp-dev ran build and ctest 1043/1043; not reviewed or QA'd. The deployed app is cdb3c649 without it.
+- Protected build 1220968666340981 (in "Next up"): step 8 (restore) approved. Only the Qt prototype is done and it is UNCOMMITTED: `src/menus/warmash_restore_dialog.{h,cpp}` (new), `src/CMakeLists.txt`, `src/main.cpp`, `src/main_window/hivewe.cpp`, `src/menus/test_launch_dialogs.cpp`, and the `restore-*.png` files. cpp-dev ran build and ctest 1043/1043; not reviewed or QA'd. The user APPROVED the screenshots (gate 2) on 2026-12-04, including the listed differences from the mockup. The deployed app is cdb3c649 without it.
 - CI: check the run for cdb3c649.
 - Older open items: see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Protected build 1220968666340981, step 8: after the screenshots are approved, review, QA and commit the prototype, then wire the restore (`.claude/plans/protected_build_plan.md` "Step 8").
+1. Protected build 1220968666340981, step 8 (screenshots approved): review, QA and commit the prototype, then wire the restore (`.claude/plans/protected_build_plan.md` "Step 8").
 
 ## Backlog only, not next steps
 Asana "Backlog" and "Harness and quality follow-ups" columns. Top roadmap ticket "Image loading leftovers" 1220936645897527. Protected build step 9 (real packer). `designs/README.md` still names the old headless Chrome path.
