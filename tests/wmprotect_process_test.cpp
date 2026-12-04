@@ -164,6 +164,35 @@ namespace {
 		return gone;
 	}
 
+	/// An inheritable pipe that somebody is blocked reading, as a CI runner hands down to the test: a PeekNamedPipe on it from any process
+	/// that inherited it does not return until the read ends.
+	struct BusyInheritedPipe {
+		HANDLE read_end = nullptr;
+		HANDLE write_end = nullptr;
+		std::thread reader;
+
+		BusyInheritedPipe() {
+			SECURITY_ATTRIBUTES inheritable { .nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE };
+			REQUIRE(CreatePipe(&read_end, &write_end, &inheritable, 0));
+			SetHandleInformation(write_end, HANDLE_FLAG_INHERIT, 0);
+			reader = std::thread([handle = read_end]() {
+				char byte = 0;
+				DWORD read = 0;
+				ReadFile(handle, &byte, 1, &read, nullptr);
+			});
+			// Time for the read to start.
+			std::this_thread::sleep_for(100ms);
+		}
+		~BusyInheritedPipe() {
+			// Ends the read.
+			CloseHandle(write_end);
+			reader.join();
+			CloseHandle(read_end);
+		}
+		BusyInheritedPipe(const BusyInheritedPipe&) = delete;
+		BusyInheritedPipe& operator=(const BusyInheritedPipe&) = delete;
+	};
+
 	void check_no_sentinel(const RunResult& result) {
 		CHECK_FALSE(utf8(result.end.text).contains(sentinel_utf8));
 		CHECK_FALSE(utf8(result.details).contains(sentinel_utf8));
@@ -708,6 +737,17 @@ TEST_CASE("wmprotect process: a program started during a run cannot read the pas
 	const fs::path go = scratch.root / L"go";
 	const Stub packer(scratch.root / L"packer", { "mark=" + line_of(started), "waitfile=" + line_of(go), "stdin", "exit=0" });
 	const std::array<std::wstring_view, 2> passwords { sentinel, sentinel };
+	const BusyInheritedPipe stranger;
+	// What this process holds already (its own stdout, whatever a runner handed down, the pipe above) is no password pipe, and peeking
+	// into it can hang the second program below: it stops being inherited. Everything the run creates from here on is left as it is.
+	// GetHandleInformation and SetHandleInformation do not wait for a pending read.
+	for (std::uintptr_t value = 4; value < 0x10000; value += 4) {
+		const auto handle = reinterpret_cast<HANDLE>(value);
+		DWORD flags = 0;
+		if (GetHandleInformation(handle, &flags) && (flags & HANDLE_FLAG_INHERIT)) {
+			SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+		}
+	}
 	Events events;
 	auto run = start(keygen_request(packer.exe, scratch.root / L"new.wmdevkey", L""), passwords, events.events());
 	REQUIRE(run.has_value());
@@ -719,7 +759,8 @@ TEST_CASE("wmprotect process: a program started during a run cannot read the pas
 	// test_launch::start_program (it needs a QCoreApplication), and holds only as long as start_program keeps process_start_mutex.
 	const Stub other(scratch.root / L"other", { "peek", "exit=0" });
 	std::wstring command_line = L"\"" + other.exe.native() + L"\"";
-	STARTUPINFOW startup { .cb = sizeof(STARTUPINFOW) };
+	// No standard handles: the values of this process's own would mean nothing, or something else, in the child.
+	STARTUPINFOW startup { .cb = sizeof(STARTUPINFOW), .dwFlags = STARTF_USESTDHANDLES };
 	PROCESS_INFORMATION info {};
 	BOOL created = FALSE;
 	{
