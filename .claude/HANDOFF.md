@@ -11,7 +11,7 @@ Passed: protected-file refusal warning (user, 2026-12-04); unit selection in the
 
 ## State
 - Map view particles 1221153570007035: shipped in 0f786ccf, pushed, deployed, ticket done. QA PASS and review APPROVE, ctest 1019/1019. Not compared with the game. Leftovers: 1221158273343328 (Backlog).
-- CI: the hang fix 0b5ae285 passed (run 47240420500). The run for 0f786ccf was still running when this was written; check it.
+- CI: the hang fix 0b5ae285 passed (run 47240420500). The run for 0f786ccf passed (run 47250072228).
 - Protected build 1220968666340981: steps 1 to 6 shipped; no menu entry yet; the real packer was never run.
 - Answered the NCOW-Arena session about `ObjectEditorData/` import and export (text import skips conflicting objects unless Overwrite is ticked; read from code, not run).
 - `QDesktopServices::openUrl` in `src/model_editor` takes no process-start lock; whether it inherits handles needs verification.
