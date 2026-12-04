@@ -46,6 +46,9 @@ paths:
 - `glm::quat()` is all zeros in this build (no `GLM_FORCE_CTOR_INIT`): treat a zero quaternion as identity.
 - `from_rotation_translation_scale_origin` scales after rotating, the reverse of gl-matrix/WarMash, so a ported negative scale mirrors the wrong axis (see `mirror_own_z`).
 - `SkeletalModelInstance::render_nodes` slots can be empty: loops over them skip a null `node`.
+- The map view draws `ParticleEmitter2` only, no ribbons or v1 `ParticleEmitter`. Its instance matrix includes 1/128, so particles need a unit factor (`particle_unit_scale`) separate from `particle_scale`: place instances with `update_map_location`.
+- `Map::update` never animates `doodads.special_doodads`.
+- `mdx` extents are not always the authored ones: at load, `MDX::validate` recalculates an all-zero model extent, which grows it from emitter values.
 - The `ParticleEmitter2` pool size comes from file values (peak emission rate times life span); `MDX::render_problem` caps it for untrusted models.
 - `EditableMesh::geosets` skips `lod != 0` geosets, so its indices differ from `mdx->geosets`. Key per-geoset UI state on `MeshEntry::source_index`.
 - The Model Editor viewport uses the default orbit camera, not the model's CAMS.

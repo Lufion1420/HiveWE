@@ -1,30 +1,33 @@
 # Session handoff
 
-Written 2026-12-04 (session 59 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator; cpp-dev on Sonnet; reviewer on Opus; qa-verifier and docs-keeper on Sonnet.
-- Spawn count this session: 8 (plus resumes). Main context at the last measurement: 132k tokens (the script's session id is the transcript folder id).
+Written 2026-12-04 (session 60 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator; all subagents Sonnet.
+- Spawn count this session: 6 (plus resumes). Main context 170k at the last measurement, before this handoff (the script's session id is the transcript folder id).
 
 ## Checks waiting on the user
-None.
+1. Map view particles (deployed 0f786ccf): open a COPY of the NCOW map in HiveWE and do not save. Brazier flames and waterfall spray should move with no rectangles around them. Place EffectFogThick and EffectLeafFall: both should be visible and animate (leaf fall is sparse; FogThick's selection circle is large).
 
 Passed: protected-file refusal warning (user, 2026-12-04); unit selection in the deployed build (user, 2026-12-03). Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Protected build 1220968666340981: steps 1 to 6 shipped, pushed and deployed (4a4e2327). The build window works with the stub packer but has no menu entry, so the user sees nothing yet; the real packer was never run. QA PASS and review APPROVE for both step 6 parts, ctest 1014/1014 (cpp-dev's run).
-- CI failed on 1d7bb9ca and 6634a2d3 (password pipe test hung on the runner, test design, cpp-dev's diagnosis partly inferred). Test-only fix 0b5ae285 pushed, ctest 1014/1014 locally; check its CI run first. CI was not checked at the step 3 handoff: check the result of the code push before closing a session.
-- Invisible effect doodads 1221153570007035: cause found, no fix; plan in the ticket comment.
+- Map view particles 1221153570007035: shipped in 0f786ccf, pushed, deployed, ticket done. QA PASS and review APPROVE, ctest 1019/1019. Not compared with the game. Leftovers: 1221158273343328 (Backlog).
+- CI: the hang fix 0b5ae285 passed (run 47240420500). The run for 0f786ccf was still running when this was written; check it.
+- Protected build 1220968666340981: steps 1 to 6 shipped; no menu entry yet; the real packer was never run.
+- Answered the NCOW-Arena session about `ObjectEditorData/` import and export (text import skips conflicting objects unless Overwrite is ticked; read from code, not run).
 - `QDesktopServices::openUrl` in `src/model_editor` takes no process-start lock; whether it inherits handles needs verification.
 - Older open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Particle emitters on the map view, 1221153570007035: approved by the user on 2026-12-04 in session 59 but not started (spawn budget), so propose it again. About 320k tokens. Not in parallel with 1220963821845299.
-2. Protected build 1220968666340981, plan step 7 (`.claude/plans/protected_build_plan.md`).
+1. Protected build 1220968666340981, plan step 7 (`.claude/plans/protected_build_plan.md`), includes the menu entry.
+2. Map effects draw like in the Model Editor, 1220963821845299.
 
 ## Backlog only, not next steps
-Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
+Asana "Backlog" (includes 1220988768248125, 1221158273343328) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-12-04, session 60): approved the map view particle ticket only.
+Orchestrator (2026-12-04, user may overrule): no particle draw cap for now (about 10 ms a frame at 42k particles, one run); FogThick's large selection circle and special doodads without particles are filed, not fixed.
 User (2026-12-04, session 59): approved protected build steps 6a, 6b and the particle emitter ticket.
 Orchestrator (2026-12-04, user may overrule): menu entry goes in step 7; the protected build save step writes open editor text into the open map as Save does; a Yes on "create missing start locations" adds them to the open map; the staged `war3map.imp` drops names of files not packed.
 User (2026-12-04, session 58): approved protected build step 3 only; refusal warning check passed.
@@ -81,7 +84,7 @@ Orchestrator (2026-11-25): backups cover the files Save can change and never blo
 Orchestrator (2026-11-24): an unreadable trigger or script file refuses the map; new object ids are exactly 4 ASCII letters or digits; unsafe MPQ entry names are refused; `--resave` exit 5 means objects were dropped (exit 3 wins).
 
 ## Retro
-Session 59: 7 spawns, 2 steps shipped, 0 review rejections, 0 QA failures, 0 defects after approval, 1 fix round (hidden-folder names in `war3map.imp`, found by cpp-dev's own concern). Minutes: cpp-dev 15+9 and 29 (259k, 337k), review 3 and 3, QA 3 and 11. Longest: 6b cpp-dev (above the 300k split limit; split dialog wiring from hook coverage next time). One process slip: a ctest moved to background overlapped a hook run (now in `cpp-dev.md`). Kept: QA build reuse both rounds, review and QA in parallel.
+Session 60: 6 spawns, 1 ticket shipped, 0 review rejections, 0 QA failures, 0 defects after approval, 1 fix round (3 minor review findings plus a NEEDS_HOOK for units, destructibles and brush previews). Minutes: cpp-dev 18 and 27 (262k each), review 2 and 0.3, QA 14 and 11. Slow part: the NEEDS_HOOK, because the first brief asked for doodad captures only; next time the brief names every placement path to capture (brief rule already exists, apply it; no quality cost). Kept: review and QA in parallel, changelog written during QA. Planner estimate 320k, actual about 520k cpp-dev tokens.
 
 ## Scratch
-Session 59: nothing needed. Older scratch paths: this file at 55eabdbe.
+Session 60: nothing needed. Older scratch paths: this file at 55eabdbe.
