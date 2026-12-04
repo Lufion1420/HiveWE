@@ -6,6 +6,7 @@
 #include "item_drop_editor.h"
 #include "test_launch_dialogs.h"
 #include "warmash_build_dialog.h"
+#include "warmash_restore_dialog.h"
 #include "wmprotect_setup_ui.h"
 #include "warmash_setup_qa.h"
 #include "test_launch_process.h"
@@ -147,6 +148,21 @@ QString wrappable_path(const fs::path& path) {
 		}
 	}
 	return result;
+}
+
+/// The box that refuses to open a protected WarMash file. A source backup (by its name: only `inspect` knows, and the restore window
+/// asks it) also gets "Restore...", as the default button (the box's AcceptRole).
+std::unique_ptr<QMessageBox> protected_refusal_box(QWidget* parent, const ProtectedSniff& sniff, const fs::path& path) {
+	const QString text = QString::fromStdString(protected_refusal_text(sniff));
+	auto box = std::make_unique<QMessageBox>(
+		QMessageBox::Warning, "Open Map", text + "\n\n" + wrappable_path(path), QMessageBox::Close, parent
+	);
+	box->setTextFormat(Qt::PlainText);
+	if (sniff.backup_hint) {
+		box->setDefaultButton(box->addButton("Restore...", QMessageBox::AcceptRole));
+		box->setEscapeButton(QMessageBox::Close);
+	}
+	return box;
 }
 
 /// The system's text for a Windows error code, without the trailing line break.
@@ -690,6 +706,7 @@ HiveWE::HiveWE(QWidget* parent)
 	});
 
 	connect(ui->ribbon->warmash_build, &QRibbonButton::clicked, this, &HiveWE::open_warmash_build);
+	connect(ui->ribbon->restore_backup, &QToolButton::clicked, this, [this]() { open_warmash_restore(); });
 
 	setup_flat_chrome();
 	restore_window_state();
@@ -1098,6 +1115,10 @@ void HiveWE::open_recent_map(int index) {
 		return;
 	}
 
+	open_checked_map_folder(directory);
+}
+
+void HiveWE::open_checked_map_folder(const fs::path& directory) {
 	// Before the save prompt, so a refusal does not ask anything first.
 	if (const auto check = check_map_for_opening(directory); !check) {
 		QMessageBox::critical(this, "Opening map failed", QString::fromStdString(check.error()) + "\n\nThe map was not changed.");
@@ -1172,13 +1193,14 @@ void HiveWE::open_mpq(const fs::path& mpq_path, const fs::path& unpack_location_
 	// A protected WarMash file, whatever its name: refused before StormLib, which would only report a failed open. An unreadable
 	// file falls through to that report.
 	if (const auto sniff = sniff_protected(mpq_path); sniff && sniff->is_protected) {
-		const QString text = QString::fromStdString(protected_refusal_text(*sniff));
 		if (qa_dialog_log) {
-			*qa_dialog_log << text;
+			*qa_dialog_log << QString::fromStdString(protected_refusal_text(*sniff));
 		} else {
-			QMessageBox box(QMessageBox::Warning, "Open Map", text + "\n\n" + wrappable_path(mpq_path), QMessageBox::Close, this);
-			box.setTextFormat(Qt::PlainText);
-			box.exec();
+			const auto box = protected_refusal_box(this, *sniff, mpq_path);
+			box->exec();
+			if (box->clickedButton() && box->buttonRole(box->clickedButton()) == QMessageBox::AcceptRole) {
+				open_warmash_restore(mpq_path);
+			}
 		}
 		return;
 	}
@@ -1347,6 +1369,32 @@ void HiveWE::open_warmash_build() {
 		dialog->open_map(warmash_build_context());
 		dialog->show();
 	}
+}
+
+void HiveWE::open_warmash_restore(const fs::path& backup) {
+	// Opened as the build window is: window modal, and dropped by a map change (its context names the open map's folder).
+	bool created = false;
+	auto* dialog = window_handler.create_or_raise<WarMashRestoreDialog>(this, created);
+	if (created) {
+		dialog->start_with(warmash_restore_context());
+		dialog->show();
+	}
+	if (!backup.empty()) {
+		dialog->set_backup(QString::fromStdWString(backup.wstring()));
+	}
+}
+
+WarMashRestoreDialog::Context HiveWE::warmash_restore_context() {
+	WarMashRestoreDialog::Context context;
+	const fs::path folder = map && map->loaded ? map->filesystem_path : fs::path();
+	std::error_code ec;
+	// The bundled startup map is no map of the user's.
+	if (!folder.empty() && !fs::equivalent(folder, fs::path("data") / "test map", ec)) {
+		context.open_map_folder = QString::fromStdWString(folder.wstring());
+	}
+	context.packer = QSettings().value(wmprotect_setting::packer).toString();
+	context.open_map = [this](const QString& restored) { open_checked_map_folder(fs::path(restored.toStdWString())); };
+	return context;
 }
 
 WarMashBuildDialog::Context HiveWE::warmash_build_context() {
@@ -2985,6 +3033,19 @@ void HiveWE::open_qa_dialog() {
 		shown = settings_editor;
 		// A capture never runs the program saved as wmprotect.
 		settings_editor->qa_show_packer_sample(true);
+	} else if (name == "warmash-restore-o2") {
+		// The box Open Map (MPQ) will show for a source backup, with a sample path. No file is read.
+		ProtectedSniff sniff;
+		sniff.is_protected = true;
+		sniff.backup_hint = true;
+		auto* box = protected_refusal_box(this, sniff, L"D:\\Maps\\NCOW-Arena\\NCOW_Spell_Dev.wmbak").release();
+		shown = box;
+		box->show();
+	} else if (name.startsWith("warmash-restore-")) {
+		auto* dialog = new WarMashRestoreDialog(this);
+		shown = dialog;
+		dialog->qa_show_state(name.section('-', 2, 2));
+		dialog->show();
 	} else if (name.startsWith("warmash-build-")) {
 		// The mockup states of designs/proposals/protected-build with sample content.
 		auto* dialog = new WarMashBuildDialog(this);
@@ -8351,6 +8412,535 @@ void HiveWE::run_qa_warmash_build_check() {
 		watcher.stop();
 
 		qa_warmash_setup_checks(this, root, fs::path(qa_warmash_build_check.toStdWString()), qa_script_out, check);
+		finish();
+	});
+}
+
+void HiveWE::run_qa_warmash_restore_check() {
+	if (!qa_offscreen || qa_warmash_restore_check.isEmpty()) {
+		return;
+	}
+
+	// Everything below works on copies in a temporary folder. A box nobody closes must not hang the run.
+	const auto temp = std::make_shared<QTemporaryDir>();
+	QTimer::singleShot(150000, this, [temp]() {
+		std::println("FAIL the restore window check did not finish within 150 s (sandbox was {})", temp->path().toStdString());
+		std::fflush(stdout);
+		temp->remove(); // _Exit runs no destructors
+		std::_Exit(3);
+	});
+
+	QTimer::singleShot(0, this, [this, temp]() {
+		QStringList lines;
+		bool all_passed = true;
+		const auto write_lines = [&](const bool done) {
+			if (qa_script_out.isEmpty()) {
+				return;
+			}
+			QFile file(qa_script_out);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+				file.write(lines.join(QChar('\n')).toUtf8() + (done ? "\nDONE\n" : "\n"));
+			}
+		};
+		const auto check = [&](const bool passed, const QString& text) {
+			lines << (passed ? "PASS " : "FAIL ") + text;
+			all_passed = all_passed && passed;
+			std::println("{}", lines.back().toUtf8().toStdString());
+			std::fflush(stdout);
+			write_lines(false);
+			return passed;
+		};
+		const auto finish = [&]() {
+			test_launch::qa_picker = nullptr;
+			write_lines(true);
+			QApplication::exit(all_passed ? 0 : 1);
+		};
+
+		if (!check(temp->isValid(), "a temporary folder was created")
+			|| !check(QAccessible::installUpdateHandler(qa_silent_accessibility_update) == qa_silent_accessibility_update,
+					  "the silent accessibility handler is installed (no system sounds)")) {
+			return finish();
+		}
+		std::error_code ec;
+		const fs::path root = fs::path(temp->path().toStdWString()) / L"Восстановление 🧪";
+		fs::create_directories(root, ec);
+		QSettings::setDefaultFormat(QSettings::IniFormat);
+		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdWString((root / "settings").wstring()));
+		if (!check(QDir::fromNativeSeparators(QSettings().fileName()).startsWith(QString::fromStdWString(root.generic_wstring())),
+				   "the settings of this run are in the sandbox")) {
+			return finish();
+		}
+		qa_skip_recent_maps = true;
+		qa_backup_root = QString::fromStdWString((root / "backups").wstring());
+		qa_prompt_answer = QMessageBox::Discard;
+
+		// --- Sandbox -------------------------------------------------------------------------------------------------------------------
+		const auto read_file = [](const fs::path& path) {
+			std::ifstream in(path, std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		};
+		const auto write_file = [](const fs::path& path, const std::string& bytes) {
+			std::error_code error;
+			fs::create_directories(path.parent_path(), error);
+			std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+		};
+		const auto text_of = [](const fs::path& path) { return QDir::toNativeSeparators(QString::fromStdWString(path.wstring())); };
+		const auto utf8 = [](const fs::path& path) { return utf8_path(path); };
+
+		const fs::path map_folder = (root / L"maps" / L"Карта.w3x").make_preferred();
+		const fs::path source = (root / L"source.w3x").make_preferred();
+		const fs::path packer = (root / L"packer & ^%!" / L"wmprotect.exe").make_preferred();
+		const fs::path out = (root / L"out & ^%! 日本 🗺").make_preferred();
+		const fs::path backup = out / L"копия ;'() 🧪.wmbak";
+		const std::string envelope("WMPK\x01\0\0\0\0\0\0\0\x01\0\0\0", 16);
+		fs::create_directories(map_folder.parent_path(), ec);
+		fs::copy(fs::path("data") / "test map", map_folder, fs::copy_options::recursive, ec);
+		fs::copy(fs::path("data") / "test map", source, fs::copy_options::recursive, ec);
+		check(!ec, "data/test map copied to the sandbox");
+		fs::create_directories(out, ec);
+		fs::create_directories(packer.parent_path(), ec);
+		fs::copy_file(fs::path(qa_warmash_restore_check.toStdWString()), packer, ec);
+		if (!check(!ec && fs::exists(packer), "the fake packer was copied as wmprotect.exe")) {
+			return finish();
+		}
+		write_file(backup, envelope + std::string(100, 'x'));
+
+		const auto side = [&](const std::wstring& suffix) { return fs::path(packer.native() + suffix); };
+		const auto script = [&](const std::wstring& command, const std::vector<std::string>& commands) {
+			std::string text;
+			for (const std::string& line : commands) {
+				text += line + "\n";
+			}
+			write_file(side(L".script." + command), text);
+		};
+		const auto inspect_says = [&](const std::string& rest) {
+			script(L"inspect", { "out={\"interface\":1,\"packerVersion\":\"0.0.0\"," + rest + "}", "exit=0" });
+		};
+		const auto starts = [&](const std::wstring& command) {
+			return std::ranges::count(read_file(side(L".started." + command)), '\n');
+		};
+		write_file(side(L".commands"), "");
+		script(L"--version", { "out={\"packerVersion\":\"0.0.0\",\"interface\":1}", "exit=0" });
+		inspect_says("\"protected\":true,\"kind\":\"source\"");
+		QSettings().setValue("WarMash/wmprotectPath", text_of(packer));
+
+		// --- Driving the window --------------------------------------------------------------------------------------------------------
+		const auto pump = [](const std::function<bool()>& done, const int milliseconds = 15000) {
+			QElapsedTimer timer;
+			timer.start();
+			while (true) {
+				QApplication::processEvents(QEventLoop::AllEvents, 20);
+				QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+				if (done()) {
+					return true;
+				}
+				if (timer.elapsed() > milliseconds) {
+					return false;
+				}
+				Sleep(5);
+			}
+		};
+		const auto settle = [&](const int milliseconds) { pump([]() { return false; }, milliseconds); };
+
+		// Modal boxes: the refusal box of a protected file and the load check's.
+		QStringList box_titles;
+		QStringList box_texts;
+		bool press_restore = false;
+		bool restore_offered = false;
+		bool restore_is_default = false;
+		QTimer watcher;
+		connect(&watcher, &QTimer::timeout, this, [&]() {
+			auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+			if (!box || !box->isVisible()) {
+				return;
+			}
+			box_titles << box->windowTitle();
+			box_texts << box->text().remove(QChar(0x200B));
+			QPushButton* offered = nullptr;
+			for (QAbstractButton* each : box->buttons()) {
+				if (each->text() == "Restore...") {
+					offered = qobject_cast<QPushButton*>(each);
+				}
+			}
+			restore_offered = offered != nullptr;
+			restore_is_default = offered && box->defaultButton() == offered;
+			if (!qa_script_out.isEmpty() && offered) {
+				box->grab().save(qa_script_out + ".o2.png");
+			}
+			if (offered && press_restore) {
+				offered->click();
+			} else {
+				box->done(QMessageBox::Close);
+			}
+		});
+		watcher.start(50);
+
+		QPointer<WarMashRestoreDialog> dialog;
+		const auto current = [&]() -> WarMashRestoreDialog* {
+			return window_handler.get_open<WarMashRestoreDialog>().value_or(nullptr);
+		};
+		const auto close_dialog = [&]() {
+			if (dialog) {
+				delete dialog.data();
+			}
+			pump([&]() { return !current(); }, 3000);
+		};
+		const auto open_dialog = [&]() {
+			close_dialog();
+			open_warmash_restore();
+			dialog = current();
+		};
+		const auto edit = [&](const char* name) { return dialog->findChild<QLineEdit*>(name); };
+		const auto button = [&](const char* name) { return dialog->findChild<QPushButton*>(name); };
+		const auto status = [&]() { return dialog->findChild<QLabel*>("warmashRestoreStatusText")->text().remove(QChar(0x200B)); };
+		const auto field_texts = [&]() {
+			QStringList texts;
+			for (const QLabel* label : dialog->findChildren<QLabel*>()) {
+				if (label->property("stateText").toBool() && !label->text().isEmpty()) {
+					texts << label->text();
+				}
+			}
+			return texts.join(" | ");
+		};
+		const auto fields_show = [&](const QString& text) { return pump([&]() { return field_texts().contains(text); }); };
+		const auto capture = [&](const QString& name) {
+			if (!qa_script_out.isEmpty() && dialog) {
+				dialog->grab().save(qa_script_out + "." + name + ".png");
+			}
+		};
+		const QString password = "SENTINEL-restore-пароль \"x\" & ^";
+		const auto type_password = [&]() { edit("warmashRestorePassword")->setText(password); };
+		const auto password_empty = [&]() { return edit("warmashRestorePassword")->text().isEmpty(); };
+		const auto restore_on = [&]() { return button("warmashRestoreStart")->isEnabled(); };
+		const auto running = [&]() { return button("warmashRestoreCancel")->isVisibleTo(dialog); };
+		const auto set_backup = [&](const fs::path& file) {
+			edit("warmashRestoreBackup")->clear();
+			edit("warmashRestoreBackup")->setText(text_of(file));
+		};
+		/// Both fields and the password, until Restore is on.
+		const auto ready = [&](const fs::path& folder, const QString& what) {
+			if (!fields_show("Source backup")) {
+				set_backup(backup);
+			}
+			edit("warmashRestoreFolder")->setText(text_of(folder));
+			if (!pump([&]() { return edit("warmashRestorePassword")->isEnabled(); })) {
+				return check(false, what + ": the password field is enabled: " + field_texts());
+			}
+			type_password();
+			return check(pump(restore_on), what + ": Restore is enabled: " + field_texts());
+		};
+		const auto restore_to_end = [&](const fs::path& folder, const QString& what) {
+			if (!ready(folder, what)) {
+				return false;
+			}
+			button("warmashRestoreStart")->click();
+			return check(pump([&]() { return dialog && !running(); }) && password_empty(),
+						 what + ": ended, the password field is empty: " + status());
+		};
+		const auto open_map = [&](const fs::path& folder) {
+			load_map(folder / "");
+			return map->loaded && fs::equivalent(map->filesystem_path, folder, ec);
+		};
+
+		// --- The startup map is no map of the user's -----------------------------------------------------------------------------------
+		check(map->loaded && fs::equivalent(map->filesystem_path, fs::path("data") / "test map", ec), "control: the startup map is open");
+		check(warmash_restore_context().open_map_folder.isEmpty(), "the startup map is not taken as the open map's folder");
+		open_dialog();
+		set_backup(backup);
+		edit("warmashRestoreFolder")->setText(text_of(fs::absolute(fs::path("data") / "test map" / L"qa restore never made")));
+		pump([&]() { return field_texts().contains("Source backup"); });
+		settle(500);
+		check(!field_texts().contains("open map"), "startup map: a folder below it is not refused as the open map's: " + field_texts());
+		close_dialog();
+		if (!check(open_map(map_folder), "the sandbox map is open")) {
+			return finish();
+		}
+
+		// --- The menu entry ------------------------------------------------------------------------------------------------------------
+		QAction* entry = nullptr;
+		QString before_entry;
+		for (const QAction* menu : menuBar()->actions()) {
+			if (menu->text() != "File" || !menu->menu()) {
+				continue;
+			}
+			QString previous;
+			for (QAction* action : menu->menu()->actions()) {
+				if (action->text() == "Restore Source Backup...") {
+					entry = action;
+					before_entry = previous;
+				}
+				previous = action->text();
+			}
+		}
+		if (!check(entry && before_entry == "Export MPQ...", "menu: File has the entry after Export MPQ: " + before_entry)) {
+			return finish();
+		}
+		entry->trigger();
+		dialog = current();
+		if (!check(dialog && dialog->isVisible() && dialog->parentWidget() == this && dialog->windowModality() == Qt::WindowModal
+					   && dialog->testAttribute(Qt::WA_DeleteOnClose),
+				   "menu: the entry opens the window, window modal and deleted on close")) {
+			return finish();
+		}
+		entry->trigger();
+		ui->ribbon->restore_backup->click();
+		settle(100);
+		check(current() == dialog && findChildren<QDialog*>("warmashRestore").size() == 1, "menu: entry and ribbon button raise one window");
+		check(!restore_on() && !edit("warmashRestorePassword")->isEnabled() && !button("warmashRestoreOpenMap")->isVisibleTo(dialog),
+			  "empty window: no password, no Restore, no Open button");
+
+		// --- The pickers ----------------------------------------------------------------------------------------------------------------
+		QString answer;
+		QString picker_title;
+		test_launch::qa_picker = [&](const QString& title, const QString&) {
+			picker_title = title;
+			return answer;
+		};
+		button("warmashRestoreBackupBrowse")->click();
+		check(picker_title == "Source Backup" && edit("warmashRestoreBackup")->text().isEmpty(), "backup picker cancelled: nothing changes");
+		answer = QDir::fromNativeSeparators(text_of(backup));
+		button("warmashRestoreBackupBrowse")->click();
+		check(edit("warmashRestoreBackup")->text() == text_of(backup), "backup picker: sets the field");
+		answer.clear();
+		button("warmashRestoreFolderBrowse")->click();
+		check(picker_title == "Restore Into" && edit("warmashRestoreFolder")->text().isEmpty(), "folder picker cancelled: nothing changes");
+		answer = QDir::fromNativeSeparators(text_of(out / L"picked"));
+		button("warmashRestoreFolderBrowse")->click();
+		check(edit("warmashRestoreFolder")->text() == text_of(out / L"picked"), "folder picker: sets the field");
+		test_launch::qa_picker = nullptr;
+
+		// --- The packer ----------------------------------------------------------------------------------------------------------------
+		const fs::path marker = root / L"bat ran";
+		const fs::path batch = root / L"bat & x" / L"wmprotect.bat";
+		write_file(batch, "@echo x > \"" + utf8(marker) + "\"\r\n");
+		const auto inspected_before = starts(L"inspect");
+		for (const auto& [setting, expected] : { std::pair<QString, QString> { QString(), "wmprotect not found." },
+												 std::pair<QString, QString> { text_of(batch), "Only a file named wmprotect.exe" },
+												 std::pair<QString, QString> { QString("C:\\") + QString(32760, 'a') + "\\wmprotect.exe",
+																			   "too long to start it" } }) {
+			QSettings().setValue("WarMash/wmprotectPath", setting);
+			QSettings().remove(test_launch::setting::program);
+			open_dialog();
+			set_backup(backup);
+			check(fields_show(expected) && !edit("warmashRestorePassword")->isEnabled() && !restore_on(),
+				  "packer: " + expected + ": " + field_texts().left(200));
+		}
+		check(!fs::exists(marker) && starts(L"inspect") == inspected_before, "packer: nothing was started");
+		QSettings().setValue("WarMash/wmprotectPath", text_of(packer));
+
+		// --- Refused before the password -----------------------------------------------------------------------------------------------
+		open_dialog();
+		for (const auto& [rest, expected] :
+			 { std::pair<std::string, QString> { "\"protected\":true,\"kind\":\"map\"", "Only a source backup can be restored." },
+			   std::pair<std::string, QString> { "\"protected\":false", "This is not a protected WarMash file." },
+			   std::pair<std::string, QString> { "\"protected\":true,\"kind\":\"source\",\"refusal\":\"auth_failed\"",
+												 "changed after it was signed" } }) {
+			inspect_says(rest);
+			set_backup(backup);
+			edit("warmashRestoreFolder")->setText(text_of(out / L"never"));
+			check(fields_show(expected) && !edit("warmashRestorePassword")->isEnabled() && !restore_on(),
+				  "refused before the password: " + expected + ": " + field_texts());
+			button("warmashRestoreStart")->click();
+		}
+		settle(200);
+		check(starts(L"restore") == 0 && !fs::exists(out / L"never"), "refused before the password: restore never ran");
+		inspect_says("\"protected\":true,\"kind\":\"source\"");
+		set_backup(backup);
+
+		// --- The folder ----------------------------------------------------------------------------------------------------------------
+		write_file(out / L"full" / L"a", "x");
+		if (ready(out / L"new", "control")) {
+			capture("r1");
+		}
+		for (const auto& [folder, expected] :
+			 { std::pair<fs::path, QString> { map_folder, "cannot be inside the folder of the open map" },
+			   std::pair<fs::path, QString> { map_folder / L"new", "cannot be inside the folder of the open map" },
+			   std::pair<fs::path, QString> { out / L".." / L"maps" / map_folder.filename() / L"new", "inside the folder of the open map" },
+			   std::pair<fs::path, QString> { out / L"full", "This folder is not empty." },
+			   std::pair<fs::path, QString> { out / L"full" / L"a", "This is a file." },
+			   std::pair<fs::path, QString> { out / L"no" / L"new", "The folder above it does not exist." } }) {
+			edit("warmashRestoreFolder")->setText(text_of(folder));
+			check(fields_show(expected) && !restore_on(), "folder: " + expected + ": " + field_texts());
+		}
+		capture("r4b");
+		check(starts(L"restore") == 0, "folder: restore never ran");
+		edit("warmashRestoreFolder")->setText(text_of(out / L"new"));
+		edit("warmashRestorePassword")->setText(QString(1025, 'a'));
+		check(fields_show("longer than 1024 bytes") && !restore_on(), "a 1025 byte password is refused: " + field_texts());
+
+		// --- Every way it fails --------------------------------------------------------------------------------------------------------
+		const auto failing = [&](const int exit_code, const std::string& code) {
+			script(L"restore", { "stdin", "err=error " + code + ": message", "exit=" + std::to_string(exit_code) });
+		};
+		failing(3, "wrong_password");
+		if (restore_to_end(out / L"new", "wrong_password")) {
+			capture("r4a");
+			check(status() == "Not restored. Nothing was written." && field_texts().contains("The backup password is wrong.")
+					  && !restore_on() && !button("warmashRestoreOpenMap")->isVisibleTo(dialog),
+				  "wrong_password: " + status() + " / " + field_texts());
+		}
+		const std::string sent = read_file(side(L".stdin"));
+		check(sent.starts_with("[\"restore\",") && sent.ends_with("\n" + password.toStdString() + "\n")
+				  && !sent.substr(0, sent.find('\n')).contains("SENTINEL") && !read_file(side(L".started.restore")).contains("SENTINEL"),
+			  "the password went to stdin only, after the argument line");
+		for (const auto& [exit_code, code, expected] :
+			 { std::tuple<int, std::string, QString> { 4, "output_not_empty", "Not restored. The folder is not empty." },
+			   std::tuple<int, std::string, QString> { 5, "auth_failed", "Not restored. This file was changed after it was signed" },
+			   std::tuple<int, std::string, QString> { 6, "internal", "Not restored. wmprotect ran into an internal error." } }) {
+			failing(exit_code, code);
+			const QString what = QString::fromStdString(code);
+			if (restore_to_end(out / L"new", what)) {
+				check(status().startsWith(expected) && !button("warmashRestoreOpenMap")->isVisibleTo(dialog), what + ": " + status());
+			}
+		}
+		script(L"restore", { "stdin", "err=warning temp_file_left: " + utf8(out / L"left.tmp"), "err=error internal: x", "exit=6" });
+		if (restore_to_end(out / L"new", "temp_file_left")) {
+			check(status().contains("left behind") && status().remove('\n').contains("left.tmp"), "temp_file_left is named: " + status());
+		}
+
+		// --- Cancel, Esc, the title bar's close, and the window destroyed --------------------------------------------------------------
+		const auto long_run = [&](const fs::path& folder) {
+			const fs::path temp_file = folder / L"sub" / L"wmprotect-0123456789abcdef.tmp";
+			script(L"restore", { "stdin", "mkdir=" + utf8(folder), "mkdir=" + utf8(folder / L"sub"),
+								 "copy=" + utf8(backup) + "|" + utf8(temp_file), "copy=" + utf8(backup) + "|" + utf8(folder / L"verified"),
+								 "mark=" + utf8(fs::path(folder.native() + L".started")), "sleep=60000" });
+			return temp_file;
+		};
+		const auto start_long_run = [&](const fs::path& folder, const QString& what) {
+			if (!ready(folder, what)) {
+				return false;
+			}
+			button("warmashRestoreStart")->click();
+			return check(pump([&]() { return fs::exists(fs::path(folder.native() + L".started")); }), what + ": restore runs");
+		};
+		for (const QString& how : { QString("Cancel"), QString("Esc"), QString("title close") }) {
+			const fs::path folder = out / (L"run " + how.toStdWString());
+			const fs::path temp_file = long_run(folder);
+			if (!start_long_run(folder, how)) {
+				continue;
+			}
+			check(running() && status() == "Restoring..." && password_empty() && !button("warmashRestoreClose")->isEnabled()
+					  && !edit("warmashRestoreBackup")->isEnabled(),
+				  how + ": running: fields and Close off: " + status());
+			if (how == "Cancel") {
+				capture("r2");
+				button("warmashRestoreCancel")->click();
+			} else if (how == "Esc") {
+				dialog->reject();
+			} else {
+				dialog->close();
+			}
+			check(dialog && dialog->isVisible() && status() == "Stopping wmprotect...", how + ": the window stays");
+			check(pump([&]() { return dialog && !running(); }), how + ": the restore ended");
+			check(status().contains("The restore was cancelled.") && fields_show("This folder is not empty.") && !restore_on(),
+				  how + ": cancelled, the folder is looked at again: " + status() + " / " + field_texts());
+			check(!fs::exists(temp_file) && fs::exists(folder / L"verified"), how + ": the temporary file is gone, the restored one stays");
+		}
+		{
+			const fs::path folder = out / L"run destroyed";
+			const fs::path temp_file = long_run(folder);
+			if (start_long_run(folder, "destroyed mid-run")) {
+				delete dialog.data();
+				check(!fs::exists(temp_file) && fs::exists(folder / L"verified"), "destroyed mid-run: the run ended and was cleaned up");
+				settle(300);
+			}
+		}
+
+		// --- Success -------------------------------------------------------------------------------------------------------------------
+		open_dialog();
+		set_backup(backup);
+		const fs::path no_map = out / L"no map";
+		script(L"restore", { "stdin", "mkdir=" + utf8(no_map), "copy=" + utf8(backup) + "|" + utf8(no_map / L"a"), "exit=0" });
+		if (restore_to_end(no_map, "no war3map.w3i")) {
+			check(status() == "Restored 1 file." && !button("warmashRestoreOpenMap")->isVisibleTo(dialog)
+					  && !button("warmashRestoreStart")->isVisibleTo(dialog) && button("warmashRestoreClose")->isDefault(),
+				  "no war3map.w3i: no Open button: " + status());
+		}
+
+		const auto restores_map = [&](const fs::path& folder) {
+			std::vector<std::string> commands { "stdin", "mkdir=" + utf8(folder) };
+			std::size_t files = 0;
+			for (fs::recursive_directory_iterator entry(source, ec), end; !ec && entry != end; entry.increment(ec)) {
+				const fs::path to = folder / entry->path().lexically_relative(source);
+				if (entry->is_directory()) {
+					commands.push_back("mkdir=" + utf8(to));
+				} else {
+					commands.push_back("copy=" + utf8(entry->path()) + "|" + utf8(to));
+					++files;
+				}
+			}
+			commands.push_back("exit=0");
+			script(L"restore", commands);
+			return files;
+		};
+		open_dialog();
+		set_backup(backup);
+		const fs::path restored = out / L"Восстановлено 日本 🗺 & ^%!.w3x";
+		const std::size_t files = restores_map(restored);
+		map->units.add_unit("hfoo", glm::vec3(64.f, 64.f, 0.f));
+		const std::size_t units = map->units.units.size();
+		const fs::path path_before = map->filesystem_path;
+		const auto untouched = [&]() { return map->filesystem_path == path_before && map->units.units.size() == units; };
+		if (restore_to_end(restored, "success")) {
+			capture("r3");
+			check(status() == QString("Restored %1 files.").arg(files) && button("warmashRestoreOpenMap")->isVisibleTo(dialog)
+					  && button("warmashRestoreOpenMap")->isDefault(),
+				  "success: " + status());
+			check(untouched(), "success: the open map and its unsaved edit are untouched");
+			qa_prompt_answer = QMessageBox::Cancel;
+			qa_prompt_count = 0;
+			button("warmashRestoreOpenMap")->click();
+			settle(200);
+			check(qa_prompt_count == 1 && untouched() && dialog && dialog->isVisible(),
+				  "Open Restored Map declined: asked once, the open map stays, the window stays");
+			qa_prompt_answer = QMessageBox::Discard;
+			button("warmashRestoreOpenMap")->click();
+			check(pump([&]() { return !dialog; }, 5000) && map->loaded && fs::equivalent(map->filesystem_path, restored, ec),
+				  "Open Restored Map confirmed: the restored map is open and the window is gone");
+		}
+		// A restored folder that cannot be opened: the load check's box, and the open map stays.
+		open_dialog();
+		set_backup(backup);
+		const fs::path broken = out / L"broken.w3x";
+		script(L"restore", { "stdin", "mkdir=" + utf8(broken), "copy=" + utf8(backup) + "|" + utf8(broken / L"war3map.w3i"), "exit=0" });
+		if (restore_to_end(broken, "broken map")) {
+			const fs::path open_before = map->filesystem_path;
+			box_titles.clear();
+			button("warmashRestoreOpenMap")->click();
+			settle(200);
+			check(box_titles == QStringList { "Opening map failed" } && map->filesystem_path == open_before,
+				  "a damaged restored map is refused, the open map stays: " + box_titles.join(", "));
+		}
+		close_dialog();
+
+		// --- The refusal box's "Restore..." -------------------------------------------------------------------------------------------
+		write_file(out / L"map.wmmap", envelope);
+		box_titles.clear();
+		press_restore = false;
+		open_mpq(backup, root / L"unpack");
+		settle(100);
+		check(restore_offered && restore_is_default && !current(), "refusal box: a backup offers Restore, Close opens nothing");
+		press_restore = true;
+		open_mpq(backup, root / L"unpack");
+		settle(100);
+		dialog = current();
+		check(dialog && dialog->isVisible() && edit("warmashRestoreBackup")->text() == text_of(backup) && fields_show("Source backup"),
+			  "refusal box: Restore... opens the window with the backup");
+		close_dialog();
+		open_mpq(out / L"map.wmmap", root / L"unpack");
+		check(!restore_offered && !current() && box_titles.size() == 3 && !fs::exists(root / L"unpack"),
+			  "refusal box: a protected map offers no Restore");
+		watcher.stop();
+
+		// --- Passwords -------------------------------------------------------------------------------------------------------------------
+		QSettings().sync();
+		bool stored = false;
+		for (fs::recursive_directory_iterator found(root, ec), end; !ec && found != end; found.increment(ec)) {
+			if (found->is_regular_file() && !found->path().native().ends_with(L".stdin")) {
+				stored = stored || read_file(found->path()).contains("SENTINEL");
+			}
+		}
+		check(!stored, "no file of the sandbox holds the password, but the stub's record of its stdin");
 		finish();
 	});
 }

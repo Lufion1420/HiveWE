@@ -299,6 +299,12 @@ MainRibbon::MainRibbon(QWidget* parent) : QRibbon(parent) {
 	export_mpq->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 	addMenuItem(export_mpq);
 
+	restore_backup->setText("Restore Source Backup");
+	restore_backup->setIcon(QIcon("data/icons/ribbon/open.png"));
+	restore_backup->setIconSize({ 32, 32 });
+	restore_backup->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	addMenuItem(restore_backup);
+
 	test_map->setText("Test Map");
 	test_map->setIcon(QIcon("data/icons/ribbon/test.ico"));
 	test_map->setIconSize({ 32, 32 });

@@ -192,6 +192,9 @@ export namespace wmprotect {
 		std::vector<fs::path> replaced_outputs;
 		/// Files the run creates. Each must be missing, else nothing is started.
 		std::vector<fs::path> new_outputs;
+		/// Of `restore`: must be missing or an empty folder, else nothing is started. After HiveWE or someone else ended the run, the
+		/// "wmprotect-<16 hex>.tmp" files below it are removed; the files already restored stay.
+		fs::path restore_folder;
 		/// Zero: no time limit.
 		std::chrono::milliseconds timeout { 0 };
 		/// Neither HiveWE's exit nor the destruction of the Run ends the packer (the destructor then waits for it): only cancel() and the
@@ -216,7 +219,10 @@ export namespace wmprotect {
 
 	/// Passwords: the backup password.
 	RunRequest restore_request(const fs::path& packer, const fs::path& backup, const fs::path& folder) {
-		return { .packer = packer, .command = Command::restore, .arguments = restore_arguments(backup, folder), .password_count = 1 };
+		RunRequest request { .packer = packer, .command = Command::restore, .arguments = restore_arguments(backup, folder) };
+		request.password_count = 1;
+		request.restore_folder = folder;
+		return request;
 	}
 
 	/// Passwords: the new key password twice.
@@ -378,6 +384,16 @@ export namespace wmprotect {
 			&& wmprotect_process_detail::equal_ignoring_case(name.substr(name.size() - end.size()), end);
 	}
 
+	/// Whether `name` is a temporary file `restore` writes in the folder of the file it restores: "wmprotect-<16 hex>.tmp".
+	bool is_restore_temp_name(const std::wstring_view name) {
+		constexpr std::wstring_view start = L"wmprotect-";
+		constexpr std::wstring_view end = L".tmp";
+		return name.size() == start.size() + 16 + end.size()
+			&& wmprotect_process_detail::equal_ignoring_case(name.substr(0, start.size()), start)
+			&& std::ranges::all_of(name.substr(start.size(), 16), wmprotect_process_detail::is_hex)
+			&& wmprotect_process_detail::equal_ignoring_case(name.substr(name.size() - end.size()), end);
+	}
+
 	/// Removes one temporary file. True when it is gone, also when it was gone already. Waits at most until `deadline` for whoever still
 	/// holds it; any other failure is final at once.
 	bool remove_when_free(const fs::path& path, const std::chrono::steady_clock::time_point deadline) {
@@ -521,6 +537,28 @@ namespace wmprotect_process_detail {
 		}
 	}
 
+	/// Removes the restore temporary files below `folder`: plain files only, and never through a link or junction.
+	void remove_restore_temp_files(const fs::path& folder, RunResult& result) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		std::vector<fs::path> found;
+		std::error_code ec;
+		for (fs::recursive_directory_iterator entry(folder, ec), end; !ec && entry != end; entry.increment(ec)) {
+			const DWORD attributes = GetFileAttributesW(entry->path().c_str());
+			if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+				entry.disable_recursion_pending();
+			} else if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) && wmprotect::is_restore_temp_name(entry->path().filename().native())) {
+				found.push_back(entry->path());
+			}
+		}
+		for (const fs::path& path : found) {
+			if (wmprotect::remove_when_free(path, deadline)) {
+				result.temp_files_removed.push_back(path);
+			} else {
+				result.temp_files_left.push_back(path);
+			}
+		}
+	}
+
 	void execute(State& state, RunResult& result) {
 		const wmprotect::RunRequest& request = state.request;
 		const auto fail = [&](const StartFailure failure, std::wstring text) {
@@ -551,6 +589,17 @@ namespace wmprotect_process_detail {
 			if (fs::symlink_status(output, ec).type() != fs::file_type::not_found) {
 				result.refused_output = output;
 				return fail(StartFailure::output_exists, std::format(L"{} already exists. Choose another file name.", output.native()));
+			}
+		}
+
+		if (!request.restore_folder.empty()) {
+			std::error_code ec;
+			const fs::file_status status = fs::status(request.restore_folder, ec);
+			const bool usable = status.type() == fs::file_type::not_found
+				|| (fs::is_directory(status) && fs::is_empty(request.restore_folder, ec) && !ec);
+			if (!usable) {
+				result.refused_output = request.restore_folder;
+				return fail(StartFailure::output_exists, L"This folder is not empty. Choose a new or empty folder.");
 			}
 		}
 
@@ -751,6 +800,11 @@ namespace wmprotect_process_detail {
 			remove_temp_files(request.replaced_outputs, result);
 		} else {
 			result.end = wmprotect::describe_end(request.command, result.exit_code, result.error ? result.error->code : std::string());
+		}
+		// A packer that fails by itself removes what it wrote; one that was ended cannot.
+		if (!request.restore_folder.empty() && result.end.outcome == Outcome::stopped) {
+			wait_for_job_processes(state, std::chrono::seconds(5));
+			remove_restore_temp_files(request.restore_folder, result);
 		}
 		close_job(state);
 	}

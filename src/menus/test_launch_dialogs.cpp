@@ -72,6 +72,8 @@ void FieldState::set(const Kind kind, const QString& message) {
 	current_kind = kind;
 	icon->setPixmap(icon_name ? theme::icon(icon_name).pixmap(QSize(14, 14), devicePixelRatioF()) : QPixmap());
 	text->setText(message);
+	// A neutral message starts where the fields start: no empty icon before it.
+	icon->setVisible(icon_name || message.isEmpty());
 	if (!keep_height) {
 		setVisible(kind != Kind::none);
 	}

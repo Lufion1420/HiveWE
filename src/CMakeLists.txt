@@ -222,6 +222,8 @@ target_sources(HiveWE_lib PRIVATE
 	"menus/wmprotect_setup_ui.h"
 	"menus/warmash_build_dialog.cpp"
 	"menus/warmash_build_dialog.h"
+	"menus/warmash_restore_dialog.cpp"
+	"menus/warmash_restore_dialog.h"
 	"main_window/test_program_qa.cpp"
 	"main_window/test_program_qa.h"
 	"main_window/warmash_setup_qa.cpp"

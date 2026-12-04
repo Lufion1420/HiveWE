@@ -30,6 +30,7 @@ class QMessageBox;
 
 #include "global_search.h"
 #include "warmash_build_dialog.h"
+#include "warmash_restore_dialog.h"
 
 import QRibbon;
 import WindowHandler;
@@ -165,6 +166,12 @@ public:
 	/// every failure frame, cancel, a real save dialog and the unsaved state. Writes PASS/FAIL lines and PNGs. Exit code 0 only when all pass.
 	static inline QString qa_warmash_build_check;
 	void run_qa_warmash_build_check();
+	/// Set by --qa-warmash-restore-check <wmprotect_stub.exe> (needs --qa-offscreen; --qa-script-out <file> optional): on sandbox copies
+	/// of data/test map, drives Restore Source Backup in-process against the fake packer of the tests: the menu entry, the refusal box's
+	/// "Restore...", refused backups and folders, every failure, cancel, closing mid-run and Open Restored Map. Writes PASS/FAIL lines
+	/// and PNGs. Exit code 0 only when all pass.
+	static inline QString qa_warmash_restore_check;
+	void run_qa_warmash_restore_check();
 	/// Set by --qa-lua-script-check (needs --qa-offscreen; --qa-script-out <file> optional): on a sandbox copy of data/test map switched to
 	/// Lua, checks the syntax check of the generated war3map.lua through Save, Save As and Export MPQ, clicking their real dialogs in-process:
 	/// a valid script, a broken map header, an unclosed header function, a broken custom-text trigger, a write failure and the fixed script.
@@ -326,6 +333,11 @@ private:
 	/// Tools, "Build Protected WarMash Map...".
 	void open_warmash_build();
 	WarMashBuildDialog::Context warmash_build_context();
+	/// File, "Restore Source Backup...", and "Restore..." of the refusal box, which gives the backup file.
+	void open_warmash_restore(const fs::path& backup = {});
+	WarMashRestoreDialog::Context warmash_restore_context();
+	/// Opens a map folder the way Recent Maps does: the load check, the unsaved changes prompt, then load_map.
+	void open_checked_map_folder(const fs::path& directory);
 	/// Test Map with "Another program", after the map was saved. Returns at once.
 	void start_test_program();
 	/// Runs the VS Code project of the open map: node (`program`) with the WarMash extension's command line, whose main.js is the first

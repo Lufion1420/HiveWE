@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <cstdlib>
 
 import std;
 import TestLaunch;
@@ -457,4 +458,192 @@ TEST_CASE("wmprotect setup: the fingerprint is asked again only when the key fil
 	CHECK(ask().fingerprint.empty());
 	CHECK(ask().fingerprint.empty());
 	CHECK((stub.starts(L"fingerprint") == 6));
+}
+
+// --- Restore (step 8) -----------------------------------------------------------------------------------------------------------------------
+
+namespace {
+	std::string inspection(const std::string_view rest) {
+		return R"(out={"interface":1,"packerVersion":"0.0.0",)" + std::string(rest) + "}";
+	}
+
+	RunResult run_restore(const Stub& stub, const fs::path& backup, const fs::path& folder, const std::wstring_view password) {
+		std::optional<RunResult> result;
+		RunEvents events;
+		events.ended = [&result](const RunResult& end) { result = end; };
+		const std::array<std::wstring_view, 1> passwords { password };
+		auto started = start(restore_request(stub.exe, backup, folder), passwords, std::move(events));
+		REQUIRE(started.has_value());
+		REQUIRE((*started)->wait_for(30s));
+		return *result;
+	}
+}
+
+TEST_CASE("wmprotect restore: only a source backup that passes inspect is accepted, and nothing else is started") {
+	Scratch scratch;
+	const Stub stub(scratch.root / hostile_name);
+	stub.version();
+	const fs::path backup = scratch.root / hostile_name / L"копия 日本 🧪 & ^%!.wmbak";
+	write_file(backup, "x");
+	const auto answer = [&](const std::vector<std::string>& lines) {
+		stub.script(L"inspect", lines);
+		return check_restore_backup(stub.exe, backup, never).value();
+	};
+	const auto refused = [&](const std::string& rest, const std::wstring_view text) {
+		const BackupCheck check = answer({ inspection(rest), "exit=0" });
+		CHECK_FALSE(check.source);
+		CHECK((check.text == text));
+	};
+
+	const BackupCheck good = answer({ "stdin", inspection(R"("protected":true,"kind":"source")"), "exit=0" });
+	CHECK(good.source);
+	CHECK((good.text == L"Source backup"));
+	// The path is on stdin, and no password with it.
+	CHECK((read_file(stub.side(L".stdin")) == *argument_line(inspect_arguments(backup)) + "\n"));
+
+	refused(R"("protected":true,"kind":"map")", L"Only a source backup can be restored.");
+	refused(R"("protected":true,"kind":"mod","refusal":"auth_failed")", L"Only a source backup can be restored.");
+	refused(R"("protected":false)", L"This is not a protected WarMash file.");
+	refused(R"("protected":true,"kind":"source","refusal":"auth_failed")", L"This file was changed after it was signed, or it is damaged.");
+	refused(R"("protected":true,"refusal":"bad_major")", L"This file was made for a newer version of WarMash or wmprotect.");
+	refused(R"("protected":true)", L"wmprotect did not tell what this file is.");
+	CHECK((answer({ "out=garbage", "exit=0" }).text == L"wmprotect did not tell what this file is."));
+	CHECK_FALSE(answer({ "err=error input_unreadable: x", "exit=2" }).source);
+	CHECK((stub.starts(L"restore") == 0));
+
+	CHECK((check_restore_backup(stub.exe, scratch.root / L"missing.wmbak", never)->text == L"The backup file was not found."));
+	CHECK((check_restore_backup({}, backup, never)->text
+		== L"wmprotect not found. Choose wmprotect.exe in Settings, Testing, or set up WarMash first."));
+	const fs::path marker = scratch.root / L"ran.txt";
+	for (const wchar_t* name : { L"wmprotect.bat", L"wmprotect.cmd" }) {
+		const fs::path batch = scratch.root / hostile_name / name;
+		write_file(batch, "@echo x > \"" + utf8(marker) + "\"\r\n");
+		CHECK((check_restore_backup(batch, backup, never)->text == L"Only a file named wmprotect.exe on a drive letter can be used as wmprotect."));
+	}
+	const fs::path long_packer(L"C:\\" + std::wstring(32'760, L'a') + L"\\wmprotect.exe");
+	CHECK((check_restore_backup(long_packer, backup, never)->text == L"The path of wmprotect.exe is too long to start it."));
+	CHECK_FALSE(fs::exists(marker));
+}
+
+TEST_CASE("wmprotect restore: the folder must be new or empty, and not in the open map by any way of writing it") {
+	Scratch scratch;
+	const fs::path map = scratch.root / L"Карта 地图 🧪.w3x";
+	write_file(map / L"war3map.w3i", "x");
+	fs::create_directories(map / L"empty");
+	fs::create_directories(scratch.root / L"empty");
+	fs::create_directories(scratch.root / L"full");
+	write_file(scratch.root / L"full" / L"a", "x");
+	const std::wstring inside = L"The folder cannot be inside the folder of the open map.";
+	const std::wstring not_empty = L"This folder is not empty. Choose a new or empty folder.";
+
+	CHECK(restore_folder_problem(scratch.root / L"new 日本 & ^%!", map).empty());
+	CHECK(restore_folder_problem(scratch.root / L"empty", map).empty());
+	CHECK(restore_folder_problem(fs::path((scratch.root / L"new").native() + L"\\"), map).empty());
+	CHECK((restore_folder_problem(scratch.root / L"full", map) == not_empty));
+	CHECK((restore_folder_problem(scratch.root / L"full" / L"a", map) == L"This is a file. Choose a new or empty folder."));
+	CHECK((restore_folder_problem(scratch.root / L"no" / L"new", map) == L"The folder above it does not exist."));
+	for (const fs::path bad : { fs::path(L"relative"), fs::path(L"\\\\?\\C:\\x"), fs::path(), fs::path(scratch.root.native() + L"\\x.") }) {
+		CHECK((restore_folder_problem(bad, map) == L"The folder needs a full path with names Windows can use."));
+	}
+
+	CHECK((restore_folder_problem(map, map) == inside));
+	CHECK((restore_folder_problem(map / L"empty", map) == inside));
+	CHECK((restore_folder_problem(map / L"new", fs::path(map.native() + L"\\")) == inside));
+	CHECK((restore_folder_problem(scratch.root / L"empty" / L".." / map.filename() / L"new", map) == inside));
+	std::wstring upper = (scratch.root / map.filename()).native();
+	CharUpperBuffW(upper.data(), static_cast<DWORD>(upper.size()));
+	CHECK((restore_folder_problem(fs::path(upper) / L"new", map) == inside));
+	const fs::path link = scratch.root / L"to_map";
+	REQUIRE(_wsystem((L"mklink /J \"" + link.wstring() + L"\" \"" + map.wstring() + L"\" >nul 2>nul").c_str()) == 0);
+	CHECK((restore_folder_problem(link / L"new", map) == inside));
+	// Take the junction away before the folders are deleted.
+	fs::remove(link);
+	// No map of the user's is open.
+	CHECK(restore_folder_problem(map / L"new", {}).empty());
+}
+
+TEST_CASE("wmprotect restore: what each end of a run means, with hostile paths and the password on stdin only") {
+	Scratch scratch;
+	const Stub stub(scratch.root / hostile_name);
+	const fs::path backup = scratch.root / L"копия 日本 🧪 & ^%!;'().wmbak";
+	const fs::path folder = scratch.root / L"цель 日本 🗺 & ^%!;'()";
+	write_file(backup, "x");
+	const std::wstring password = std::wstring(sentinel) + L" \"x\" & | ^";
+	const auto ends = [&](const int exit_code, const std::string& code) {
+		stub.script(L"restore", { "stdin", "err=error " + code + ": x", "exit=" + std::to_string(exit_code) });
+		return restore_result(run_restore(stub, backup, folder, password), folder);
+	};
+
+	const RestoreResult wrong = ends(3, "wrong_password");
+	CHECK((wrong.status == RestoreStatus::wrong_password));
+	CHECK((wrong.text == L"The backup password is wrong."));
+	const std::string sent = *argument_line(restore_arguments(backup, folder)) + "\n";
+	CHECK((read_file(stub.side(L".stdin")) == sent + utf8(fs::path(password)) + "\n"));
+	CHECK_FALSE(sent.contains("SENTINEL"));
+	const RestoreResult full = ends(4, "output_not_empty");
+	CHECK((full.status == RestoreStatus::failed));
+	CHECK((full.text == L"The folder is not empty. Choose an empty or new folder."));
+	CHECK((ends(5, "auth_failed").text == L"This file was changed after it was signed, or it is damaged."));
+	CHECK((ends(5, "wrong_kind").text == L"Only a source backup can be restored."));
+
+	stub.script(L"restore", { "stdin", "err=warning temp_file_left: C:\\left.tmp", "err=error internal: x", "exit=6" });
+	CHECK((restore_result(run_restore(stub, backup, folder, password), folder).left_behind == std::vector<std::wstring> { L"C:\\left.tmp" }));
+
+	stub.script(L"restore", { "stdin", "mkdir=" + utf8(folder), "mkdir=" + utf8(folder / L"sub"), "copy=" + utf8(backup) + "|" + utf8(folder / L"war3map.w3i"),
+							  "copy=" + utf8(backup) + "|" + utf8(folder / L"sub" / L"b"), "exit=0" });
+	const RestoreResult done = restore_result(run_restore(stub, backup, folder, password), folder);
+	CHECK((done.status == RestoreStatus::success));
+	CHECK(done.files == 2);
+	CHECK(done.has_map_info);
+
+	// The runner looks at the folder again: nothing is started for one that is not empty.
+	stub.script(L"restore", { "mark=" + utf8(scratch.root / L"ran"), "stdin", "exit=0" });
+	const RunResult refused = run_restore(stub, backup, folder, password);
+	CHECK((refused.start_failure == StartFailure::output_exists));
+	CHECK((restore_result(refused, folder).text == L"This folder is not empty. Choose a new or empty folder."));
+	CHECK_FALSE(fs::exists(scratch.root / L"ran"));
+
+	// An argument line over 1 MiB is refused before a start.
+	const std::array<std::wstring_view, 1> passwords { password };
+	const auto too_long = start(restore_request(stub.exe, backup, fs::path(L"C:\\" + std::wstring(1'100'000, L'a'))), passwords, {});
+	REQUIRE_FALSE(too_long.has_value());
+	CHECK((too_long.error().argument == ArgumentProblem::too_long));
+}
+
+TEST_CASE("wmprotect restore: a run HiveWE ends leaves the restored files and removes the temporary ones") {
+	CHECK(is_restore_temp_name(L"wmprotect-0123456789abcdef.tmp"));
+	CHECK_FALSE(is_restore_temp_name(L"wmprotect-0123456789abcde.tmp"));
+	CHECK_FALSE(is_restore_temp_name(L"wmprotect-0123456789abcdeg.tmp"));
+	CHECK_FALSE(is_restore_temp_name(L"x.wmprotect-0123456789abcdef.tmp"));
+
+	Scratch scratch;
+	const Stub stub(scratch.root / L"packer");
+	const fs::path backup = scratch.root / L"a.wmbak";
+	write_file(backup, "x");
+	const std::array<std::wstring_view, 1> passwords { sentinel };
+	for (const bool destroyed : { false, true }) {
+		const fs::path folder = scratch.root / (destroyed ? L"destroyed" : L"cancelled");
+		const fs::path started = fs::path(folder.native() + L".started");
+		const fs::path temp = folder / L"sub" / L"wmprotect-0123456789abcdef.tmp";
+		stub.script(L"restore", { "stdin", "mkdir=" + utf8(folder), "mkdir=" + utf8(folder / L"sub"), "copy=" + utf8(backup) + "|" + utf8(temp),
+								  "copy=" + utf8(backup) + "|" + utf8(folder / L"sub" / L"verified"), "mark=" + utf8(started), "sleep=60000" });
+		std::optional<RunResult> result;
+		RunEvents events;
+		events.ended = [&result](const RunResult& end) { result = end; };
+		auto run = start(restore_request(stub.exe, backup, folder), passwords, std::move(events));
+		REQUIRE(run.has_value());
+		for (int i = 0; i < 1000 && !fs::exists(started); ++i) {
+			std::this_thread::sleep_for(10ms);
+		}
+		REQUIRE(fs::exists(temp));
+		if (destroyed) {
+			run->reset();
+		} else {
+			(*run)->cancel();
+			REQUIRE((*run)->wait_for(30s));
+			CHECK((restore_result(*result, folder).status == RestoreStatus::cancelled));
+		}
+		CHECK_FALSE(fs::exists(temp));
+		CHECK(fs::exists(folder / L"sub" / L"verified"));
+	}
 }

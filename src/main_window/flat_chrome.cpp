@@ -84,6 +84,8 @@ void HiveWE::setup_flat_chrome() {
 	auto* save = hint(link(ribbon->save_map, "Save Map", "save", "Save the current map. Shortcut: Ctrl+S"), "Ctrl+S");
 	auto* save_as = hint(link(ribbon->save_map_as, "Save Map As...", "save-as", "Save the map to a new folder. Shortcut: Ctrl+Shift+S"), "Ctrl+Shift+S");
 	auto* export_mpq = link(ribbon->export_mpq, "Export MPQ...", "export-mpq", "Export the map as an MPQ archive");
+	auto* restore_backup = link(ribbon->restore_backup, "Restore Source Backup...", "open-mpq",
+		"Restore the source files of a protected WarMash map from its backup");
 	auto* test_map = hint(link(ribbon->test_map, "Test Map", "test-map", "Save and test the map. Shortcut: Ctrl+T"), "Ctrl+T");
 	auto* settings = link(ribbon->settings, "Settings...", "settings", "Open the HiveWE settings, including the theme");
 	auto* exit = link(ribbon->exit, "Exit", "exit", "Close HiveWE");
@@ -142,6 +144,7 @@ void HiveWE::setup_flat_chrome() {
 	file_menu->addAction(save);
 	file_menu->addAction(save_as);
 	file_menu->addAction(export_mpq);
+	file_menu->addAction(restore_backup);
 	file_menu->addSeparator();
 	file_menu->addAction(test_map);
 	file_menu->addSeparator();

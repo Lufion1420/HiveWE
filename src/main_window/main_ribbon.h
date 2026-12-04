@@ -83,6 +83,7 @@ public:
 	QToolButton* save_map = new QToolButton;
 	QToolButton* save_map_as = new QToolButton;
 	QToolButton* export_mpq = new QToolButton;
+	QToolButton* restore_backup = new QToolButton;
 
 	QToolButton* test_map = new QToolButton;
 	QToolButton* settings = new QToolButton;

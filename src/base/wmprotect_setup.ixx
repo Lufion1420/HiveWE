@@ -8,8 +8,8 @@ import WmProtectProcess;
 
 namespace fs = std::filesystem;
 
-/// What has to be there before a protected build (.claude/plans/protected_build_plan.md step 7), without Qt: the packer and its version,
-/// the project file, the developer key. The calls that look at the disk or wait for the packer block, so they are for a worker thread.
+/// What has to be there before a protected build or a restore (.claude/plans/protected_build_plan.md steps 7 and 8), without Qt: the
+/// packer and its version, the project file, the developer key, the source backup and the folder to restore into. The calls that look at the disk or wait for the packer block, so they are for a worker thread.
 /// Nothing but `--version --json` is ever run on a program that has not answered that with interface 1.
 
 export namespace wmprotect {
@@ -35,6 +35,28 @@ export namespace wmprotect {
 		std::wstring error;
 		/// The packer says the file is no usable developer key.
 		bool bad_key = false;
+	};
+
+	inline constexpr std::chrono::milliseconds inspect_timeout = std::chrono::seconds(30);
+
+	struct BackupCheck {
+		/// `inspect` says it is a source backup that passes its checks: only then is a password asked for.
+		bool source = false;
+		/// "Source backup", or why the file cannot be restored.
+		std::wstring text;
+	};
+
+	enum class RestoreStatus { success, wrong_password, cancelled, failed };
+
+	struct RestoreResult {
+		RestoreStatus status = RestoreStatus::failed;
+		/// What the user is told, without codes. Empty for success.
+		std::wstring text;
+		/// For success: the files in the folder, and whether it holds a map HiveWE can offer to open.
+		std::size_t files = 0;
+		bool has_map_info = false;
+		/// Temporary files and folders that could not be removed.
+		std::vector<std::wstring> left_behind;
 	};
 
 	struct KeygenResult {
@@ -238,6 +260,125 @@ export namespace wmprotect {
 			return remembered({ .fingerprint = *fingerprint });
 		}
 		return KeyFingerprint { .error = L"wmprotect did not tell the fingerprint." };
+	}
+
+	/// Asks `inspect` what the file is, before any password is typed. Empty when `cancel` was set.
+	std::optional<BackupCheck> check_restore_backup(const fs::path& packer, const fs::path& backup, const std::atomic<bool>& cancel) {
+		namespace detail = wmprotect_setup_detail;
+		if (const auto problem = check_packer(packer)) {
+			if (problem == PackerProblem::not_set || problem == PackerProblem::not_found) {
+				return BackupCheck { .text = L"wmprotect not found. Choose wmprotect.exe in Settings, Testing, or set up WarMash first." };
+			}
+			return BackupCheck { .text = build_refusal_text({ .reason = RefusalReason::packer, .packer = *problem }) };
+		}
+		std::error_code ec;
+		if (!is_usable_path(backup) || !fs::is_regular_file(backup, ec)) {
+			return BackupCheck { .text = L"The backup file was not found." };
+		}
+		const auto version = check_packer_version(packer, cancel);
+		if (!version) {
+			return std::nullopt;
+		}
+		if (!version->usable) {
+			return BackupCheck { .text = version->text };
+		}
+		RunRequest request = inspect_request(packer, backup);
+		request.timeout = inspect_timeout;
+		const auto run = detail::run_to_end(request, cancel);
+		if (!run) {
+			return std::nullopt;
+		}
+		if (!*run) {
+			return BackupCheck { .text = run->error() };
+		}
+		const RunResult& result = **run;
+		if (result.end.outcome != Outcome::success) {
+			return BackupCheck { .text = result.end.text };
+		}
+		const auto inspection = result.output_cut ? std::nullopt : parse_inspect(result.output);
+		if (!inspection) {
+			return BackupCheck { .text = L"wmprotect did not tell what this file is." };
+		}
+		if (!inspection->is_protected) {
+			return BackupCheck { .text = L"This is not a protected WarMash file." };
+		}
+		if (inspection->kind && *inspection->kind != "source") {
+			return BackupCheck { .text = L"Only a source backup can be restored." };
+		}
+		if (inspection->refusal) {
+			return BackupCheck { .text = describe_end(Command::inspect, 5, *inspection->refusal).text };
+		}
+		if (!inspection->kind) {
+			return BackupCheck { .text = L"wmprotect did not tell what this file is." };
+		}
+		return BackupCheck { .source = true, .text = L"Source backup" };
+	}
+
+	/// What keeps `folder` from being restored into, empty when nothing does: it must be new (below an existing folder) or empty, and
+	/// not in the folder of the open map, also by way of "..", another case or a junction. `open_map_folder` is empty when no map of the
+	/// user's is open (the bundled startup map is none). Looks at the disk.
+	std::wstring restore_folder_problem(const fs::path& folder, const fs::path& open_map_folder) {
+		if (!is_usable_path(folder)) {
+			return L"The folder needs a full path with names Windows can use.";
+		}
+		if (!open_map_folder.empty()) {
+			const Containment where = containment(open_map_folder, folder);
+			if (where != Containment::outside) {
+				return where == Containment::inside ? L"The folder cannot be inside the folder of the open map."
+													: L"HiveWE cannot check where the folder is.";
+			}
+		}
+		std::error_code ec;
+		const fs::file_status status = fs::status(folder, ec);
+		if (status.type() == fs::file_type::not_found) {
+			// The packer creates the last level only. A trailing separator is not a level of its own.
+			const fs::path whole = folder.has_filename() ? folder : folder.parent_path();
+			return fs::is_directory(whole.parent_path(), ec) ? L"" : L"The folder above it does not exist.";
+		}
+		if (status.type() == fs::file_type::regular) {
+			return L"This is a file. Choose a new or empty folder.";
+		}
+		const bool empty = fs::is_directory(status) && fs::is_empty(folder, ec);
+		if (!fs::is_directory(status) || ec) {
+			return L"HiveWE cannot read this folder.";
+		}
+		return empty ? L"" : L"This folder is not empty. Choose a new or empty folder.";
+	}
+
+	/// What a finished `restore` into `folder` means. Looks at the restored files, so it is for the run's thread.
+	RestoreResult restore_result(const RunResult& run, const fs::path& folder) {
+		RestoreResult result;
+		for (const Message& warning : run.warnings) {
+			if (warning.code == "temp_file_left") {
+				result.left_behind.push_back(warning.text);
+			}
+		}
+		for (const fs::path& path : run.temp_files_left) {
+			result.left_behind.push_back(path.native());
+		}
+		if (run.cancelled) {
+			result.status = RestoreStatus::cancelled;
+			result.text = L"The restore was cancelled.";
+			return result;
+		}
+		if (run.start_failure == StartFailure::none && run.end.outcome == Outcome::success) {
+			result.status = RestoreStatus::success;
+			std::error_code ec;
+			for (fs::recursive_directory_iterator entry(folder, ec), end; !ec && entry != end; entry.increment(ec)) {
+				std::error_code status_error;
+				result.files += entry->is_regular_file(status_error) ? 1 : 0;
+			}
+			result.has_map_info = fs::is_regular_file(folder / L"war3map.w3i", ec);
+			return result;
+		}
+		result.text = run.end.text;
+		if (run.exit_code == 3 && run.error && run.error->code == "wrong_password") {
+			result.status = RestoreStatus::wrong_password;
+		} else if (run.start_failure == StartFailure::none && run.end.outcome == Outcome::stopped) {
+			// Not by HiveWE: the packer could not remove what it had written.
+			result.text += L" Files already restored stay in the folder.";
+		}
+		return result;
 	}
 
 	/// For display. Empty when the file is missing, too large or not a project file.

@@ -22,6 +22,7 @@
 //   liststage          write the files of the folder `pack` was given to "<own path>.stage", one relative UTF-8 path per line
 //   holdstage=<name>   "holdchild" for the file <name> in that folder
 //   copy=<from>|<to>   copy a file
+//   mkdir=<path>       create the folder (its parent must exist)
 // For the setup checks, which run several commands of the same program: when "<own path>.commands" exists, the argument line is read from
 // stdin first, and "<own path>.script.<command>" (for example ".script.--version"), when there, is run instead of "<own path>.script".
 // "stdin" and "oninspect" still keep the whole stdin, and "<own path>.started.<command>" is appended to for every such run.
@@ -273,6 +274,8 @@ int main() {
 		} else if (command == "copy") {
 			const std::size_t bar = value.find('|');
 			CopyFileW(from_utf8(value.substr(0, bar)).c_str(), from_utf8(value.substr(bar + 1)).c_str(), FALSE);
+		} else if (command == "mkdir") {
+			CreateDirectoryW(from_utf8(value).c_str(), nullptr);
 		} else if (command == "exit") {
 			return std::stoi(value);
 		}

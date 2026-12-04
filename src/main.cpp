@@ -173,6 +173,8 @@ int main(int argc, char* argv[]) {
 				"                       test-map-f1-empty, test-map-f2 to test-map-f4 (Test Map failure windows) show sample states; nothing is started.\n"
 				"                       warmash-build-b1, -b4, -b8, -b10 and -b1-short (Build Protected WarMash Map: ready, no project id, packing,\n"
 				"                       done, ready on a short screen) show sample states; nothing is built.\n"
+				"                       warmash-restore-r1, -r2, -r3, -r4a, -r4b (Restore Source Backup: filled, running, done, wrong password,\n"
+				"                       folder not empty) and warmash-restore-o2 (the refusal box of a source backup); nothing is restored.\n"
 				"  --qa-object <category>:<id>  With --qa-open-dialog object-editor: select this object (default unit:hfoo; categories unit, item,\n"
 				"                       doodad, destructible, ability, upgrade, buff). With --qa-script-out <file> the field rows the details panel\n"
 				"                       shows are written to <file> as \"name | meta | value\" lines, then HiveWE quits (exit 3 if the object is not found).\n"
@@ -203,6 +205,8 @@ int main(int argc, char* argv[]) {
 				"  --qa-protected-open-check  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map, checks that Open Map (MPQ)\n"
 				"                       and Map Protector refuse protected WarMash files, and that plain archives still open and pack.\n"
 				"                       Writes PASS/FAIL lines and quits. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
+				"  --qa-warmash-restore-check <wmprotect_stub.exe>  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map,\n"
+				"                       drives Restore Source Backup in-process with the fake packer built with the tests.\n"
 				"  --qa-warmash-build-check <wmprotect_stub.exe>  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map,\n"
 				"                       drives Build Protected WarMash Map in-process with the fake packer built with the tests (beside HiveWE.exe):\n"
 				"                       refusals, success, the failure frames, cancel, a real save dialog, the unsaved state, the Tools menu entry with its Browse\n"
@@ -368,6 +372,13 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			HiveWE::qa_warmash_build_check = arguments[++i];
+		} else if (arguments[i] == "--qa-warmash-restore-check") {
+			// The hook replaces the loaded map and shows real dialogs, so it must never run in a window the user works in.
+			if (i + 1 >= arguments.size() || !arguments.contains("--qa-offscreen")) {
+				std::println(stderr, "--qa-warmash-restore-check needs the path of wmprotect_stub.exe and --qa-offscreen. See HiveWE --help.");
+				return 2;
+			}
+			HiveWE::qa_warmash_restore_check = arguments[++i];
 		} else if (arguments[i] == "--qa-lua-script-check") {
 			// The hook opens and saves a sandbox map and shows real dialogs, so it must never run in a window the user works in.
 			if (!arguments.contains("--qa-offscreen")) {
@@ -393,7 +404,8 @@ int main(int argc, char* argv[]) {
 				"object-editor", "asset-manager", "map-protector", "import-object-data", "item-tables", "config", "tile-setter", "tile-setter-changes", "tile-setter-limits", "tile-pather", "model-editor", "browse-models",
 				"test-map-a1", "test-map-a2", "test-map-a3", "test-map-a4", "test-map-a5", "test-map-a6", "test-map-a7", "test-map-f1", "test-map-f1-empty",
 				"test-map-f2", "test-map-f3", "test-map-f4", "warmash-build-b1", "warmash-build-b4", "warmash-build-b8", "warmash-build-b10",
-				"warmash-build-b1-short" };
+				"warmash-build-b1-short", "warmash-restore-r1", "warmash-restore-r2", "warmash-restore-r3", "warmash-restore-r4a",
+				"warmash-restore-r4b", "warmash-restore-o2" };
 			if (i + 1 >= arguments.size() || !names.contains(arguments[i + 1])) {
 				std::println(stderr, "--qa-open-dialog needs one of: {}. See HiveWE --help.", names.join(", ").toStdString());
 				return 2;
@@ -613,6 +625,7 @@ int main(int argc, char* argv[]) {
 	w.run_qa_lua_script_check();
 	w.run_qa_protected_open_check();
 	w.run_qa_warmash_build_check();
+	w.run_qa_warmash_restore_check();
 	w.run_qa_trigger_tree_check();
 	w.run_qa_test_map_check();
 	if (HiveWE::qa_offscreen && !qa_map_instances.isEmpty()) {
