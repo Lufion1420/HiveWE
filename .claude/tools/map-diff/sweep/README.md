@@ -11,7 +11,7 @@ Scripts of the differential sweep (fourth sweep, 2026-11-20). Not run since bein
 
 ## Order of a sweep
 
-1. `enum.py <dll_dir> <out.json> <mask>`: list CASC map paths (`maps_all.json` is the sorted list `ext_all.py` reads).
+1. `enum.py <dll_dir> <out.json> <mask>`: list CASC map paths (`maps_all.json` is the sorted list `ext_all.py` reads). To rebuild the 466-map list, run both masks `*.w3x` and `*.w3m`, drop `_locales` paths and keep only names ending `.w3x`/`.w3m`.
 2. `gettd.py <dll_dir> <out>`: extract the game's `triggerdata.txt` (fdiff `--triggerdata`, expected at `stock/TriggerData.txt`).
 3. `ext_all.py <S> <w4>` runs `ext1.py` per map (known names plus `(listfile)` entries, never `SFileFindFirstFile`) to fill `stock/` and `stock_scripts/`. `mpq_extract.py <dll_dir> <mpq> <outdir>` extracts from a single archive. Both miss imports (`ext1.py` takes only `war3map*` listfile names and flattens `\` to `_`, `mpq_extract.py` only known names): for load checks extract the full `(listfile)`.
 4. `subset2.py <S> <subset.json>` (or older `subset.py <S>`): choose the maps (v39 or Lua scripts); prints counts.

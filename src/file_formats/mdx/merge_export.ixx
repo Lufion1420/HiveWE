@@ -117,7 +117,7 @@ export namespace mdx {
 			detail::freeze_in_place(animation.KTAS, glm::vec3(1.f), model, time);
 		}
 		// A texture animation left without tracks is the identity: its layers get "none" (0xFFFFFFFF) and the entry goes, so
-		// layers that differ only in it can share a material. (Our TXAN reader also skips a trackless last entry.)
+		// layers that differ only in it can share a material.
 		{
 			constexpr uint32_t none = std::numeric_limits<uint32_t>::max();
 			std::vector<uint32_t> texture_animation_map(model.texture_animations.size(), none);

@@ -126,9 +126,8 @@ Plan decisions the user may overrule:
 - Pack textures over 64 MiB raw are not taken from the pack (they would inflate on the render thread).
 
 ## 5. Consumer-level risks of a crafted pack (pack content is as untrusted as a loose file)
-- MODL bytes are an arbitrary MDX: always through parse_drawable_mdx, never MDX::load alone. Known reader gaps still apply: trackless
-  last TXAN entry (Asana 1220968197774658), read_vector<float>(count * 12) 32-bit multiply near mdx_reader.cpp:750 (filed)
-  [cited hivewe-file-formats.md]. MDX::load accepts any VERS, so a MODL marked MDX8 that holds v1000 bytes still loads; the container
+- MODL bytes are an arbitrary MDX: always through parse_drawable_mdx, never MDX::load alone. Known reader gaps still apply:
+  read_vector<float>(count * 12) 32-bit multiply near mdx_reader.cpp:750 (filed) [cited hivewe-file-formats.md]. MDX::load accepts any VERS, so a MODL marked MDX8 that holds v1000 bytes still loads; the container
   must not inspect payloads (spec) [cited].
 - Textures: a BLP/TGA/DDS up to the 64 MiB cap reaches blp::load or SOIL as a loose file would (existing risk, not new) [inferred].
 - Names: a feature that extracts entries to disk under their own names needs Windows rules the spec lacks (segments ending in "." or

@@ -827,15 +827,23 @@ namespace mdx {
 	}
 
 	void read_TXAN(BinaryReader& reader, MDX& mdx) {
-		const size_t reader_pos = reader.position;
 		const uint32_t size = reader.read<uint32_t>();
+		// The size does not count itself, so the end is measured from after it: a last entry without tracks is only 4 bytes.
+		const size_t chunk_end = reader.position + size;
+		if (chunk_end > reader.buffer.size()) {
+			throw std::runtime_error("MDX TXAN chunk extends past the end of the file");
+		}
 
-		while (reader.position < reader_pos + size) {
+		while (reader.position < chunk_end) {
 			const size_t entry_start = reader.position;
 			const uint32_t inclusive_size = reader.read<uint32_t>();
+			if (inclusive_size < 4 || inclusive_size > chunk_end - entry_start) {
+				throw std::runtime_error("MDX texture animation entry size does not fit the TXAN chunk");
+			}
+			const size_t entry_end = entry_start + inclusive_size;
 
 			TextureAnimation animation;
-			while (reader.position < entry_start + inclusive_size) {
+			while (reader.position + 4 <= entry_end) {
 				const TrackTag tag = static_cast<TrackTag>(reader.read<int32_t>());
 				if (tag == TrackTag::KTAT) {
 					animation.KTAT = TrackHeader<glm::vec3>(reader, mdx.unique_tracks++);
@@ -845,7 +853,12 @@ namespace mdx {
 					animation.KTAS = TrackHeader<glm::vec3>(reader, mdx.unique_tracks++);
 				} else {
 					std::print("Unknown track tag {}\n", static_cast<uint32_t>(tag));
+					// The size of its value is unknown, so nothing more of this entry can be read
+					reader.position = entry_end;
 				}
+			}
+			if (reader.position != entry_end) {
+				throw std::runtime_error("MDX texture animation tracks overrun the entry");
 			}
 
 			mdx.texture_animations.push_back(std::move(animation));

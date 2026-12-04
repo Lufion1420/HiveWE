@@ -15,6 +15,7 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **Restore Source Backup brings back a protected map's source files** — File > Restore Source Backup restores them from the map's `.wmbak` backup into a new or empty folder and can then open the restored map; opening a `.wmbak` file also offers Restore. Restore has been tested with the real wmprotect.
 
 ### Bug Fixes
+- **Models whose last texture animation has no keys now open** — Such models, which HiveWE's own Save to MDX or MDL conversion can write, used to fail to load. A damaged texture animation block is now refused with an error.
 - **Burst ("squirt") particle emitters no longer stream continuously** — They now burst only when their emission entries are reached; an emitter with a single entry flashes once and does not repeat on later loops, as in the World Editor, and one with several entries that all have the same value emits nothing.
 - **Particle emitter width and length are no longer swapped** — Emitter areas now have the right orientation, and line emitters spray along the correct axis.
 - **Animation values on zero-length global sequences are no longer ignored** — Rotations and other such values now apply, so for example the stock Force Wall particles run along the wall.
