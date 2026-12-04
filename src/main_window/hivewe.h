@@ -29,6 +29,7 @@ class QAccessibleEvent;
 class QMessageBox;
 
 #include "global_search.h"
+#include "warmash_build_dialog.h"
 
 import QRibbon;
 import WindowHandler;
@@ -159,6 +160,11 @@ public:
 	/// still get the archive error, and that a plain archive still opens and packs. Writes PASS/FAIL lines. Exit code 0 only when all pass.
 	static inline bool qa_protected_open_check = false;
 	void run_qa_protected_open_check();
+	/// Set by --qa-warmash-build-check <wmprotect_stub.exe> (needs --qa-offscreen; --qa-script-out <file> optional): on sandbox copies of
+	/// data/test map, drives the Build Protected WarMash Map window in-process against the fake packer of the tests: refusals, success,
+	/// every failure frame, cancel, a real save dialog and the unsaved state. Writes PASS/FAIL lines and PNGs. Exit code 0 only when all pass.
+	static inline QString qa_warmash_build_check;
+	void run_qa_warmash_build_check();
 	/// Set by --qa-lua-script-check (needs --qa-offscreen; --qa-script-out <file> optional): on a sandbox copy of data/test map switched to
 	/// Lua, checks the syntax check of the generated war3map.lua through Save, Save As and Export MPQ, clicking their real dialogs in-process:
 	/// a valid script, a broken map header, an unclosed header function, a broken custom-text trigger, a write failure and the fixed script.
@@ -316,6 +322,8 @@ private:
 	void show_saved_status();
 	/// Moves into the map what open editor windows still hold, before a save writes it.
 	void apply_open_editors();
+	/// What "Build Protected WarMash Map" builds: the open map, its save and the stored wmprotect and key paths.
+	WarMashBuildDialog::Context warmash_build_context();
 	/// Test Map with "Another program", after the map was saved. Returns at once.
 	void start_test_program();
 	/// Runs the VS Code project of the open map: node (`program`) with the WarMash extension's command line, whose main.js is the first

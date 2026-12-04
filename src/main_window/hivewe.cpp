@@ -1330,6 +1330,38 @@ void HiveWE::apply_open_editors() {
 	}
 }
 
+WarMashBuildDialog::Context HiveWE::warmash_build_context() {
+	WarMashBuildDialog::Context context;
+	const fs::path startup_map = fs::path("data") / "test map";
+	const fs::path folder = map && map->loaded ? map->filesystem_path : fs::path();
+	std::error_code ec;
+	const bool own_folder = !folder.empty() && !fs::equivalent(folder, startup_map, ec);
+	context.map_folder = display_path(folder);
+	context.map_name = own_folder ? display_path(test_launch::map_argument(folder).filename()) : QString("New map");
+	context.shown_folder = own_folder ? display_path(test_launch::map_argument(folder).make_preferred()) : QString();
+	context.startup_map = display_path(startup_map);
+	const QSettings settings;
+	context.packer = settings.value("WarMash/wmprotectPath").toString();
+	context.key_file = settings.value("WarMash/devKeyPath").toString();
+	// Nothing of the build window is used here: a dialog of the save runs a nested event loop in which the window can go away.
+	context.save = [this, folder](const QString& target) -> QString {
+		if (!map || !map->loaded || map->filesystem_path != folder) {
+			return "Another map was opened.";
+		}
+		// The build packs what is open now, typed text too (as Save and Test Map take it).
+		apply_open_editors();
+		// Map::save moves the players' start positions to their start location units. A build must not change the open map.
+		const auto players = map->info.players;
+		const SyncSaveResult saved = run_sync_save_and_restore(fs::path(target.toStdWString()), ProtectionOptions {});
+		map->info.players = players;
+		if (saved.success) {
+			return {};
+		}
+		return saved.error.empty() ? QString("The map was not saved.") : QString::fromStdString(saved.error);
+	};
+	return context;
+}
+
 bool HiveWE::save_current_map_as() {
 	if (!map || !map->loaded) {
 		return false;
@@ -7474,6 +7506,657 @@ void HiveWE::run_qa_protected_open_check() {
 		check(qa_prompt_count == 1, "plain archive: the unsaved changes prompt was asked");
 		check(map->loaded && fs::equivalent(map->filesystem_path, unpack_here / plain.stem(), ec), "plain archive: unpacked and opened");
 
+		finish();
+	});
+}
+
+void HiveWE::run_qa_warmash_build_check() {
+	if (!qa_offscreen || qa_warmash_build_check.isEmpty()) {
+		return;
+	}
+
+	// Everything below works on copies in a temporary folder. A box nobody closes must not hang the run.
+	const auto temp = std::make_shared<QTemporaryDir>();
+	QTimer::singleShot(180000, this, [temp]() {
+		std::println("FAIL the build window check did not finish within 180 s (sandbox was {})", temp->path().toStdString());
+		std::fflush(stdout);
+		temp->remove(); // _Exit runs no destructors
+		std::_Exit(3);
+	});
+
+	QTimer::singleShot(0, this, [this, temp]() {
+		QStringList lines;
+		bool all_passed = true;
+		const auto write_lines = [&](const bool done) {
+			if (qa_script_out.isEmpty()) {
+				return;
+			}
+			QFile file(qa_script_out);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+				file.write(lines.join(QChar('\n')).toUtf8() + (done ? "\nDONE\n" : "\n"));
+			}
+		};
+		const auto check = [&](const bool passed, const QString& text) {
+			lines << (passed ? "PASS " : "FAIL ") + text;
+			all_passed = all_passed && passed;
+			std::println("{}", lines.back().toUtf8().toStdString());
+			std::fflush(stdout);
+			write_lines(false);
+			return passed;
+		};
+		const QByteArray original_tmp = qgetenv("TMP");
+		const auto finish = [&]() {
+			qputenv("TMP", original_tmp);
+			write_lines(true);
+			QApplication::exit(all_passed ? 0 : 1);
+		};
+
+		if (!check(temp->isValid(), "a temporary folder was created")
+			|| !check(QAccessible::installUpdateHandler(qa_silent_accessibility_update) == qa_silent_accessibility_update,
+					  "the silent accessibility handler is installed (no system sounds)")) {
+			return finish();
+		}
+		std::error_code ec;
+		const fs::path root = fs::path(temp->path().toStdWString()) / L"Проверка 🧪";
+		fs::create_directories(root, ec);
+		QSettings::setDefaultFormat(QSettings::IniFormat);
+		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdWString((root / "settings").wstring()));
+		if (!check(QDir::fromNativeSeparators(QSettings().fileName()).startsWith(QString::fromStdWString(root.generic_wstring())),
+				   "the settings of this run are in the sandbox")) {
+			return finish();
+		}
+		qa_skip_recent_maps = true;
+		qa_backup_root = QString::fromStdWString((root / "backups").wstring());
+		qa_prompt_answer = QMessageBox::Discard;
+
+		// --- Sandbox -------------------------------------------------------------------------------------------------------------------
+		const auto read_file = [](const fs::path& path) {
+			std::ifstream in(path, std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		};
+		const auto write_file = [](const fs::path& path, const std::string& bytes) {
+			std::error_code error;
+			fs::create_directories(path.parent_path(), error);
+			std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+		};
+		const auto snapshot = [&](const fs::path& folder) {
+			std::map<std::wstring, std::string> result;
+			std::error_code error;
+			for (fs::recursive_directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {
+				result[entry->path().lexically_relative(folder).generic_wstring()] =
+					entry->is_directory() ? std::string("<folder>") : read_file(entry->path());
+			}
+			return result;
+		};
+		const auto text_of = [](const fs::path& path) { return QDir::toNativeSeparators(QString::fromStdWString(path.wstring())); };
+
+		const std::wstring map_name = L"Карта 🧪 " + std::wstring(80, L'x') + L".w3x";
+		const fs::path map_folder = (root / L"maps" / map_name).make_preferred();
+		const fs::path kept_folder = (root / L"kept" / L"kept.w3x").make_preferred();
+		const fs::path packer = (root / L"packer" / L"wmprotect.exe").make_preferred();
+		const fs::path key_file = (root / L"keys" / L"dev Ключ.wmdevkey").make_preferred();
+		const fs::path temp_root = (root / L"temp").make_preferred();
+		const fs::path out = (root / L"out").make_preferred();
+		const fs::path target = out / L"Map 🗺.wmmap";
+		const fs::path backup_file = out / L"Map 🗺.wmbak";
+		const auto project_of = [](const fs::path& folder) { return folder.parent_path() / (folder.filename().wstring() + L".wmproject.json"); };
+
+		fs::create_directories(map_folder.parent_path(), ec);
+		fs::create_directories(kept_folder.parent_path(), ec);
+		fs::copy(fs::path("data") / "test map", map_folder, fs::copy_options::recursive, ec);
+		check(!ec, "data/test map copied to the sandbox");
+		write_file(map_folder / L".git" / L"object", "x");
+		write_file(map_folder / L"war3map.w3e.hivewe-tmp", "x");
+		fs::copy(fs::path("data") / "test map", kept_folder, fs::copy_options::recursive, ec);
+		fs::remove(kept_folder / "war3map.wtg", ec);
+		fs::remove(kept_folder / "war3map.wct", ec);
+		fs::create_directories(temp_root, ec);
+		fs::create_directories(out, ec);
+		fs::create_directories(packer.parent_path(), ec);
+		fs::copy_file(fs::path(qa_warmash_build_check.toStdWString()), packer, ec);
+		if (!check(!ec && fs::exists(packer), "the fake packer was copied as wmprotect.exe")) {
+			return finish();
+		}
+		write_file(key_file, "key");
+		write_file(project_of(map_folder), "{}");
+		write_file(project_of(kept_folder), "{}");
+		QSettings().setValue("WarMash/wmprotectPath", text_of(packer));
+		QSettings().setValue("WarMash/devKeyPath", text_of(key_file));
+
+		const auto side = [&](const wchar_t* suffix) { return fs::path(packer.native() + suffix); };
+		const auto script = [&](const std::vector<std::string>& commands) {
+			for (const wchar_t* suffix : { L".stdin", L".report", L".stage", L".inspected" }) {
+				std::error_code error;
+				fs::remove(side(suffix), error);
+			}
+			std::string text;
+			for (const std::string& command : commands) {
+				text += command + "\n";
+			}
+			write_file(side(L".script"), text);
+		};
+		const auto utf8 = [](const fs::path& path) { return utf8_path(path); };
+
+		// --- Driving the window --------------------------------------------------------------------------------------------------------
+		const auto pump = [](const std::function<bool()>& done, const int milliseconds = 20000) {
+			QElapsedTimer timer;
+			timer.start();
+			while (true) {
+				QApplication::processEvents(QEventLoop::AllEvents, 20);
+				QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+				if (done()) {
+					return true;
+				}
+				if (timer.elapsed() > milliseconds) {
+					return false;
+				}
+				Sleep(5);
+			}
+		};
+		const auto settle = [&](const int milliseconds) { pump([]() { return false; }, milliseconds); };
+
+		QPointer<WarMashBuildDialog> dialog;
+		int saves = 0;
+		fs::path saved_into;
+		std::map<std::wstring, std::string> saved_files;
+		QString reveal_path;
+		const auto capture = [&](const QString& name, QWidget* widget) {
+			if (!qa_script_out.isEmpty() && widget) {
+				widget->grab().save(qa_script_out + "." + name + ".png");
+			}
+		};
+		bool capture_saving = false;
+
+		// Modal boxes of the save itself (the failure boxes of the window are left to the checks).
+		QStringList save_boxes;
+		bool destroy_dialog_at_box = false;
+		QTimer watcher;
+		connect(&watcher, &QTimer::timeout, this, [&]() {
+			auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+			if (!box || !box->isVisible() || box->objectName() == "warmashBuildFailure") {
+				return;
+			}
+			save_boxes << box->windowTitle();
+			if (destroy_dialog_at_box) {
+				delete dialog.data();
+			}
+			box->done(box->standardButtons() & QMessageBox::Yes ? QMessageBox::Yes : QMessageBox::Ok);
+		});
+		watcher.start(50);
+
+		const auto close_dialog = [&]() {
+			if (dialog) {
+				delete dialog.data();
+			}
+		};
+		const auto open_dialog = [&](const std::function<void(WarMashBuildDialog::Context&)>& adjust = {}) {
+			close_dialog();
+			WarMashBuildDialog::Context context = warmash_build_context();
+			context.temp_root = text_of(temp_root);
+			context.save = [&, save = context.save](const QString& folder) {
+				++saves;
+				saved_into = fs::path(folder.toStdWString());
+				if (capture_saving) {
+					capture("b7", dialog);
+				}
+				const QString error = save(folder);
+				saved_files.clear();
+				for (const char* name : { "war3map.wct", "war3map.j", "war3map.w3i" }) {
+					saved_files[fs::path(name).wstring()] = read_file(saved_into / name);
+				}
+				return error;
+			};
+			context.reveal = [&](const QString& path) { reveal_path = path; };
+			if (adjust) {
+				adjust(context);
+			}
+			dialog = new WarMashBuildDialog(this);
+			dialog->open_map(std::move(context));
+			dialog->show();
+		};
+		const auto edit = [&](const char* name) { return dialog->findChild<QLineEdit*>(name); };
+		const auto button = [&](const char* name) { return dialog->findChild<QPushButton*>(name); };
+		const auto full_text = [](const QLabel* label) { return label->toolTip().isEmpty() ? label->text() : label->toolTip(); };
+		const auto status_text = [&]() {
+			QStringList texts;
+			for (const QLabel* label : dialog->findChild<QWidget*>("warmashBuildStatus")->findChildren<QLabel*>()) {
+				if (!label->text().isEmpty()) {
+					texts << full_text(label);
+				}
+			}
+			return texts.join(" | ");
+		};
+		const auto field_texts = [&]() {
+			QStringList texts;
+			for (const QLabel* label : dialog->findChildren<QLabel*>()) {
+				if (label->property("stateText").toBool() && !label->text().isEmpty()) {
+					texts << label->text();
+				}
+			}
+			return texts.join(" | ");
+		};
+		const auto refusal_shown = [&]() {
+			auto* refusal = dialog->findChild<QWidget*>("warmashBuildRefusal");
+			return refusal->isVisibleTo(dialog) ? full_text(refusal->findChildren<QLabel*>().back()) : QString();
+		};
+		const auto checked = [&]() {
+			return pump([&]() { return !status_text().contains("Checking...") && (!status_text().isEmpty() || !refusal_shown().isEmpty()); });
+		};
+		const QString key_password = "SENTINEL-key-пароль";
+		const QString backup_password = "SENTINEL-backup";
+		const auto type_passwords = [&]() {
+			edit("warmashBuildKeyPassword")->setText(key_password);
+			edit("warmashBuildBackupPassword")->setText(backup_password);
+			edit("warmashBuildBackupRepeat")->setText(backup_password);
+		};
+		const auto passwords_empty = [&]() {
+			return edit("warmashBuildKeyPassword")->text().isEmpty() && edit("warmashBuildBackupPassword")->text().isEmpty()
+				&& edit("warmashBuildBackupRepeat")->text().isEmpty();
+		};
+		const auto ready = [&]() {
+			edit("warmashBuildOutput")->setText(text_of(target));
+			edit("warmashBuildBackupFile")->setText(text_of(backup_file));
+			type_passwords();
+			return pump([&]() { return button("warmashBuildStart")->isEnabled(); });
+		};
+		const auto running = [&]() { return button("warmashBuildCancel")->isVisibleTo(dialog); };
+		const auto build_to_end = [&](const QString& what) {
+			if (!check(ready(), what + ": Build is enabled: " + status_text() + " / " + field_texts())) {
+				return false;
+			}
+			button("warmashBuildStart")->click();
+			return check(pump([&]() { return dialog && !running(); }), what + ": the build ended: " + status_text());
+		};
+		const auto temp_empty = [&]() { return fs::is_empty(temp_root, ec); };
+		const auto failure_box = [&]() { return dialog ? dialog->findChild<QMessageBox*>("warmashBuildFailure") : nullptr; };
+		const auto no_password = [&](const QString& text) { return !text.contains("SENTINEL"); };
+		/// The text of the failure box after capturing it, then closes it.
+		const auto take_box = [&](const QString& name, const QString& what, QString& details) {
+			QMessageBox* box = failure_box();
+			if (!check(box && box->isVisible(), what + ": a failure box is shown")) {
+				return QString();
+			}
+			settle(50);
+			capture(name, box);
+			const QString text = box->text();
+			details = box->detailedText();
+			const auto* label = box->findChild<QLabel*>("qt_msgbox_label");
+			check(label && label->minimumSizeHint().width() <= label->width() && label->heightForWidth(label->width()) <= label->height(),
+				  what + ": the box text is not cut off");
+			check(no_password(text) && no_password(details), what + ": no password in the box");
+			delete box;
+			return text;
+		};
+		const auto open_map = [&](const fs::path& folder) {
+			load_map(folder / "");
+			return map->loaded && fs::equivalent(map->filesystem_path, folder, ec);
+		};
+
+		// --- Refused before any save ---------------------------------------------------------------------------------------------------
+		const auto refused = [&](const QString& name, const QString& what, const QString& expected) {
+			open_dialog();
+			pump([&]() { return !refusal_shown().isEmpty(); });
+			type_passwords();
+			settle(100);
+			capture(name, dialog);
+			check(refusal_shown().contains(expected), what + ": refused in the window: " + refusal_shown());
+			const bool unsaved_map = expected == "Save the map to its own folder first.";
+			check((dialog->findChild<QLabel*>("warmashBuildMapPath")->text() == "not saved yet") == unsaved_map,
+				  what + ": \"not saved yet\" only for a map without its own folder");
+			check(!button("warmashBuildStart")->isEnabled() && !edit("warmashBuildKey")->isEnabled(), what + ": Build and the form are off");
+			button("warmashBuildStart")->click();
+			settle(200);
+			check(saves == 0 && !fs::exists(side(L".report")) && temp_empty(), what + ": nothing saved or started");
+		};
+		script({ "stdin", "exit=0" });
+		check(map->loaded && fs::equivalent(map->filesystem_path, fs::path("data") / "test map", ec), "control: the startup map is open");
+		refused("b16b", "startup test map", "Save the map to its own folder first.");
+		if (!check(open_map(map_folder), "the sandbox map is open")) {
+			return finish();
+		}
+		{
+			const fs::path folder = map->filesystem_path;
+			map->filesystem_path.clear();
+			refused("b16b-new", "New Map without a folder", "Save the map to its own folder first.");
+			map->filesystem_path = folder;
+		}
+		write_file(map_folder.parent_path() / "warcraft.json", "{\"mapdir\":\"" + utf8(map_folder.filename()) + "\"}");
+		refused("b16a", "project map", "VS Code project");
+		fs::remove(map_folder.parent_path() / "warcraft.json", ec);
+		write_file(map_folder / L"sub" / L"mine.wmdevkey", "x");
+		refused("b16c", ".wmdevkey in the map folder", "mine.wmdevkey");
+		fs::remove_all(map_folder / L"sub", ec);
+
+		// --- Inline states -------------------------------------------------------------------------------------------------------------
+		open_dialog([](WarMashBuildDialog::Context& context) { context.packer.clear(); });
+		checked();
+		capture("b2", dialog);
+		check(field_texts().contains("wmprotect not found") && status_text().contains("Choose wmprotect.exe to build."),
+			  "no packer: " + field_texts());
+		open_dialog([&](WarMashBuildDialog::Context& context) { context.packer = text_of(key_file); });
+		checked();
+		check(field_texts().contains("Only a file named wmprotect.exe") && !button("warmashBuildStart")->isEnabled(),
+			  "not a packer: " + field_texts());
+		fs::remove(project_of(map_folder), ec);
+		open_dialog();
+		checked();
+		capture("b4", dialog);
+		check(field_texts().contains("No project id yet") && button("warmashBuildCreateProjectId")->isVisibleTo(dialog)
+				  && status_text().contains("Create the project id to build."),
+			  "no project file: " + field_texts());
+		write_file(project_of(map_folder), "{}");
+		open_dialog([](WarMashBuildDialog::Context& context) { context.key_file.clear(); });
+		checked();
+		capture("b5", dialog);
+		check(button("warmashBuildNewKey")->isDefault() && status_text().contains("Choose a developer key to build."),
+			  "no developer key: " + field_texts());
+
+		open_dialog();
+		check(ready(), "control: everything valid enables Build: " + status_text() + " / " + field_texts());
+		capture("b1", dialog);
+		auto* scroll = dialog->findChild<QScrollArea*>("warmashBuildScroll");
+		auto* path_label = dialog->findChild<QLabel*>("warmashBuildMapPath");
+		check(scroll->widget()->width() <= scroll->viewport()->width() && dialog->width() < 760,
+			  QString("a long map path does not widen the window: window %1, form %2 in %3")
+				  .arg(dialog->width())
+				  .arg(scroll->widget()->width())
+				  .arg(scroll->viewport()->width()));
+		check(path_label->toolTip().contains(QString::fromStdWString(map_name)) && path_label->text() != path_label->toolTip(),
+			  "the long map path is shortened, with the full path as tooltip");
+		write_file(map_folder / L"dev.wmdevkey", "x");
+		edit("warmashBuildKey")->setText(text_of(map_folder / L"dev.wmdevkey"));
+		edit("warmashBuildBackupRepeat")->setText("other");
+		pump([&]() { return field_texts().contains("inside the map folder"); });
+		capture("b6", dialog);
+		check(field_texts().contains("The key file is inside the map folder.") && field_texts().contains("The backup passwords are not the same.")
+				  && !button("warmashBuildStart")->isEnabled(),
+			  "key inside the map folder, passwords differ: " + field_texts());
+		fs::remove(map_folder / L"dev.wmdevkey", ec);
+		edit("warmashBuildKey")->setText(text_of(key_file));
+		check(ready(), "the key moved out again: Build is on");
+		edit("warmashBuildOutput")->setText(text_of(map_folder / L"x.wmmap"));
+		check(pump([&]() { return field_texts().contains("The output file cannot be inside the map folder."); }),
+			  "output inside the map folder: " + field_texts());
+		check(ready(), "the output moved out again: Build is on");
+		edit("warmashBuildKeyPassword")->setText(QString(1025, 'a'));
+		check(!button("warmashBuildStart")->isEnabled() && field_texts().contains("longer than 1024 bytes")
+				  && edit("warmashBuildKeyPassword")->text().size() == 1025,
+			  "a 1025 byte password is kept, marked and refused: " + field_texts());
+		edit("warmashBuildKeyPassword")->setText(QString(1024, 'a'));
+		check(button("warmashBuildStart")->isEnabled(), "a 1024 byte password is accepted");
+		check(saves == 0, "none of the inline states saved the map");
+
+		// --- Success -------------------------------------------------------------------------------------------------------------------
+		const std::string inspection = "{\"interface\":1,\"packerVersion\":\"0.0.0\",\"protected\":true,\"signatureValid\":true,"
+									   "\"fingerprint\":\"ABCD-EFGH\",\"signerName\":\"Lufion\"}";
+		const fs::path release = root / "release";
+		const auto map_before = snapshot(map_folder);
+		const auto state_before = map->serialized_state();
+		check(!has_unsaved_work(), "control: the loaded sandbox map has no unsaved work");
+		{
+			open_dialog();
+			script({ "oninspect=" + inspection, "liststage", "out=progress 42 100", "waitfile=" + utf8(release),
+					 "out=progress 100 100", "exit=0" });
+			capture_saving = true;
+			if (check(ready(), "success: Build is enabled")) {
+				button("warmashBuildStart")->click();
+				const bool at_42 = pump([&]() {
+					const auto* bar = dialog->findChild<QProgressBar*>("warmashBuildProgress");
+					return bar && bar->value() == 42;
+				});
+				check(at_42, "success: the progress bar shows the packer's progress: " + status_text());
+				capture("b8", dialog);
+				check(!button("warmashBuildClose")->isEnabled() && !edit("warmashBuildKey")->isEnabled(), "packing: Close and the fields are off");
+				// As the packer leaves it: a protected file (WMPK, major 1, flags 1).
+				write_file(target, std::string("WMPK\x01\0\0\0\0\0\0\0\x01\0\0\0", 16));
+				write_file(release, "x");
+				check(pump([&]() { return !running(); }), "success: the build ended");
+				settle(300);
+				capture("b10", dialog);
+				const QString status = status_text();
+				check(status.contains("Protected map built.") && status.contains(text_of(target)) && status.contains("16 bytes")
+						  && status.contains("Backup: " + text_of(backup_file)) && status.contains("Signed by Lufion (fingerprint ABCD-EFGH)")
+						  && status.contains("Test key:"),
+					  "success: the result lines: " + status);
+				check(passwords_empty() && no_password(status), "success: the password fields are emptied");
+				button("warmashBuildShowInExplorer")->click();
+				check(reveal_path == QString::fromStdWString(target.wstring()), "Show in Explorer gets the output file: " + reveal_path);
+				const std::string staged = read_file(side(L".stage"));
+				check(staged.contains("war3map.w3i") && !staged.contains(".git") && !staged.contains("hivewe-tmp"),
+					  "success: the packed folder has no root dot entries or temporary files");
+				check(saves == 1 && temp_empty(), "success: one save, the temporary folder is gone");
+				check(snapshot(map_folder) == map_before, "success: the map folder is unchanged");
+				check(!has_unsaved_work() && map->serialized_state() == state_before, "success: still no unsaved work");
+				check(map->filesystem_path == fs::path(warmash_build_context().map_folder.toStdWString()), "success: the map path is unchanged");
+			}
+			capture_saving = false;
+			fs::remove(target, ec);
+		}
+
+		// --- Every way it fails --------------------------------------------------------------------------------------------------------
+		struct Case {
+			QString name;
+			std::vector<std::string> commands;
+			QString box;
+		};
+		const fs::path left = out / L"Остаток.tmp";
+		const auto failing = [&](const int exit_code, const std::string& code) {
+			std::vector<std::string> commands { "stdin", "err=a line of the runtime" };
+			if (!code.empty()) {
+				commands.push_back("err=error " + code + ": message");
+			}
+			commands.push_back("exit=" + std::to_string(exit_code));
+			return commands;
+		};
+		const std::vector<Case> cases {
+			{ "b11", failing(3, "wrong_password"), "" },
+			{ "b12", failing(4, "output_failed"), "The map file is in use" },
+			{ "b13", failing(4, "target_not_replaced"), "The backup was written, but the map file was not replaced" },
+			{ "b14", failing(3, "no_release_key"), "Not built. This wmprotect has no release engine key yet. Build with the test key." },
+			{ "b15a", failing(1, ""), "Not built. wmprotect did not start.\nCheck that the wmprotect folder is complete" },
+			{ "b15b", failing(6, "internal"), "Not built. wmprotect had an internal error. Nothing was replaced." },
+			{ "failed", failing(2, "input_link"), "Not built. The folder to pack holds a link" },
+		};
+		open_dialog();
+		for (const Case& c : cases) {
+			script(c.commands);
+			if (!build_to_end(c.name)) {
+				continue;
+			}
+			settle(300);
+			check(passwords_empty() && temp_empty() && snapshot(map_folder) == map_before && !has_unsaved_work(),
+				  c.name + ": passwords empty, no temporary folder, map folder and unsaved state unchanged");
+			check(button("warmashBuildStart")->isVisibleTo(dialog) && !button("warmashBuildStart")->isEnabled()
+					  && edit("warmashBuildKey")->isEnabled(),
+				  c.name + ": back to the form, Build off until the passwords are typed");
+			if (c.name == "b11") {
+				capture("b11", dialog);
+				check(!failure_box() && field_texts().contains("The key password is wrong.")
+						  && status_text().contains("Not built. Nothing was written.") && status_text().contains("Type the passwords again."),
+					  "b11: " + field_texts() + " / " + status_text());
+				continue;
+			}
+			QString details;
+			const QString text = take_box(c.name, c.name, details);
+			check(text.contains(c.box), c.name + ": " + text);
+			if (c.name == "b12") {
+				check(text.contains("Nothing was replaced.") && QString(text).remove('\n').contains(".wmmap"), "b12 names the map file");
+			}
+			if (c.name == "b13") {
+				check(text.contains("New backup:") && text.contains("Old map file, unchanged:"), "b13 names both files");
+			}
+			if (c.name == "b15a" || c.name == "b15b" || c.name == "failed") {
+				check(details.contains("a line of the runtime"), c.name + ": Details hold what the packer printed");
+			}
+		}
+		{
+			script({ "stdin", "err=warning temp_file_left: " + utf8(left), "exit=6", });
+			if (build_to_end("temp_file_left")) {
+				settle(100);
+				QString details;
+				take_box("left", "temp_file_left", details);
+				capture("left-status", dialog);
+				check(status_text().contains(QString::fromStdWString(left.wstring())), "the left temporary file is named: " + status_text());
+			}
+		}
+
+		// --- Cancel, Esc and the title bar's close -------------------------------------------------------------------------------------
+		for (const QString& how : { QString("Cancel"), QString("Esc"), QString("title close") }) {
+			script({ "stdin", "out=progress 3 10", "sleep=60000" });
+			if (!check(ready(), how + ": Build is enabled: " + status_text())) {
+				continue;
+			}
+			button("warmashBuildStart")->click();
+			pump([&]() {
+				const auto* bar = dialog->findChild<QProgressBar*>("warmashBuildProgress");
+				return bar && bar->value() == 30;
+			});
+			if (how == "Cancel") {
+				button("warmashBuildCancel")->click();
+			} else if (how == "Esc") {
+				dialog->reject();
+			} else {
+				dialog->close();
+			}
+			check(dialog && dialog->isVisible() && status_text().contains("Stopping wmprotect..."), how + ": the window stays: " + status_text());
+			if (how == "Cancel") {
+				capture("b9", dialog);
+			}
+			check(pump([&]() { return dialog && !running(); }, 15000), how + ": the build ended");
+			settle(300);
+			check(status_text().contains("The build was cancelled.") && passwords_empty() && temp_empty() && !fs::exists(target),
+				  how + ": cancelled, nothing left: " + status_text());
+		}
+		{
+			type_passwords();
+			const QPointer<QLineEdit> field = edit("warmashBuildKeyPassword");
+			dialog->reject();
+			check(field && field->text().isEmpty(), "Close empties the password fields");
+			check(pump([&]() { return !dialog; }, 3000), "Close destroys the window");
+		}
+		{
+			script({ "stdin", "out=progress 3 10", "sleep=60000" });
+			open_dialog();
+			if (check(ready(), "destroyed while packing: Build is enabled")) {
+				button("warmashBuildStart")->click();
+				pump([&]() { return fs::exists(side(L".report")); });
+				delete dialog.data();
+				settle(300);
+				check(temp_empty(), "destroyed while packing: the temporary folder is gone");
+			}
+		}
+
+		// --- Unsaved state: a moved start location, and positions Map::save would adjust ------------------------------------------------
+		const auto start_location = [&]() -> Unit* {
+			for (const auto& player : map->info.players) {
+				if (Unit* unit = map->units.find_start_location(player.internal_number)) {
+					return unit;
+				}
+			}
+			return nullptr;
+		};
+		const auto succeed = [&]() { script({ "oninspect=", "exit=0" }); };
+		if (check(start_location() && !map->info.players.empty(), "the map has a start location")) {
+			map->info.players.front().starting_position.x += 128.f;
+			map->remember_saved_state();
+			check(!has_unsaved_work(), "control: w3i start position apart from its unit, not unsaved");
+			succeed();
+			open_dialog();
+			if (build_to_end("stale start position")) {
+				check(status_text().contains("Protected map built.") && !has_unsaved_work(), "stale start position: still no unsaved work");
+			}
+			start_location()->position.x += 1.f;
+			const auto moved = map->serialized_state();
+			check(has_unsaved_work(), "control: a moved start location is unsaved");
+			open_dialog();
+			if (build_to_end("moved start location")) {
+				check(has_unsaved_work() && map->serialized_state() == moved && snapshot(map_folder) == map_before,
+					  "moved start location: unsaved state and map folder unchanged: " + status_text());
+			}
+		}
+
+		// --- Kept script: the save's real warning --------------------------------------------------------------------------------------
+		if (check(open_map(kept_folder) && map->keeps_script && !map->units.units.empty(), "a map with a kept script is open")) {
+			const auto before = snapshot(kept_folder);
+			open_dialog();
+			succeed();
+			if (build_to_end("kept script, unchanged")) {
+				check(!has_unsaved_work() && save_boxes.isEmpty(), "kept script, unchanged: no box, not unsaved: " + save_boxes.join(", "));
+			}
+			map->units.units.front().position.x += 1.f;
+			const auto missed = map->changes_the_kept_script_misses();
+			open_dialog();
+			save_boxes.clear();
+			if (build_to_end("kept script, moved unit")) {
+				check(save_boxes == QStringList { "Script Not Updated" }, "kept script: the save's warning came: " + save_boxes.join(", "));
+				check(has_unsaved_work() && map->changes_the_kept_script_misses() == missed && !missed.empty()
+						  && snapshot(kept_folder) == before,
+					  "kept script: still unsaved, still warned on Save, folder unchanged");
+				check(saved_files[L"war3map.j"] == read_file(kept_folder / "war3map.j"), "kept script: the build has the script byte for byte");
+			}
+		}
+
+		// --- Text typed into an open Trigger Editor tab --------------------------------------------------------------------------------
+		if (check(open_map(map_folder), "the sandbox map is open again")) {
+			bool created = false;
+			TriggerEditor* editor = window_handler.create_or_raise<TriggerEditor>(nullptr, created);
+			QApplication::processEvents();
+			auto* explorer = editor->findChild<TriggerExplorer*>();
+			if (explorer) {
+				emit explorer->doubleClicked(explorer->model()->index(0, 0));
+				QApplication::processEvents();
+			}
+			QWidget* tab = editor->findChild<QWidget*>("0");
+			QWidget* code = tab ? tab->findChild<QWidget*>("jass_editor") : nullptr;
+			if (check(code && QMetaObject::invokeMethod(code, "setText", Q_ARG(QString, "// QA typed into an open tab")),
+					  "text typed into the open Map Header tab")) {
+				succeed();
+				open_dialog();
+				if (build_to_end("trigger tab")) {
+					check(saved_files[L"war3map.wct"].contains("// QA typed into an open tab"), "the typed tab text is in the packed map");
+					check(has_unsaved_work() && snapshot(map_folder) == map_before, "trigger tab: still unsaved, folder unchanged");
+				}
+			}
+			editor->close();
+			settle(100);
+		}
+
+		// --- A real Map::save dialog: the Lua syntax check -----------------------------------------------------------------------------
+		const fs::path tmp = root / "tmp";
+		fs::create_directories(tmp, ec);
+		// generate_map_script writes QDir::tempPath()/input.lua.
+		qputenv("TMP", QString::fromStdWString(tmp.wstring()).toLocal8Bit());
+		if (check(open_map(map_folder), "the sandbox map is open again")) {
+			map->info.lua = true;
+			map->triggers.global_jass = "function QA_Header()\n  local broken = = 1\nend\n";
+			const auto state = map->serialized_state();
+			succeed();
+			open_dialog();
+			save_boxes.clear();
+			if (build_to_end("Lua syntax error")) {
+				settle(100);
+				check(save_boxes == QStringList { "Lua script" }, "the save showed its Lua box: " + save_boxes.join(", "));
+				QString details;
+				const QString text = take_box("lua", "Lua syntax error", details);
+				check(text == "Not built. The map could not be saved, so nothing was built." && details.contains("script could not be generated"),
+					  "Lua syntax error: " + text + " / " + details);
+				check(!fs::exists(side(L".stdin")) && !fs::exists(target) && temp_empty(), "Lua syntax error: the packer never ran");
+				check(map->serialized_state() == state && has_unsaved_work() && snapshot(map_folder) == map_before,
+					  "Lua syntax error: unsaved state and map folder unchanged");
+			}
+			open_dialog();
+			destroy_dialog_at_box = true;
+			if (check(ready(), "destroyed in the save's box: Build is enabled")) {
+				button("warmashBuildStart")->click();
+				check(pump([&]() { return !dialog; }), "destroyed in the save's box: the window is gone");
+				settle(500);
+				check(temp_empty() && !fs::exists(side(L".stdin")), "destroyed in the save's box: nothing started or left");
+			}
+			destroy_dialog_at_box = false;
+		}
+
+		watcher.stop();
+		close_dialog();
 		finish();
 	});
 }

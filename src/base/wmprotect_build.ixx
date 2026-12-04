@@ -58,6 +58,8 @@ export namespace wmprotect {
 		/// A file or folder of the map folder cannot be listed, so it cannot be told that nothing in it blocks the build.
 		map_unreadable,
 		temp_in_map_folder,
+		/// It cannot be found out whether the temporary folder is inside the map folder.
+		temp_unchecked,
 		key_password,
 		backup_password,
 		backup_repeat,
@@ -142,13 +144,15 @@ export namespace wmprotect {
 				return L"The map folder cannot be read completely:\n" + (refusal.files.empty() ? std::wstring() : refusal.files.front().native());
 			case RefusalReason::temp_in_map_folder:
 				return L"The temporary folder of Windows is inside the map folder.";
+			case RefusalReason::temp_unchecked:
+				return L"HiveWE cannot check where the temporary folder of Windows is.";
 			case RefusalReason::key_password:
 			case RefusalReason::backup_password:
 				switch (refusal.password.value_or(PasswordProblem::empty)) {
 					case PasswordProblem::empty:
 						return L"The password is empty.";
 					case PasswordProblem::line_break_or_nul:
-						return L"The password must not contain a line break.";
+						return L"The password must not contain a line break or a NUL character.";
 					case PasswordProblem::lone_surrogate:
 						return L"The password contains a character that cannot be sent.";
 					case PasswordProblem::too_long:
@@ -608,12 +612,19 @@ namespace wmprotect_build_detail {
 		void check() {
 			in_background([this]() -> Continuation {
 				auto refusal = check_build(request, cancel_requested);
-				return [refusal = std::move(refusal)](State& state) {
+				Continuation no_temp;
+				if (!refusal && !cancel_requested) {
+					no_temp = make_temp();
+				}
+				return [refusal = std::move(refusal), no_temp = std::move(no_temp)](State& state) {
 					if (state.cancel_requested) {
 						return state.fail(BuildStatus::cancelled, L"The build was cancelled.");
 					}
 					if (refusal) {
 						return state.refuse(*refusal);
+					}
+					if (no_temp) {
+						return no_temp(state);
 					}
 					if (!state.enter(BuildStage::saving)) {
 						return;
@@ -624,25 +635,35 @@ namespace wmprotect_build_detail {
 			});
 		}
 
+		/// Makes the temporary folder and its `save` folder. Part of the background work of check(), as it looks at the disk; `temp` is
+		/// touched by no one else until that work is done. Returns how to end the build when there is no folder, else nothing.
+		Continuation make_temp() {
+			const auto failed = [](std::wstring text) -> Continuation {
+				return [text = std::move(text)](State& state) { state.fail(BuildStatus::save_failed, text); };
+			};
+			std::error_code ec;
+			const fs::path root = request.temp_root.empty() ? fs::temp_directory_path(ec) : request.temp_root;
+			if (ec || root.empty()) {
+				return failed(L"Windows has no temporary folder.");
+			}
+			// A save into a folder inside the map folder would copy the folder into itself.
+			if (const Containment where = containment(request.map_folder, root); where != Containment::outside) {
+				const auto reason = where == Containment::inside ? RefusalReason::temp_in_map_folder : RefusalReason::temp_unchecked;
+				return [reason](State& state) { state.refuse({ .reason = reason }); };
+			}
+			temp = TempFolder::create(root);
+			if (!temp || !fs::create_directory(temp->path() / L"save", ec)) {
+				return failed(L"The temporary folder could not be made.");
+			}
+			return {};
+		}
+
 		void save_map() {
 			if (cancel_requested) {
 				return fail(BuildStatus::cancelled, L"The build was cancelled.");
 			}
-			std::error_code ec;
-			const fs::path root = request.temp_root.empty() ? fs::temp_directory_path(ec) : request.temp_root;
-			if (ec || root.empty()) {
-				return fail(BuildStatus::save_failed, L"Windows has no temporary folder.");
-			}
-			// A save into a folder inside the map folder would copy the folder into itself.
-			if (containment(request.map_folder, root) != Containment::outside) {
-				return refuse({ .reason = RefusalReason::temp_in_map_folder });
-			}
 			// Held here too: a dialog of the save can end the Build, and the folder must stay until the save has returned.
-			const std::shared_ptr<TempFolder> folder = TempFolder::create(root);
-			if (!folder || !fs::create_directory(folder->path() / L"save", ec)) {
-				return fail(BuildStatus::save_failed, L"The temporary folder could not be made.");
-			}
-			temp = folder;
+			const std::shared_ptr<TempFolder> folder = temp;
 
 			std::expected<void, std::string> saved;
 			const SaveStep step = save;
@@ -858,11 +879,18 @@ namespace wmprotect_build_detail {
 		}
 
 		void refuse(const BuildRefusal& refusal) {
+			if (ending) {
+				return;
+			}
 			result.refusal = refusal;
 			fail(BuildStatus::refused, build_refusal_text(refusal));
 		}
 
 		void fail(const BuildStatus status, std::wstring text) {
+			// The first outcome stands.
+			if (ending) {
+				return;
+			}
 			result.text = std::move(text);
 			end_with(status);
 		}

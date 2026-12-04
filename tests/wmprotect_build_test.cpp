@@ -801,3 +801,10 @@ TEST_CASE("wmprotect build: a handler may destroy the finished build") {
 	REQUIRE(f.loop.run_until([&]() { return ended; }));
 	CHECK(fs::is_empty(f.temp));
 }
+
+TEST_CASE("wmprotect build: refusal texts claim no more than is known") {
+	CHECK(build_refusal_text({ .reason = RefusalReason::temp_in_map_folder }) == L"The temporary folder of Windows is inside the map folder.");
+	CHECK(build_refusal_text({ .reason = RefusalReason::temp_unchecked }) == L"HiveWE cannot check where the temporary folder of Windows is.");
+	CHECK(build_refusal_text({ .reason = RefusalReason::key_password, .password = PasswordProblem::line_break_or_nul })
+		  == L"The password must not contain a line break or a NUL character.");
+}

@@ -203,6 +203,10 @@ int main(int argc, char* argv[]) {
 				"  --qa-protected-open-check  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map, checks that Open Map (MPQ)\n"
 				"                       and Map Protector refuse protected WarMash files, and that plain archives still open and pack.\n"
 				"                       Writes PASS/FAIL lines and quits. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
+				"  --qa-warmash-build-check <wmprotect_stub.exe>  Needs --qa-offscreen (--qa-script-out <file> optional): on sandbox copies of data/test map,\n"
+				"                       drives Build Protected WarMash Map in-process with the fake packer built with the tests (beside HiveWE.exe):\n"
+				"                       refusals, success, the failure frames, cancel, a real save dialog, the unsaved state. Writes PASS/FAIL lines and,\n"
+				"                       with --qa-script-out, a PNG per state next to the file. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
 				"  --qa-object-new-check  Needs --qa-offscreen (--qa-script-out <file> optional): drives the Object Editor's Add dialog for units without clicks: a typed\n"
 				"                       non-ASCII id (hfo+o-umlaut) must keep OK disabled and a double-click on a base unit must create nothing; a valid id is the control.\n"
 				"                       Adds one custom unit in memory, never saves. Writes PASS/FAIL lines and quits. Exit code 0 only when all pass.\n"
@@ -355,6 +359,13 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			HiveWE::qa_protected_open_check = true;
+		} else if (arguments[i] == "--qa-warmash-build-check") {
+			// The hook opens and saves sandbox maps and shows real dialogs, so it must never run in a window the user works in.
+			if (i + 1 >= arguments.size() || !arguments.contains("--qa-offscreen")) {
+				std::println(stderr, "--qa-warmash-build-check needs the path of wmprotect_stub.exe and --qa-offscreen. See HiveWE --help.");
+				return 2;
+			}
+			HiveWE::qa_warmash_build_check = arguments[++i];
 		} else if (arguments[i] == "--qa-lua-script-check") {
 			// The hook opens and saves a sandbox map and shows real dialogs, so it must never run in a window the user works in.
 			if (!arguments.contains("--qa-offscreen")) {
@@ -599,6 +610,7 @@ int main(int argc, char* argv[]) {
 	w.run_qa_export_mpq_check();
 	w.run_qa_lua_script_check();
 	w.run_qa_protected_open_check();
+	w.run_qa_warmash_build_check();
 	w.run_qa_trigger_tree_check();
 	w.run_qa_test_map_check();
 	if (HiveWE::qa_offscreen && !qa_map_instances.isEmpty()) {
