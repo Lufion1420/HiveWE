@@ -39,6 +39,7 @@ HiveWE is a C++23 Warcraft III World Editor replacement (`.ixx` modules + Qt `.c
 
 - Every start of an external program must hold `test_launch::process_start_mutex()`. A handle list (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) does not stop another thread's `CreateProcess` call from inheriting an inheritable pipe handle.
 - A job's `ActiveProcesses` reaches 0 before Windows closes a killed process's handles: deleting a file it held needs a short retry.
+- The packaged WarMash `wmprotect.exe` respawns itself without end when started from a folder whose path contains `;`: never probe it outside a Job object. HiveWE refuses such a packer path; keep that refusal.
 
 ## Project Test Map (VS Code)
 
@@ -66,6 +67,7 @@ HiveWE is a C++23 Warcraft III World Editor replacement (`.ixx` modules + Qt `.c
 - Regions/player starts/palettes are recent — check viewport AND save/script paths.
 - Watch Qt ownership, `QProcess`, GL resources on map reload.
 - HiveWE starts with the bundled `data/test map` open and `map->filesystem_path` set to it (`startup_map` in `src/main.cpp`): a feature that writes into "the open map" must exclude it.
+- `HiveWE.exe` has no `longPathAware` manifest entry: a file at 260 characters or more is visible to it only through a `\\?\` path.
 
 ## Keeping guidance current
 

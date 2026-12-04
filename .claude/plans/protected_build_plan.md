@@ -4,7 +4,12 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-04)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring). Step 7 shipped 2026-12-04 (7a 09f750a7, 7b ffb11f4f), tested with the stub packer only. Step 8 shipped 2026-12-04 (6f6b1e60), tested with the stub packer only. Step 9 is open. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring). Step 7 shipped 2026-12-04 (7a 09f750a7, 7b ffb11f4f), tested with the stub packer only. Step 8 shipped 2026-12-04 (6f6b1e60), tested with the stub packer only. Step 9 (check with the real packer) is done in bff963cb (ctest 1056/1056, hook 126/0). Step 10 is open.
+
+Still unverified:
+- Loading a built map in WarMash or the game.
+- Building with the release engine key.
+- Map and output paths over 260 characters.
 
 Minor leftovers from step 7:
 - No "waiting" text while Build waits up to 30 s for another packer run.
@@ -42,7 +47,7 @@ Test Map today (read in `src/base/test_launch.ixx`):
 
 Proposal (orchestrator call, see "Decisions"): one Settings value `WarMash/wmprotectPath`, shown in the build dialog and in Settings > Testing next to "Set Up WarMash".
 - Auto-fill when empty: `<recognised WarMash folder>\wmprotect\build\jpackage\wmprotect\wmprotect.exe` if it is a file. Later, when release packaging ships the image somewhere fixed (for example next to a packaged WarMash or in the extension), add that location as a second candidate. No PATH search (a PATH hit can be anything).
-- Allowlist, not filtering: absolute, drive-letter path (no UNC: a check on an offline UNC path blocks about 21 s, `hivewe-qt-ui.md`), `is_exe_program`, file name exactly `wmprotect.exe` (ASCII case-insensitive), file exists, and `--version --json` answers one JSON object with string `packerVersion` and integer `interface` equal to 1. Anything else: "not a usable wmprotect", nothing else is run.
+- Allowlist, not filtering: absolute, drive-letter path without `;` (see `hivewe-core.md` "Starting external programs"; no UNC: a check on an offline UNC path blocks about 21 s, `hivewe-qt-ui.md`), `is_exe_program`, file name exactly `wmprotect.exe` (ASCII case-insensitive), file exists, and `--version --json` answers one JSON object with string `packerVersion` and integer `interface` equal to 1. Anything else: "not a usable wmprotect", nothing else is run.
 - Interface rule: P:450 says only "callers refuse a packer below the number they need". A higher number means an incompatible change (P:450), so HiveWE refuses `interface != 1` with "This wmprotect is newer than HiveWE supports" (spec gap G4).
 
 ### 1.3 Commands HiveWE runs (P:400-410), all as `wmprotect.exe --stdin-args`
@@ -121,7 +126,7 @@ The table is the state before step 1 (commit 478433f1), which added the refusal 
 | G3 | The packer image has no shipped location; only the WarMash dev build tree. | Users other than the owner | Auto-detect from the WarMash folder now; add the shipped location later (release packaging). |
 | G4 | P:450 says refuse below the needed interface, nothing about above. | No | HiveWE refuses `interface != 1`. Ask WarMash to state "callers refuse any other number" or to define compatible additions. |
 | G5 | No way to ask the packer whether it holds a release key, except running `pack`. | No | HiveWE handles `no_release_key` with a clear message. Ask WarMash for a `--version --json` field (for example `releaseKeyLine`, null when none). |
-| G6 | Qt as a caller, kill of the launcher by `QProcess::kill`/`TerminateProcess` from Qt, paths over 260 characters, UNC: untested (P:396). | No | HiveWE QA measures them (acceptance R5 to R9). |
+| G6 | Map and output paths over 260 characters, UNC: untested (P:396). | No | HiveWE QA measures them (acceptance R5 to R9). |
 | G7 | The spec status line (P:3) still says no packer command uses the library. | No | WarMash docs fix; tell the WarMash session. |
 | G8 | Inheritable pipe handles leak between HiveWE threads (Asana 1220970633044765). | Runner slice (passwords) | Done in step 3 (1.5). |
 | G9 | `project-init` stdout is not specified. | No | Ignore its stdout; success is exit 0 and the file existing. |
@@ -273,7 +278,7 @@ Acceptance:
 
 Notes still open:
 - `on_thread_of` (step 3) has no test or caller; its `context` must outlive the Run and destroy it on its own thread.
-- Not verified: the real packer's JVM process model, and a real app quit during a run (no test).
+- Not verified: a real app quit during a run (no test).
 - The lock around the game launch in `play_test` is verified by reading only.
 - UNC output, backup and key paths are allowed: keep their disk checks off the UI thread.
 
@@ -301,7 +306,9 @@ Acceptance:
 2. Restore into a folder inside the currently open map's folder refused.
 3. The open map is untouched until the user picks Open Restored Map and confirms.
 
-### Step 9 (Sonnet): coverage with the real packer
+### Step 9 (Sonnet): coverage with the real packer (shipped 2026-12-04, bff963cb)
+The hook's use is in `.claude/tools/ui-capture/README.md`. The brief below is as planned.
+
 Brief: a QA hook `--qa-wmprotect-check <sandbox>` that uses a scratchpad copy of the packaged image (path passed in; never the WarMash tree), a test-only developer key made by `keygen` in the sandbox with a sentinel password, `--engine-key test`, a sandbox copy of `data/test map` saved to its own folder. Runs: build with backup, `verify` exit 0, `inspect --json` (kind map, testKey true, projectId equals the project file), restore of the backup into a new folder and a byte compare with the staging folder, wrong password, held target (`target_not_replaced` / `output_failed`), cancel at about 50 %, all with Cyrillic and emoji folder names for map, output, key and packer image; a packer path over 260 characters; a hostile packer path (`.bat`, `&` in the folder name) refused before start.
 Acceptance: all checks pass offscreen, no sound, no window focus; sentinel password absent from every file the hook and the packer wrote except inside encrypted outputs; temp files gone.
 
