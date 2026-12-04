@@ -76,6 +76,7 @@ add_executable(HiveWE_tests
 	mdx_sequence_index_test.cpp
 	particle_emitter2_test.cpp
 	mdx_texture_animation_test.cpp
+	mdx_viewer_leftovers_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE

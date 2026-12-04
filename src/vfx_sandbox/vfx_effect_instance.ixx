@@ -25,11 +25,8 @@ namespace fs = std::filesystem;
 /// step and the pools equal those of plain forward play. A model without particles jumps straight to n (one full step), and a time
 /// past the end costs nothing.
 ///
-/// Known differences from plain forward play: node, geoset animation and layer tracks restart their keyframe cursors at the first full
-/// step (and on every jump of a model without particles). SkeletalModelInstance's cursors give a track without interpolation the
-/// previous key's value on the one step whose frame lies exactly on a later key when they came there step by step, and that key's value
-/// after a jump. That one-step difference cannot reach the particles (they are spawned W steps later), but a model without particles
-/// can show it on the frame it is sought to.
+/// Node, geoset animation and layer tracks restart their keyframe cursors at the first full step (and on every jump of a model without
+/// particles). A frame exactly on a key reads that key either way (SkeletalModelInstance::advance_keyframes).
 ///
 /// Camera. Camera-facing emitter nodes spawn according to the camera basis in use while stepping. set_camera_basis re-poses the nodes
 /// for the meshes but does not simulate again, so determinism holds for an equal basis only.
@@ -274,6 +271,7 @@ export namespace vfx {
 		  sequences_timing(vfx::model_timing(*model)),
 		  instance(model) {
 		sanitize(current);
+		instance.freeze_globals_without_sequences = true;
 		instance.emitters_follow_matrix = true;
 		// Never the global map camera
 		instance.camera_basis = camera_basis_from_direction(glm::vec3(-1.f, 0.f, -0.5f));

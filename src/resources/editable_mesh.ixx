@@ -411,7 +411,7 @@ export class EditableMesh: public Resource {
 
 			const glm::vec4 layer_color =
 				glm::vec4(state.geoset_color * glm::vec3(instance_tint), state.layer_alpha * state.geoset_alpha * instance_tint.a);
-			const layer_animation::InstanceLayerRule rule = layer_animation::instance_layer_rule(layer.blend_mode, instance_tint.a);
+			const layer_animation::InstanceLayerRule rule = layer_animation::instance_layer_rule(layer.blend_mode, instance_tint.a, layer.hd);
 
 			// SD and HD alike: WarMash's HD shader (MdxShaders.fsHd) also discards only Transparent below 0.75, never None.
 			glUniform1f(1, rule.alpha_test);

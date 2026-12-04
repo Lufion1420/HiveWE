@@ -41,7 +41,9 @@ paths:
 - `ParticleEmitter2` area: MDX length (KP2N) spans local X, width (KP2W) local Y.
 - WarMash, mdx-m3-viewer and Retera's Model Studio share ancestry on emitter behaviour: their agreement counts as one source and does not prove game behaviour. Blizzard's World Editor preview does.
 - A global-sequence track whose first key is past the sequence's end holds that key's value (WarMash `SdSequence`). `SkeletalModelInstance` and `layer_animation.ixx` each implement track windows: check both.
-- `SkeletalModelInstance::advance_keyframes` is path-dependent for tracks without interpolation: on a frame exactly on a later key, a jump and step-by-step play can give different values for as long as that frame is held. Compare states reached the same way.
+- A frame exactly on a key reads that key on every track, stepped to or jumped to (`SkeletalModelInstance::advance_keyframes`). Only duplicate-frame keys still differ: `advance_keyframes` and `layer_animation::sample_track` can read different ones (from reading the code; Needs verification).
+- Model views set `SkeletalModelInstance::freeze_globals_without_sequences`, which holds the global tracks of a model without sequences at time 0: set it on every new view instance. The map never sets it.
+- `mdx::empty_file_problem` refuses an `.mdx` without model data at viewer entry points only: `MDX::load` stays lenient for its other callers.
 - The `ParticleEmitter2` renderer does not keep head/tail cell indices inside the texture atlas, so a black particle capture can be correct: check the filter mode (Modulate is invisible on black) and the intervals against rows x columns first.
 - `SkeletalModelInstance::sequence_index` stays 0 when a model has no sequences (only MDX load adds one, MDL does not), so `sequence_index >= 0` is no guard.
 - OpenGL vertex arrays are per context and keep deleted buffers alive. Every `EditableMesh` owner must destroy it with the context it was built in current: a wrong-context delete removes another context's array of the same name.

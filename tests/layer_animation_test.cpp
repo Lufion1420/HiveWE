@@ -268,10 +268,19 @@ TEST_CASE("pinned: the translucent depth key is the extent centre Z as in WarMas
 }
 
 TEST_CASE("alpha test and visibility cull follow WarMash") {
-	CHECK(alpha_test_threshold(0) == 0.f); // None never discards
-	CHECK(alpha_test_threshold(1) == 0.75f);
-	CHECK(alpha_test_threshold(2) == 0.01f);
-	CHECK(alpha_test_threshold(42) == 0.01f);
+	for (const bool hd : { false, true }) {
+		CAPTURE(hd);
+		CHECK(alpha_test_threshold(0, hd) == 0.f); // None never discards
+		CHECK(alpha_test_threshold(1, hd) == 0.75f);
+		for (const std::uint32_t mode : { 2u, 3u, 4u }) {
+			CHECK(alpha_test_threshold(mode, hd) == 0.01f);
+		}
+	}
+	// Modulate, Modulate2x and unknown modes: SD only
+	for (const std::uint32_t mode : { 5u, 6u, 42u }) {
+		CHECK(alpha_test_threshold(mode, false) == 0.02f);
+		CHECK(alpha_test_threshold(mode, true) == 0.01f);
+	}
 	CHECK(layer_visible(0.02f, 1.f));
 	CHECK_FALSE(layer_visible(0.01f, 1.f));
 	CHECK_FALSE(layer_visible(1.f, 0.f));

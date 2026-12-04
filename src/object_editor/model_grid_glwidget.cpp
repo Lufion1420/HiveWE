@@ -342,7 +342,7 @@ void ModelGridGLWidget::apply_preview_sequence(PreviewCell& cell) const {
 
 void ModelGridGLWidget::load_cell(PreviewCell& cell) const {
 	auto reader = hierarchy.open_file(cell.path);
-	if (!reader) {
+	if (!reader || mdx::empty_file_problem(reader->buffer)) {
 		cell.load_failed = true;
 		return;
 	}
@@ -350,6 +350,7 @@ void ModelGridGLWidget::load_cell(PreviewCell& cell) const {
 		cell.mdx = std::make_shared<mdx::MDX>(reader.value());
 		cell.mesh = std::make_shared<EditableMesh>(cell.mdx, std::nullopt);
 		cell.skeleton = SkeletalModelInstance(cell.mdx);
+		cell.skeleton.freeze_globals_without_sequences = true;
 		apply_preview_sequence(cell);
 		cell.loaded = true;
 	} catch (...) {

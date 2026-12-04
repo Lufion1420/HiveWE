@@ -289,13 +289,17 @@ export namespace layer_animation {
 		return blend_mode < 2;
 	}
 
-	/// The alpha-test threshold of a filter mode: Transparent cuts out below 0.75, None never discards (WarMash), the blended modes
-	/// keep the old 0.01.
-	float alpha_test_threshold(const std::uint32_t blend_mode) {
+	/// The alpha-test threshold of a layer: None never discards, Transparent cuts out below 0.75, and SD layers of filter mode 5 and up
+	/// (Modulate, Modulate2x, unknown ones) below 0.02 (WarMash MdxShaders.fsComplex). Blend, Additive, AddAlpha and HD layers of
+	/// those modes keep 0.01.
+	float alpha_test_threshold(const std::uint32_t blend_mode, const bool hd) {
 		if (blend_mode == 0) {
 			return 0.f;
 		}
-		return blend_mode == 1 ? 0.75f : 0.01f;
+		if (blend_mode == 1) {
+			return 0.75f;
+		}
+		return !hd && blend_mode >= 5 ? 0.02f : 0.01f;
 	}
 
 	/// How one layer draws for an instance with its own alpha.
@@ -309,11 +313,11 @@ export namespace layer_animation {
 
 	/// WarMash's rule (BatchGroup, MdxShaders) for a see-through instance: None and Transparent layers are blended and lose their
 	/// cut-out, so a Transparent layer does not vanish below 0.75. Blended modes, and any instance_alpha from 1 up, are unchanged.
-	InstanceLayerRule instance_layer_rule(const std::uint32_t blend_mode, const float instance_alpha) {
+	InstanceLayerRule instance_layer_rule(const std::uint32_t blend_mode, const float instance_alpha, const bool hd) {
 		if (instance_alpha < 1.f && is_opaque_filter(blend_mode)) {
 			return { 0.f, true };
 		}
-		return { alpha_test_threshold(blend_mode), false };
+		return { alpha_test_threshold(blend_mode, hd), false };
 	}
 
 	/// The one rule WarMash leaves open: its SetupGroups third sort key is the geoset extent centre Z, negated in its stand-alone

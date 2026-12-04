@@ -864,6 +864,26 @@ namespace mdx {
 		return result;
 	}
 
+	/// Why the model views refuse a file that starts as MDX but holds nothing besides VERS chunks (for example a 4 or 16 byte file):
+	/// MDX::load reads it as an empty model. Nothing for every other input, damaged ones included, which keep their own errors. A VERS
+	/// chunk is walked as MDX::load reads it: tag, size and version, whatever the size says.
+	export std::optional<std::string> empty_file_problem(const std::span<const std::uint8_t> bytes) {
+		const auto tag_is = [&](const std::size_t at, const std::string_view tag) {
+			return bytes.size() - at >= 4 && std::ranges::equal(bytes.subspan(at, 4), tag, {}, {}, [](const char c) {
+				return static_cast<std::uint8_t>(c);
+			});
+		};
+		if (!tag_is(0, "MDLX")) {
+			return std::nullopt;
+		}
+		for (std::size_t at = 4; at < bytes.size(); at += 12) {
+			if (bytes.size() - at < 12 || !tag_is(at, "VERS")) {
+				return std::nullopt;
+			}
+		}
+		return std::format("the file holds no model data ({} bytes)", bytes.size());
+	}
+
 	struct TextureAnimation {
 		TrackHeader<glm::vec3> KTAT; // Translation
 		TrackHeader<glm::quat> KTAR; // Rotation
@@ -907,6 +927,14 @@ namespace mdx {
 		std::vector<float> bind_poses;
 		std::vector<TextureAnimation> texture_animations;
 		std::vector<uint32_t> gliders; // DILG chunk: geoset ids, kept in file order
+
+		/// validate() added the only sequence because the model had none. Not written to files.
+		bool stand_added_by_validate = false;
+
+		/// The model has no sequence of its own: none at all, or only the one validate() added.
+		[[nodiscard]] bool without_sequences() const {
+			return sequences.empty() || (stand_added_by_validate && sequences.size() == 1);
+		}
 
 	  private:
 		void load(BinaryReader& reader);

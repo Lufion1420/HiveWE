@@ -647,10 +647,14 @@ void BrowseModelsDialog::show_preview(const QString& path) {
 			error = reader.error();
 		} else {
 			file_size = reader->buffer.size();
-			mdx = std::make_shared<mdx::MDX>(reader.value());
-			if (const auto problem = mdx->render_problem()) { // the preview's mesh and skeleton would read past its arrays
-				error = *problem;
-				mdx.reset();
+			if (const auto empty = mdx::empty_file_problem(reader->buffer)) {
+				error = *empty;
+			} else {
+				mdx = std::make_shared<mdx::MDX>(reader.value());
+				if (const auto problem = mdx->render_problem()) { // the preview's mesh and skeleton would read past its arrays
+					error = *problem;
+					mdx.reset();
+				}
 			}
 		}
 	} catch (const std::exception& e) {

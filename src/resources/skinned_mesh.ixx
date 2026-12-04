@@ -410,8 +410,8 @@ export class SkinnedMesh: public Resource {
 
 				LayerParams p {};
 				// As WarMash and the Model Editor: Transparent cuts out below 0.75, None never discards (many SD models store a 0 alpha
-				// channel on opaque textures), the blended modes discard below 0.01.
-				p.alpha_test = layer_animation::alpha_test_threshold(layer.blend_mode);
+				// channel on opaque textures), the blended modes discard below 0.01 or, SD Modulate, 0.02.
+				p.alpha_test = layer_animation::alpha_test_threshold(layer.blend_mode, layer.hd);
 				p.layer_lit = (layer.shading_flags & 0x1) ? 0u : 1u;
 				p.is_team_color = slot_textures ? is_team_color_texture((*slot_textures)[0]) : 0u;
 				layer_params.push_back(p);

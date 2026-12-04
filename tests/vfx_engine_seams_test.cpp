@@ -68,7 +68,9 @@ namespace {
 			e.segment_scaling = glm::vec3(1.f);
 			e.squirt = i == 1 ? 1u : 0u;
 			add_track<float>(*model, e.KP2E, { { 0, 20.f }, { 250, 60.f }, { 500, 10.f } });
-			add_track<float>(*model, e.KP2V, { { 0, 1.f }, { 300, 0.5f }, { 400, 1.f } }, mdx::InterpolationType::none);
+			// 401, not 400: the golden numbers were recorded when a stepped key hit exactly (16 ms steps reach 400) still read the key
+			// before it. Exact keys are covered in mdx_viewer_leftovers_test.cpp.
+			add_track<float>(*model, e.KP2V, { { 0, 1.f }, { 300, 0.5f }, { 401, 1.f } }, mdx::InterpolationType::none);
 		}
 
 		model->pivots = { glm::vec3(0.f), glm::vec3(10.f, 0.f, 20.f), glm::vec3(-5.f, 3.f, 0.f) };
@@ -394,12 +396,17 @@ TEST_CASE("vfx seams: layer rule of a see-through instance") {
 	using layer_animation::instance_layer_rule;
 	for (const std::uint32_t mode : { 0u, 1u, 2u, 3u, 4u, 5u, 6u, 42u }) {
 		CAPTURE(mode);
-		const InstanceLayerRule opaque_instance { layer_animation::alpha_test_threshold(mode), false };
-		CHECK(instance_layer_rule(mode, 1.f) == opaque_instance);
-		CHECK(instance_layer_rule(mode, 2.f) == opaque_instance);
-		for (const float alpha : { 0.5f, 0.f }) {
-			const InstanceLayerRule wanted = mode < 2 ? InstanceLayerRule { 0.f, true } : opaque_instance;
-			CHECK(instance_layer_rule(mode, alpha) == wanted);
+		for (const bool hd : { false, true }) {
+			CAPTURE(hd);
+			const InstanceLayerRule opaque_instance { layer_animation::alpha_test_threshold(mode, hd), false };
+			CHECK(instance_layer_rule(mode, 1.f, hd) == opaque_instance);
+			CHECK(instance_layer_rule(mode, 2.f, hd) == opaque_instance);
+			for (const float alpha : { 0.5f, 0.f }) {
+				const InstanceLayerRule wanted = mode < 2 ? InstanceLayerRule { 0.f, true } : opaque_instance;
+				CHECK(instance_layer_rule(mode, alpha, hd) == wanted);
+			}
 		}
 	}
+	CHECK(instance_layer_rule(5, 1.f, false) == InstanceLayerRule { 0.02f, false });
+	CHECK(instance_layer_rule(1, 0.5f, false) == InstanceLayerRule { 0.f, true });
 }

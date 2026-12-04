@@ -48,6 +48,7 @@ namespace mdx {
 		//⠀⠀⠀⠀⠁⠇⠡⠩⡫⢿⣝⡻⡮⣒⢽⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 		//————————————————————————————————————
 		if (sequences.empty()) {
+			stand_added_by_validate = true;
 			sequences.push_back(Sequence {
 				.name = "stand",
 				.start_frame = 0,

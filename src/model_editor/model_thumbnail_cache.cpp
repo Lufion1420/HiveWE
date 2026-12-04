@@ -235,6 +235,7 @@ class ModelThumbnailCache::Renderer {
 				// The mesh and skeleton die at the end of this block, while our context is still current.
 				const auto mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, model.textures);
 				SkeletalModelInstance skeleton(mdx);
+				skeleton.freeze_globals_without_sequences = true;
 
 				// Same pose rules as the Object Editor grid: "stand", else a sequence that has content.
 				skeleton.set_sequence("stand");
@@ -365,6 +366,7 @@ class ModelThumbnailCache::Renderer {
 			tile.mdx = mdx;
 			tile.mesh = std::make_shared<EditableMesh>(mdx, std::nullopt, model.textures);
 			tile.skeleton = std::make_unique<SkeletalModelInstance>(mdx);
+			tile.skeleton->freeze_globals_without_sequences = true;
 			tile.skeleton->set_sequence(sequence);
 			tile.skeleton->update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));
 			// The pose first: camera-facing nodes turn to the tile's camera.

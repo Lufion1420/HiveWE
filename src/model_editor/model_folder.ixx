@@ -172,10 +172,14 @@ export std::vector<std::size_t> filter_folder_models(
 }
 
 /// Parses MDX bytes for the Model Editor and its browser: refuses a file that is not MDX at all (MDX::load leaves an empty model for
-/// a wrong magic number) and a model the renderers cannot draw safely (MDX::render_problem). Throws what the reader throws.
+/// a wrong magic number), one without model data (mdx::empty_file_problem) and a model the renderers cannot draw safely
+/// (MDX::render_problem). Throws what the reader throws.
 export std::expected<std::shared_ptr<mdx::MDX>, std::string> parse_drawable_mdx(BinaryReader& reader) {
 	if (reader.buffer.size() < 4 || std::memcmp(reader.buffer.data(), "MDLX", 4) != 0) {
 		return std::unexpected("This is not an MDX file.");
+	}
+	if (const auto problem = mdx::empty_file_problem(reader.buffer)) {
+		return std::unexpected("The model is empty: " + *problem + ".");
 	}
 	auto model = std::make_shared<mdx::MDX>(reader);
 	if (const auto problem = model->render_problem()) {

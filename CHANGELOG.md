@@ -16,6 +16,10 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **Restore Source Backup brings back a protected map's source files** — File > Restore Source Backup restores them from the map's `.wmbak` backup into a new or empty folder and can then open the restored map; opening a `.wmbak` file also offers Restore. Restore has been tested with the real wmprotect.
 
 ### Bug Fixes
+- **Faint pixels on classic (SD) Modulate layers are now cut out** — SD material layers using Modulate or Modulate 2x no longer draw nearly transparent pixels, matching WarMash.
+- **Animations switch to a new key exactly on its keyframe** — The new value now applies at once instead of the previous one lingering for that frame; this also shifts particle effects on the map by about 1 ms.
+- **Models without animations stay still in the Model Editor and previews** — Their looping texture and other global-sequence effects no longer animate there; the map view is unchanged.
+- **Empty `.mdx` files are reported instead of loading as blank models** — The Model Editor and Browse Models now show an error for a file with no model data, and other model previews treat it as a failed load.
 - **Models whose last texture animation has no keys now open** — Such models, which HiveWE's own Save to MDX or MDL conversion can write, used to fail to load. A damaged texture animation block is now refused with an error.
 - **Burst ("squirt") particle emitters no longer stream continuously** — They now burst only when their emission entries are reached; an emitter with a single entry flashes once and does not repeat on later loops, as in the World Editor, and one with several entries that all have the same value emits nothing.
 - **Particle emitter width and length are no longer swapped** — Emitter areas now have the right orientation, and line emitters spray along the correct axis.

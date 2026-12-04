@@ -458,14 +458,24 @@ bool save_map_reporting_errors(const fs::path& path) {
 	}
 }
 
+/// The model of the sidebar preview, or nullptr. Never throws: it is called from Qt slots.
 std::shared_ptr<mdx::MDX> load_preview_mdx(const fs::path& path) {
-	auto result = hierarchy.open_file(path);
-	if (!result) {
-		std::println("Preview model load failed for {} ({})", path.string(), result.error());
+	try {
+		auto result = hierarchy.open_file(path);
+		if (!result) {
+			std::println("Preview model load failed for {} ({})", path.string(), result.error());
+			return nullptr;
+		}
+		if (const auto problem = mdx::empty_file_problem(result->buffer)) {
+			std::println("Preview model load failed for {} ({})", path.string(), *problem);
+			return nullptr;
+		}
+
+		return std::make_shared<mdx::MDX>(result.value());
+	} catch (const std::exception& e) {
+		std::println("Preview model load failed ({})", e.what());
 		return nullptr;
 	}
-
-	return std::make_shared<mdx::MDX>(result.value());
 }
 }
 

@@ -102,6 +102,7 @@ void ModelEditorGLWidget::build_scene() {
 	}
 	apply_geoset_mask();
 	skeleton = SkeletalModelInstance(mdx);
+	skeleton.freeze_globals_without_sequences = true;
 
 	if (valid_sequence(current_sequence)) {
 		skeleton.set_sequence(current_sequence);
@@ -147,7 +148,8 @@ void ModelEditorGLWidget::paintGL() {
 	}
 
 	// The playhead is owned here (a double, so slow speeds and fast frame rates do not lose time) and handed to the skeleton.
-	// Global-sequence tracks follow the wall clock inside SkeletalModelInstance, so pausing or scrubbing does not freeze them.
+	// Global-sequence tracks follow the wall clock inside SkeletalModelInstance, so pausing or scrubbing does not freeze them
+	// (a model without sequences holds them at time 0, see freeze_globals_without_sequences).
 	bool wrapped = false;
 	if (is_playing) {
 		skeleton.global_time_ms.reset();
@@ -456,6 +458,7 @@ bool ModelEditorGLWidget::show_exact_time(const double ms) {
 	set_playing(false);
 
 	skeleton = SkeletalModelInstance(mdx);
+	skeleton.freeze_globals_without_sequences = true;
 	skeleton.set_sequence(current_sequence);
 	skeleton.global_time_ms = 0;
 	skeleton.update_location(glm::vec3(0.f), glm::quat(), glm::vec3(1.f));

@@ -248,7 +248,14 @@ export class SkeletalModelInstance {
 	/// Every node once, parents first (parent_first_order). Built once, so updating allocates nothing.
 	std::vector<std::uint32_t> update_order;
 
+	/// true: a model without sequences of its own (MDX::without_sequences) holds its global-sequence tracks at time 0, as WarMash. Set by
+	/// the model views (Model Editor, previews, thumbnails, VFX Sandbox). The map leaves it false: placed objects keep animating.
+	bool freeze_globals_without_sequences = false;
+
 	long long global_clock_ms() const {
+		if (freeze_globals_without_sequences && model && model->without_sequences()) {
+			return 0;
+		}
 		if (global_time_ms) {
 			return *global_time_ms;
 		}
@@ -881,6 +888,12 @@ export class SkeletalModelInstance {
 			if (header.tracks[current.right].frame == local_current_frame) {
 				current.left = current.right;
 			}
+		}
+
+		// Exactly on a key: read that key (as WarMash), whether the frame was reached by a step or a jump and also for the last key. Without
+		// this a track without interpolation keeps the previous key's value for that frame.
+		if (current.right >= 0 && current.right <= current.end && header.tracks[current.right].frame == local_current_frame) {
+			current.left = current.right;
 		}
 
 		// The first/last tracks are not always exactly at the sequence start/end
