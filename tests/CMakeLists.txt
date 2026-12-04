@@ -74,6 +74,7 @@ add_executable(HiveWE_tests
 	vfx_effect_instance_test.cpp
 	map_particles_test.cpp
 	mdx_sequence_index_test.cpp
+	particle_emitter2_test.cpp
 )
 
 target_link_libraries(HiveWE_tests PRIVATE

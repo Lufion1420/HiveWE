@@ -582,6 +582,115 @@ namespace mdx {
 		TrackHeader<float> KP2V;
 	};
 
+	/// How a squirt emitter's KP2E track bursts in one window.
+	export enum class SquirtWindow {
+		silent,
+		/// A lone key: its value bursts once, when play first reaches it, and not again until the sequence is selected anew.
+		once,
+		/// A burst of the key's value each time the key changes, on every loop.
+		every_change,
+	};
+
+	/// The one place of the rule for which windows [start, end] burst. A lone key with a finite value above 0 fires once (seen in the
+	/// World Editor on a key at the start of a looping sequence). Two or more keys with differing values fire on every change. Two or
+	/// more keys that are all equal do not fire: what the game does there is unknown.
+	export SquirtWindow squirt_window(const TrackHeader<float>& track, const std::int64_t start, const std::int64_t end) {
+		const Track<float>* first = nullptr;
+		bool several = false;
+		for (const Track<float>& key : track.tracks) {
+			if (key.frame < start) {
+				continue;
+			}
+			if (key.frame > end) {
+				break;
+			}
+			if (first == nullptr) {
+				first = &key;
+			} else if (key.value != first->value) {
+				return SquirtWindow::every_change;
+			} else {
+				several = true;
+			}
+		}
+		if (first == nullptr || several || !std::isfinite(first->value) || !(first->value > 0.f)) {
+			return SquirtWindow::silent;
+		}
+		return SquirtWindow::once;
+	}
+
+	/// Particles an emitter can have alive at once: peak emission rate times life span, with 15 % to spare. A squirt emitter bursts each
+	/// KP2E key value instead, so it holds at least the positive keys of one sequence (or of its global sequence) times the loops that
+	/// start within a life span, plus the last key once if the window starts before its first key (the first update after a sequence
+	/// change bursts it). A window that fires once (squirt_window) needs that one burst, a silent one nothing. Unchecked file values go in: the result can be negative, NaN or infinite.
+	export float particle_emitter2_slots(
+		const ParticleEmitter2& emitter,
+		const std::vector<Sequence>& sequences,
+		const std::vector<uint32_t>& global_sequences
+	) {
+		float peak_rate = emitter.emission_rate;
+		// Emmission rate can be animated so need to take the max of all tracks.
+		for (const auto& track : emitter.KP2E.tracks) {
+			peak_rate = std::max(peak_rate, track.value);
+		}
+		float slots = 1.15f * peak_rate * emitter.life_span;
+
+		if (emitter.squirt == 0 || !std::isfinite(emitter.life_span) || !(emitter.life_span > 0.f)) {
+			return slots;
+		}
+
+		const auto of_window = [&](const std::int64_t start, const std::int64_t end) {
+			const SquirtWindow kind = squirt_window(emitter.KP2E, start, end);
+			if (kind == SquirtWindow::silent) {
+				return 0.0;
+			}
+			double sum = 0.0;
+			double last = 0.0;
+			bool any = false;
+			bool starts_before_first_key = false;
+			// The same scan as squirt_window: a damaged model's keys need not be sorted.
+			for (const Track<float>& key : emitter.KP2E.tracks) {
+				if (key.frame < start) {
+					continue;
+				}
+				if (key.frame > end) {
+					break;
+				}
+				if (!any) {
+					any = true;
+					starts_before_first_key = key.frame > start;
+				}
+				last = std::isfinite(key.value) && key.value > 0.f ? std::ceil(static_cast<double>(key.value)) : 0.0;
+				sum += last;
+			}
+			if (kind == SquirtWindow::once) {
+				return sum;
+			}
+			const double length_ms = static_cast<double>(std::max<std::int64_t>(end - start, 1));
+			const double loops = std::floor(emitter.life_span * 1000.0 / length_ms) + 1.0;
+			return sum * loops + (starts_before_first_key ? last : 0.0);
+		};
+
+		double burst_slots = 0.0;
+		const std::int32_t global = emitter.KP2E.global_sequence_ID;
+		if (global >= 0 && static_cast<std::size_t>(global) < global_sequences.size()) {
+			burst_slots = of_window(0, global_sequences[global]);
+		} else {
+			for (const Sequence& sequence : sequences) {
+				// The frames are signed in the animation code (a stock model has a sequence that starts below 0).
+				burst_slots = std::max(
+					burst_slots,
+					of_window(static_cast<std::int32_t>(sequence.start_frame), static_cast<std::int32_t>(sequence.end_frame))
+				);
+			}
+		}
+
+		const float squirt_slots = static_cast<float>(std::min<double>(burst_slots, std::numeric_limits<float>::max()));
+		if (squirt_slots > 0.f && !(slots >= squirt_slots)) {
+			slots = squirt_slots;
+		}
+		return slots;
+	}
+
 	struct RibbonEmitter {
 		Node node;
 		float height_above;

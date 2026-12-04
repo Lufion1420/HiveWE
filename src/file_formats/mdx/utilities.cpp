@@ -185,7 +185,8 @@ namespace mdx {
 			const float half_length = std::abs(emitter.length) * 0.5f;
 
 			const float r = max_travel + max_scale;
-			const glm::vec3 spread(r + half_width, r + half_length, r + gravity_offset);
+			// The emitter area is `length` along local X and `width` along local Y.
+			const glm::vec3 spread(r + half_length, r + half_width, r + gravity_offset);
 
 			const glm::vec3& pivot = pivots[emitter.node.id];
 			const glm::vec3 emitter_min = pivot - spread;

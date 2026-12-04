@@ -166,8 +166,7 @@ void ModelEditorGLWidget::paintGL() {
 				emit frame_changed(playhead);
 			}
 		}
-		// The skeleton only sees the frame we hand it, so a wrap (or a backwards scrub) has to be reported explicitly or the
-		// squirt-style particle emitters never restart.
+		// The skeleton only sees the frame we hand it, so a wrap (or a backwards scrub) is reported explicitly.
 		const int new_frame = static_cast<int>(playhead);
 		wrapped = wrapped || new_frame < last_skeleton_frame;
 		last_skeleton_frame = new_frame;

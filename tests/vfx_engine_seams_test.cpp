@@ -11,7 +11,8 @@ import <glm/gtc/matrix_transform.hpp>;
 import <glm/gtc/quaternion.hpp>;
 
 // Asana "VFX Sandbox stage 1", step 1: the seams the sandbox needs in the shared renderer. Every default must keep the behaviour
-// HiveWE had before them; the golden case's numbers were recorded from that earlier code.
+// HiveWE had before them; the golden case's numbers were recorded from that earlier code, then again when the squirt, emitter axis and
+// line emitter faults were fixed (emitter 0's counts and random state did not change).
 
 namespace {
 	constexpr double step = 1.0 / 60.0;
@@ -108,17 +109,18 @@ TEST_CASE("vfx seams: default particle simulation matches the earlier code") {
 	};
 	const std::array<Pinned, 2> pinned { {
 		{ 28, 3831596452u, 0.230003119f,
-			{ { 23.5798359f, -27.3262577f, 30.8929443f }, { -8.02289104f, -73.0137405f, 88.8220062f }, 0.143052667f },
-			{ { 36.2289162f, -25.1788597f, 17.0897236f }, { 23.8669319f, -93.358139f, 70.0196075f }, 0.0196253918f } },
-		{ 35, 3196375303u, 0.230004787f,
-			{ { -4.75561047f, -47.7864723f, 47.1293335f }, { -16.3435745f, -63.0373306f, 45.341671f }, 0.704865396f },
-			{ { 14.107481f, -10.6514559f, 9.77515125f }, { 21.2609711f, -89.7130508f, 62.5002365f }, 0.0823313296f } },
+			{ { 25.20637f, -28.177431f, 30.242105f }, { 0.f, -79.38702f, 83.9488f }, 0.14305267f },
+			{ { 34.900757f, -24.944126f, 17.399014f }, { 0.f, -78.929474f, 89.03129f }, 0.019625392f } },
+		{ 137, 2146571142u, -0.23999023f,
+			{ { -7.84378f, -5.411386f, 35.798885f }, { -3.4931064f, -19.43895f, 75.50062f }, 0.4166668f },
+			{ { 9.519706f, -10.196146f, 13.809943f }, { -1.6051997f, -40.534462f, 66.52742f }, 0.15f } },
 	} };
 	for (std::size_t emitter = 0; emitter < 2; ++emitter) {
 		CAPTURE(emitter);
 		const EmitterPool& pool = skeleton.particles.pools[emitter];
 		const Pinned& wanted = pinned[emitter];
-		CHECK(pool.positions.size() == 56);
+		// The squirt emitter holds its three keys (90) for the two loops that start within a life span.
+		CHECK(pool.positions.size() == (emitter == 0 ? 56 : 180));
 		REQUIRE(pool.alive_count == wanted.alive);
 		CHECK(pool.rng_state == wanted.rng);
 		CHECK(pool.emission_accumulator == doctest::Approx(wanted.accumulator).epsilon(1e-5));
@@ -180,9 +182,10 @@ TEST_CASE("vfx seams: particle capacity is bounded for hostile values") {
 	mdx::ParticleEmitter2 e {};
 	e.emission_rate = 10.f;
 	e.life_span = 2.f;
-	CHECK(ParticleEmitter2Simulation::capacity(e) == 23);
+	const mdx::MDX model {};
+	CHECK(ParticleEmitter2Simulation::capacity(e, model) == 23);
 	e.KP2E.tracks.push_back({ 0, 40.f, 0.f, 0.f });
-	CHECK(ParticleEmitter2Simulation::capacity(e) == 92);
+	CHECK(ParticleEmitter2Simulation::capacity(e, model) == 92);
 	e.KP2E.tracks.clear();
 
 	constexpr float infinity = std::numeric_limits<float>::infinity();
@@ -191,17 +194,17 @@ TEST_CASE("vfx seams: particle capacity is bounded for hostile values") {
 		CAPTURE(bad);
 		e.emission_rate = 10.f;
 		e.life_span = bad;
-		CHECK(ParticleEmitter2Simulation::capacity(e) == 0);
+		CHECK(ParticleEmitter2Simulation::capacity(e, model) == 0);
 		e.emission_rate = bad;
 		e.life_span = 2.f;
-		CHECK(ParticleEmitter2Simulation::capacity(e) == 0);
+		CHECK(ParticleEmitter2Simulation::capacity(e, model) == 0);
 	}
 	e.emission_rate = 1e30f;
 	e.life_span = 1.f;
-	CHECK(ParticleEmitter2Simulation::capacity(e) == std::numeric_limits<std::size_t>::max());
+	CHECK(ParticleEmitter2Simulation::capacity(e, model) == std::numeric_limits<std::size_t>::max());
 	e.emission_rate = 1e12f;
-	CHECK(ParticleEmitter2Simulation::capacity(e) > 1'000'000'000'000ull);
-	CHECK(ParticleEmitter2Simulation::capacity(e) < 1'200'000'000'000ull);
+	CHECK(ParticleEmitter2Simulation::capacity(e, model) > 1'000'000'000'000ull);
+	CHECK(ParticleEmitter2Simulation::capacity(e, model) < 1'200'000'000'000ull);
 }
 
 TEST_CASE("vfx seams: emitters follow the instance matrix only when asked") {
@@ -305,8 +308,9 @@ TEST_CASE("vfx seams: particle emission off spawns and stores nothing") {
 	}
 
 	skeleton.particle_emission = false;
-	// A wrap while off: no squirt burst.
-	skeleton.update(step, false, true);
+	// The squirt emitter's next KP2E key passes while off: no burst.
+	skeleton.current_frame = 260;
+	skeleton.update(step, false, false);
 	for (std::size_t i = 0; i < 2; ++i) {
 		const EmitterPool& pool = skeleton.particles.pools[i];
 		CHECK(pool.alive_count == alive[i]);
@@ -321,9 +325,10 @@ TEST_CASE("vfx seams: particle emission off spawns and stores nothing") {
 		// One step's worth at the most (60 per second at the peak), not the 30 that were waiting and no late burst.
 		CHECK(skeleton.particles.pools[i].alive_count <= alive[i] + 1);
 	}
-	// The pool does burst on a wrap while on.
+	// The pool does burst on a key change while on.
 	const std::size_t before = skeleton.particles.pools[1].alive_count;
-	skeleton.update(step, false, true);
+	skeleton.current_frame = 500;
+	skeleton.update(step, false, false);
 	CHECK(skeleton.particles.pools[1].alive_count > before + 5);
 
 	// Off from the start: nothing at all, also past the particles' life.

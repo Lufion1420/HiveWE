@@ -247,13 +247,9 @@ namespace mdx {
 			}
 		}
 
-		// ParticleEmitter2Simulation::init allocates a pool of 1.15 * peak rate * life span particles up front.
+		// ParticleEmitter2Simulation::init allocates a pool of particle_emitter2_slots particles up front.
 		for (std::size_t e = 0; e < emitters2.size(); ++e) {
-			float peak_rate = emitters2[e].emission_rate;
-			for (const auto& track : emitters2[e].KP2E.tracks) {
-				peak_rate = std::max(peak_rate, track.value);
-			}
-			if (const float capacity = 1.15f * peak_rate * emitters2[e].life_span; capacity > 1'000'000.f) {
+			if (const float capacity = particle_emitter2_slots(emitters2[e], sequences, global_sequences); capacity > 1'000'000.f) {
 				return std::format("particle emitter {} would hold {} particles", e, capacity);
 			}
 		}

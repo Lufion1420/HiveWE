@@ -15,6 +15,9 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **Restore Source Backup brings back a protected map's source files** — File > Restore Source Backup restores them from the map's `.wmbak` backup into a new or empty folder and can then open the restored map; opening a `.wmbak` file also offers Restore. Restore has been tested with the real wmprotect.
 
 ### Bug Fixes
+- **Burst ("squirt") particle emitters no longer stream continuously** — They now burst only when their emission entries are reached; an emitter with a single entry flashes once and does not repeat on later loops, as in the World Editor, and one with several entries that all have the same value emits nothing.
+- **Particle emitter width and length are no longer swapped** — Emitter areas now have the right orientation, and line emitters spray along the correct axis.
+- **Animation values on zero-length global sequences are no longer ignored** — Rotations and other such values now apply, so for example the stock Force Wall particles run along the wall.
 - **A `wmprotect.exe` in a folder with `;` in its path is refused** — It cannot run from there, and HiveWE now says so and asks you to move or rename the folder.
 - **An unusable packer path now says why instead of "not found"** — This covers a path that is too long, and a packer found in your WarMash folder whose folder contains `;`.
 - **Protected WarMash build messages are clearer about files in use** — A locked output file is reported as unreadable and possibly in use, not as "not a protected WarMash file", and with source backup on, the file-in-use message says it can be the map file or the backup file.

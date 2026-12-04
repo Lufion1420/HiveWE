@@ -327,6 +327,17 @@ TEST_CASE("vfx instance: a seek gives the state of plain forward play") {
 		}
 	}
 
+	// A lone squirt key in Stand (1000-2000, looping): a seek into a later loop shows no new burst, as forward play.
+	const auto lone = make_model({ .squirt = true });
+	lone->emitters2.front().KP2E.tracks = { { 1250, 30.f, 30.f, 30.f } };
+	const vfx::Effect looping = make_effect();
+	for (const auto& [t, wanted] : { std::pair { 0.6, 0 }, std::pair { 1.0, 30 }, std::pair { 2.0, 0 }, std::pair { 4.0, 0 } }) {
+		CAPTURE(t);
+		const vfx::EffectInstance instance = sought(lone, looping, t);
+		check_same(instance.skeleton(), reference_at(lone, looping, t));
+		CHECK(alive(instance.skeleton()) == static_cast<std::size_t>(wanted));
+	}
+
 	// A delay, and the death and lingering phases (remove at 1.5 s: Death 1.5-2.3 s, particles until 3.2 s at most).
 	const auto model = make_model({ .squirt = true });
 	vfx::Effect delayed = make_effect();
@@ -335,18 +346,29 @@ TEST_CASE("vfx instance: a seek gives the state of plain forward play") {
 	check_same(sought(model, delayed, 2.0).skeleton(), reference_at(model, delayed, 2.0));
 	CHECK(sought(model, delayed, 0.2).phase() == vfx::Phase::waiting);
 
+	// Continuous emission: a squirt emitter has no key change late enough in Death to leave particles lingering.
+	const auto steady = make_model();
 	const vfx::Effect ending = make_effect(1.5);
 	for (const auto& [t, phase] : { std::pair { 2.0, vfx::Phase::dying }, std::pair { 2.5, vfx::Phase::lingering } }) {
 		CAPTURE(t);
-		const vfx::EffectInstance instance = sought(model, ending, t);
+		const vfx::EffectInstance instance = sought(steady, ending, t);
 		CHECK(instance.phase() == phase);
 		CHECK(instance.alive_particles() > 0);
 		CHECK(instance.particles_visible());
 		CHECK(instance.meshes_visible() == (phase == vfx::Phase::dying));
 		CHECK(instance.stats().emitter_steps > 0);
-		check_same(instance.skeleton(), reference_at(model, ending, t));
+		check_same(instance.skeleton(), reference_at(steady, ending, t));
 	}
-	const vfx::EffectInstance after = sought(model, ending, 3.3);
+	// The squirt model too, whatever it still holds by then.
+	for (const double t : { 2.0, 2.5 }) {
+		CAPTURE(t);
+		check_same(sought(model, ending, t).skeleton(), reference_at(model, ending, t));
+	}
+	// A seek past the end does not simulate, so there is no forward play to compare it with.
+	const vfx::EffectInstance squirt_after = sought(model, ending, 3.3);
+	CHECK(squirt_after.phase() == vfx::Phase::gone);
+	CHECK_FALSE(squirt_after.particles_visible());
+	const vfx::EffectInstance after = sought(steady, ending, 3.3);
 	CHECK(after.phase() == vfx::Phase::gone);
 	CHECK(after.alive_particles() == 0);
 	CHECK_FALSE(after.particles_visible());

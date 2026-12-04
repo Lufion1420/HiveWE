@@ -152,9 +152,9 @@ namespace vfx {
 	constexpr double max_window = 1e9;
 
 	/// The life of the particles of one emitter, or 0 if it never holds any.
-	double particle_life(const mdx::ParticleEmitter2& emitter) {
+	double particle_life(const mdx::ParticleEmitter2& emitter, const mdx::MDX& model) {
 		const double life = emitter.life_span;
-		if (!std::isfinite(life) || life <= 0.0 || ParticleEmitter2Simulation::capacity(emitter) == 0) {
+		if (!std::isfinite(life) || life <= 0.0 || ParticleEmitter2Simulation::capacity(emitter, model) == 0) {
 			return 0.0;
 		}
 		return life;
@@ -190,7 +190,7 @@ export namespace vfx {
 			result.sequences.push_back({ sequence.name, length, sequence.flags == mdx::Sequence::looping, sequence.rarity });
 		}
 		for (const mdx::ParticleEmitter2& emitter : model.emitters2) {
-			result.longest_particle_life = std::max(result.longest_particle_life, particle_life(emitter));
+			result.longest_particle_life = std::max(result.longest_particle_life, particle_life(emitter, model));
 		}
 		return result;
 	}
@@ -251,7 +251,7 @@ export namespace vfx {
 			// Each emitter on its own first: a sum of sizes near the largest size_t would wrap.
 			std::size_t slots = 0;
 			for (const mdx::ParticleEmitter2& emitter : model->emitters2) {
-				const std::size_t capacity = ParticleEmitter2Simulation::capacity(emitter);
+				const std::size_t capacity = ParticleEmitter2Simulation::capacity(emitter, *model);
 				if (capacity > max_particle_capacity - slots) {
 					return std::unexpected(std::format(
 						"The particle emitters of this model would hold more than {} particles together.",

@@ -332,7 +332,8 @@ export class SkeletalModelInstance {
 	}
 
 	/// With advance_frame false the caller owns the time: current_frame is left as set and `delta` only drives the particles.
-	/// `wrapped` tells the particle emitters that the caller's own time wrapped, since current_frame is then set before this call.
+	/// `wrapped` reports that the caller's own time wrapped, since current_frame is then set before this call. The particle simulation
+	/// gets it but does not read it: squirt emitters follow their KP2E keys.
 	void update(const double delta, const bool advance_frame = true, const bool wrapped = false) {
 		if (model->sequences.empty() || sequence_index == -1) {
 			return;
@@ -435,6 +436,13 @@ export class SkeletalModelInstance {
 			p.world_matrix = posed ? emitter_world_matrix(i) : glm::mat4(1.f);
 			p.sequence_just_wrapped = sequence_wrapped;
 			p.emitting = particle_emission;
+			if (e.squirt != 0) {
+				p.squirt = current_squirt_key(e.KP2E);
+				// A paused view (delta 0) still moves global sequences on the wall clock: bursts there would never age and fill the pool.
+				if (delta == 0.0 && e.KP2E.global_sequence_ID >= 0 && i < particles.pools.size() && particles.pools[i].last_key >= 0) {
+					p.squirt.index = particles.pools[i].last_key;
+				}
+			}
 
 			particles.update_emitter(i, delta, e, p);
 		}
@@ -517,6 +525,7 @@ export class SkeletalModelInstance {
 		this->sequence_index = sequence_index;
 		current_frame = model->sequences[sequence_index].start_frame;
 		sequence_just_started = true;
+		particles.forget_squirt_keys();
 
 		for (const auto& i : render_nodes) {
 			if (!i.node) {
@@ -740,6 +749,20 @@ export class SkeletalModelInstance {
 		return id >= 0 && static_cast<std::size_t>(id) < world_matrices.size() && static_cast<std::size_t>(id) < model->pivots.size();
 	}
 
+	/// ParticleEmitter2Simulation::squirt_key at the frame and window this track runs on.
+	ParticleEmitter2Simulation::SquirtKey current_squirt_key(const mdx::TrackHeader<float>& track) const {
+		const mdx::Sequence& sequence = model->sequences[sequence_index];
+		int frame = current_frame;
+		int start = sequence.start_frame;
+		int end = sequence.end_frame;
+		if (track.global_sequence_ID >= 0 && static_cast<std::size_t>(track.global_sequence_ID) < model->global_sequences.size()) {
+			start = 0;
+			end = model->global_sequences[track.global_sequence_ID];
+			frame = end == 0 ? 0 : static_cast<int>(global_clock_ms() % end);
+		}
+		return ParticleEmitter2Simulation::squirt_key(track, frame, start, end);
+	}
+
 	void advance_emitter_keyframes() {
 		for (const auto& i : model->emitters2) {
 			advance_keyframes(i.KP2S);
@@ -764,7 +787,8 @@ export class SkeletalModelInstance {
 		int local_sequence_start = sequence.start_frame;
 		int local_sequence_end = sequence.end_frame;
 
-		if (header.global_sequence_ID >= 0 && model->global_sequences.size()) {
+		const bool global = header.global_sequence_ID >= 0 && model->global_sequences.size();
+		if (global) {
 			local_sequence_start = 0;
 			local_sequence_end = model->global_sequences[header.global_sequence_ID];
 		}
@@ -772,6 +796,15 @@ export class SkeletalModelInstance {
 		CurrentKeyFrame& current = current_keyframes[header.id];
 		current.start = -1;
 		current.right = -1;
+
+		// WarMash (SdSequence): on a global sequence a first key past the end is the track's constant value.
+		if (global && !header.tracks.empty() && header.tracks.front().frame > local_sequence_end) {
+			current.start = 0;
+			current.end = 0;
+			current.left = 0;
+			current.right = 0;
+			return;
+		}
 
 		// Find the sequence start and end tracks, these are not always exactly at the sequence start/end
 		for (int i = 0; i < header.tracks.size(); i++) {
