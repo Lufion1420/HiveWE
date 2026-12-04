@@ -43,7 +43,8 @@ namespace {
 	}
 
 	/// Shell metacharacters, spaces, quotes Windows allows, Cyrillic and an emoji, in one folder name.
-	const std::wstring hostile_name = L"Тест 🧪 & ^%!;,'() x";
+	// No ';': a packer in such a folder is refused (the real one cannot run there).
+	const std::wstring hostile_name = L"Тест 🧪 & ^%!,'() x";
 
 	struct Scratch {
 		fs::path root = fs::temp_directory_path() / (L"hivewe wmprotect process " + std::to_wstring(std::random_device {}()));
@@ -310,6 +311,17 @@ TEST_CASE("wmprotect process: packer paths that are not wmprotect.exe on a drive
 	REQUIRE_FALSE(too_long.has_value());
 	CHECK((too_long.error().packer == PackerProblem::command_too_long));
 
+	// A folder with ';' is refused with its own reason, even with the program there.
+	const fs::path semicolon = scratch.root / L"a ; b" / L"wmprotect.exe";
+	write_file(semicolon, "never started");
+	CHECK((check_packer(semicolon) == PackerProblem::folder_semicolon));
+	const auto refused_folder = start(version_request(semicolon, 10s), no_passwords, {});
+	REQUIRE_FALSE(refused_folder.has_value());
+	CHECK((refused_folder.error().reason == Refusal::packer));
+	CHECK((refused_folder.error().packer == PackerProblem::folder_semicolon));
+	CHECK(refusal_text(refused_folder.error())
+		  == L"wmprotect cannot run from a folder with a semicolon (;) in its path. Move or rename that folder.");
+
 	std::this_thread::sleep_for(200ms);
 	CHECK_FALSE(fs::exists(marker));
 }
@@ -405,6 +417,26 @@ TEST_CASE("wmprotect process: an ordinary file at an output is never replaced, a
 	REQUIRE(replaced.wait());
 	CHECK((replaced.result->end.outcome == Outcome::success));
 	CHECK(stub.ran());
+}
+
+TEST_CASE("wmprotect process: a locked file at an output is reported as unreadable, and nothing is started") {
+	Scratch scratch;
+	const Stub stub(scratch.root / L"packer", { "stdin", "exit=0" });
+	const PackRequest pack = pack_in(scratch.root / L"locked", false);
+	write_file(pack.target, std::string("WMPK\x01\0\0\0\0\0\0\0\x01\0\0\0", 16));
+	const HANDLE held = CreateFileW(pack.target.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	REQUIRE((held != INVALID_HANDLE_VALUE));
+	const std::array<std::wstring_view, 1> one { sentinel };
+	Events events;
+	auto run = start(pack_request(stub.exe, pack), one, events.events());
+	REQUIRE(run.has_value());
+	REQUIRE(events.wait());
+	CloseHandle(held);
+	CHECK((events.result->start_failure == StartFailure::output_exists));
+	CHECK(events.result->refused_output == pack.target);
+	CHECK(events.result->end.text.contains(L"cannot be read. It may be in use"));
+	CHECK_FALSE(events.result->end.text.contains(L"is not a protected"));
+	CHECK_FALSE(stub.ran());
 }
 
 TEST_CASE("wmprotect process: a missing packer and a file that is no program are reported through the end") {

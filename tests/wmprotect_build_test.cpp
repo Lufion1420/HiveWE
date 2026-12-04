@@ -96,13 +96,15 @@ namespace {
 	struct Fixture {
 		// Shell metacharacters, Cyrillic, Chinese and an emoji in every path.
 		fs::path root = fs::temp_directory_path() / (L"hivewe build " + std::to_wstring(std::random_device {}()) + L" Ж & ^%!;'()");
+		// The stub packer's own folder has no ';': a packer in such a folder is refused (the real one cannot run there).
+		fs::path packers = fs::temp_directory_path() / (L"hivewe build packers " + std::to_wstring(std::random_device {}()) + L" Ж & ^%!'()");
 		fs::path map = root / L"maps" / L"Карта 地图 🧪 & x.w3x";
 		fs::path startup = root / L"data" / L"test map";
 		fs::path temp = root / L"temp";
 		fs::path target = root / L"out & (1)" / L"Map 🗺.wmmap";
 		fs::path backup = root / L"out & (1)" / L"Map 🗺.wmbak";
 		fs::path key = root / L"keys" / L"dev Ключ.wmdevkey";
-		fs::path stub = root / L"packer 🧪" / L"wmprotect.exe";
+		fs::path stub = packers / L"packer 🧪" / L"wmprotect.exe";
 		std::wstring long_name = std::wstring(80, L'n') + L".blp";
 
 		Loop loop;
@@ -116,6 +118,7 @@ namespace {
 
 		Fixture() {
 			root.make_preferred();
+			packers.make_preferred();
 			fs::create_directories(temp);
 			fs::create_directories(startup);
 			fs::create_directories(target.parent_path());
@@ -138,6 +141,7 @@ namespace {
 			std::error_code ec;
 			SetFileAttributesW((map / L".git" / L"objects" / L"ab").c_str(), FILE_ATTRIBUTE_NORMAL);
 			fs::remove_all(root, ec);
+			fs::remove_all(packers, ec);
 		}
 		Fixture(const Fixture&) = delete;
 		Fixture& operator=(const Fixture&) = delete;
@@ -334,7 +338,13 @@ TEST_CASE("wmprotect build: every way the packer fails has its outcome") {
 		f.script(script);
 		const BuildResult result = f.run(f.request());
 		CHECK((result.status == c.status));
-		CHECK(result.text == describe_end(Command::pack, c.exit_code, c.code).text);
+		if (c.status == BuildStatus::target_in_use) {
+			// With a backup the packer's code does not say which of the two files it could not write.
+			CHECK(result.text.contains(L"map file or the backup file"));
+			CHECK(result.text.contains(L"Nothing was replaced."));
+		} else {
+			CHECK(result.text == describe_end(Command::pack, c.exit_code, c.code).text);
+		}
 		CHECK(result.details.contains(L"a line of the runtime"));
 		if (!c.code.empty()) {
 			CHECK(result.details.contains(L"error " + std::wstring(c.code.begin(), c.code.end()) + L": message"));
@@ -346,6 +356,12 @@ TEST_CASE("wmprotect build: every way the packer fails has its outcome") {
 	}
 	CHECK(describe_end(Command::pack, 4, "target_not_replaced").text
 		  == L"The backup was written, but the map file was not replaced because it is in use.");
+
+	// Without a backup only the map file can be the one.
+	f.script({ "stdin", "err=error output_failed: message", "exit=4" });
+	const BuildResult without_backup = f.run(f.request(false));
+	CHECK((without_backup.status == BuildStatus::target_in_use));
+	CHECK(without_backup.text == describe_end(Command::pack, 4, "output_failed").text);
 }
 
 TEST_CASE("wmprotect build: a packer that cannot be run is a broken packer") {
@@ -385,9 +401,9 @@ TEST_CASE("wmprotect build: every refusal comes before the map is saved") {
 	fs::remove(f.map.parent_path() / L"warcraft.json");
 
 	asked = good;
-	asked.packer = f.root / L"wmprotect.bat";
+	asked.packer = f.packers / L"wmprotect.bat";
 	refused(asked, RefusalReason::packer);
-	asked.packer = f.root / L"none" / L"wmprotect.exe";
+	asked.packer = f.packers / L"none" / L"wmprotect.exe";
 	refused(asked, RefusalReason::packer);
 
 	asked = good;
@@ -402,6 +418,14 @@ TEST_CASE("wmprotect build: every refusal comes before the map is saved") {
 	write_file(f.target, "the user's own file");
 	CHECK((refused(good, RefusalReason::path).refusal->path->problem == PathProblem::would_overwrite));
 	CHECK(read_file(f.target) == "the user's own file");
+	// Held open without sharing: HiveWE cannot tell what it is.
+	{
+		const HANDLE held = CreateFileW(f.target.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		REQUIRE((held != INVALID_HANDLE_VALUE));
+		const std::wstring text = refused(good, RefusalReason::path).text;
+		CloseHandle(held);
+		CHECK(text == L"The output file cannot be read. It may be in use, for example by WarMash. Close it and try again.");
+	}
 	fs::remove(f.target);
 	asked = good;
 	asked.temp_root.clear();
@@ -813,7 +837,7 @@ TEST_CASE("wmprotect build: it waits for another packer run to end before it pac
 	Fixture f;
 	f.script({ "oninspect=", "exit=0" });
 	// As a fingerprint check, a version check or a new project file is one.
-	const fs::path other = f.root / L"other" / L"wmprotect.exe";
+	const fs::path other = f.packers / L"other" / L"wmprotect.exe";
 	const fs::path release = f.root / L"release";
 	fs::create_directories(other.parent_path());
 	fs::copy_file(fs::path(WMPROTECT_STUB_EXE), other);

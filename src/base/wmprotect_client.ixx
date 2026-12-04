@@ -891,14 +891,18 @@ export namespace wmprotect {
 
 	// --- Where the packer is ------------------------------------------------------------------------------------------------------------
 
-	enum class PackerProblem { not_set, not_allowed, command_too_long, not_found };
+	enum class PackerProblem { not_set, not_allowed, folder_semicolon, command_too_long, not_found };
+
+	/// The launcher of the packaged packer starts itself again and again, without end, from a folder with ';' in its path.
+	inline constexpr std::wstring_view folder_semicolon_text =
+		L"wmprotect cannot run from a folder with a semicolon (;) in its path. Move or rename that folder.";
 
 	/// What may be started as the packer, by name only: a file called wmprotect.exe, given with a drive letter. So never a .bat or .cmd
-	/// file (Windows runs those through cmd.exe), no stream, no trailing dot or space and no network or device path.
+	/// file (Windows runs those through cmd.exe), no stream, no trailing dot or space and no network or device path, and no ';' anywhere.
 	bool is_packer_path_allowed(const fs::path& packer) {
 		const std::wstring_view path = packer.native();
 		if (path.size() < 3 || !wmprotect_detail::is_letter(path[0]) || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')
-			|| path.substr(2).contains(L':') || path.contains(L'\0') || path.contains(L'"')) {
+			|| path.substr(2).contains(L':') || path.contains(L'\0') || path.contains(L'"') || path.contains(L';')) {
 			return false;
 		}
 		const std::wstring_view name = path.substr(path.find_last_of(L"\\/") + 1);
@@ -915,20 +919,38 @@ export namespace wmprotect {
 		if (test_launch::command_line_length(command) >= test_launch::command_line_limit) {
 			return PackerProblem::command_too_long;
 		}
+		if (packer.native().contains(L';')) {
+			return PackerProblem::folder_semicolon;
+		}
 		if (!is_packer_path_allowed(packer)) {
 			return PackerProblem::not_allowed;
 		}
-		return test_launch::program_exists(packer) ? std::nullopt : std::optional(PackerProblem::not_found);
+		if (test_launch::program_exists(packer)) {
+			return std::nullopt;
+		}
+		// HiveWE has no long path support, so a file at 260 characters or more is seen only in the \\?\ form: say why it cannot be used.
+		std::error_code ec;
+		if (packer.native().size() >= MAX_PATH && fs::is_regular_file(fs::path(L"\\\\?\\" + fs::path(packer).make_preferred().native()), ec)) {
+			return PackerProblem::command_too_long;
+		}
+		return PackerProblem::not_found;
 	}
 
-	/// The packer image built in a WarMash development folder, when it is there.
+	/// The packer image built in a WarMash development folder, when it is there. One that cannot be run because of where it is counts as
+	/// there, so that check_packer can say why.
 	std::optional<fs::path> find_packer_in(const fs::path& warmash_folder) {
 		if (warmash_folder.empty()) {
 			return std::nullopt;
 		}
 		fs::path packer = warmash_folder / L"wmprotect" / L"build" / L"jpackage" / L"wmprotect" / L"wmprotect.exe";
 		packer.make_preferred();
-		return check_packer(packer) ? std::nullopt : std::optional(packer);
+		const auto problem = check_packer(packer);
+		// For ';' check_packer does not look at the disk; too long is only said of a file that is there.
+		if (!problem || problem == PackerProblem::command_too_long
+			|| (problem == PackerProblem::folder_semicolon && test_launch::program_exists(packer))) {
+			return packer;
+		}
+		return std::nullopt;
 	}
 
 	// --- Paths --------------------------------------------------------------------------------------------------------------------------
@@ -1036,7 +1058,7 @@ export namespace wmprotect {
 	};
 
 	enum class PathRole { target, backup, key_file, project_file };
-	enum class PathProblem { not_usable, inside_map_folder, cannot_check, same_file, would_overwrite };
+	enum class PathProblem { not_usable, inside_map_folder, cannot_check, same_file, would_overwrite, cannot_read };
 
 	struct PathError {
 		PathRole path;
@@ -1045,19 +1067,25 @@ export namespace wmprotect {
 		std::optional<PathRole> other;
 	};
 
-	/// The packer replaces whatever is at its output paths, so only nothing or an earlier protected file may be there. A folder or a file
-	/// that cannot be read stays.
-	bool may_be_replaced(const fs::path& output) {
+	/// The packer replaces whatever is at its output paths, so only nothing or an earlier protected file may be there: nullopt then. A
+	/// folder or a file that cannot be read stays (would_overwrite, cannot_read).
+	std::optional<PathProblem> replace_problem(const fs::path& output) {
 		std::error_code ec;
 		const fs::file_status status = fs::status(output, ec);
 		if (status.type() == fs::file_type::not_found) {
-			return true;
+			return std::nullopt;
+		}
+		if (status.type() == fs::file_type::none) {
+			return PathProblem::cannot_read;
 		}
 		if (!fs::is_regular_file(status)) {
-			return false;
+			return PathProblem::would_overwrite;
 		}
 		const auto sniff = sniff_protected(output);
-		return sniff && sniff->is_protected;
+		if (!sniff) {
+			return PathProblem::cannot_read;
+		}
+		return sniff->is_protected ? std::nullopt : std::optional(PathProblem::would_overwrite);
 	}
 
 	/// The first path of a build that cannot be used.
@@ -1087,11 +1115,13 @@ export namespace wmprotect {
 			}
 		}
 		// Last, so that an output naming the key or project file is reported as that.
-		if (!may_be_replaced(paths.target)) {
-			return PathError { PathRole::target, PathProblem::would_overwrite, std::nullopt };
+		if (const auto problem = replace_problem(paths.target)) {
+			return PathError { PathRole::target, *problem, std::nullopt };
 		}
-		if (paths.backup && !may_be_replaced(*paths.backup)) {
-			return PathError { PathRole::backup, PathProblem::would_overwrite, std::nullopt };
+		if (paths.backup) {
+			if (const auto problem = replace_problem(*paths.backup)) {
+				return PathError { PathRole::backup, *problem, std::nullopt };
+			}
 		}
 		return std::nullopt;
 	}

@@ -91,6 +91,9 @@ export namespace wmprotect {
 				if (refusal.packer == PackerProblem::command_too_long) {
 					return L"The path of wmprotect.exe is too long to start it.";
 				}
+				if (refusal.packer == PackerProblem::folder_semicolon) {
+					return std::wstring(folder_semicolon_text);
+				}
 				return L"Only a file named wmprotect.exe on a drive letter can be used as wmprotect.";
 			case RefusalReason::path: {
 				if (!refusal.path) {
@@ -124,6 +127,8 @@ export namespace wmprotect {
 						return std::format(L"The {} and the {} must be different files.", what, name(refusal.path->other.value_or(PathRole::target)));
 					case PathProblem::would_overwrite:
 						return std::format(L"The {} exists and is not a protected WarMash file. Choose another name.", what);
+					case PathProblem::cannot_read:
+						return std::format(L"The {} cannot be read. It may be in use, for example by WarMash. Close it and try again.", what);
 				}
 				return L"A path cannot be used.";
 			}
@@ -824,6 +829,11 @@ namespace wmprotect_build_detail {
 			const BuildStatus status = pack_status(end);
 			if (status == BuildStatus::cancelled || status == BuildStatus::packer_broken) {
 				return ended_early(status, status == BuildStatus::cancelled ? std::wstring(L"The build was cancelled.") : end.end.text);
+			}
+			// With a backup, the code does not say which of the two files could not be written (a held backup gives it too).
+			if (status == BuildStatus::target_in_use && request.backup) {
+				return fail(status, L"The map file or the backup file is in use, for example by WarMash, or cannot be written. Close it and "
+									L"build again. Nothing was replaced.");
 			}
 			if (status != BuildStatus::success) {
 				return fail(status, end.end.text);

@@ -228,6 +228,8 @@ target_sources(HiveWE_lib PRIVATE
 	"main_window/test_program_qa.h"
 	"main_window/warmash_setup_qa.cpp"
 	"main_window/warmash_setup_qa.h"
+	"main_window/wmprotect_check_qa.cpp"
+	"main_window/wmprotect_check_qa.h"
 	"main_window/map_instances_qa.cpp"
 	"main_window/map_instances_qa.h"
 	"main_window/map_instances_qa_brush.cpp"

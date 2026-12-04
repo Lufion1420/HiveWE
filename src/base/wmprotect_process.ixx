@@ -281,6 +281,9 @@ export namespace wmprotect {
 				if (refusal.packer == PackerProblem::command_too_long) {
 					return L"The path of wmprotect.exe is too long to start it.";
 				}
+				if (refusal.packer == PackerProblem::folder_semicolon) {
+					return std::wstring(folder_semicolon_text);
+				}
 				return L"Only a file named wmprotect.exe on a drive letter can be used as wmprotect.";
 			case Refusal::argument:
 				if (refusal.argument == ArgumentProblem::too_long) {
@@ -576,11 +579,13 @@ namespace wmprotect_process_detail {
 			return fail(StartFailure::packer_not_found, std::format(L"wmprotect.exe was not found: {}", request.packer.native()));
 		}
 		for (const fs::path& output : request.replaced_outputs) {
-			if (!wmprotect::may_be_replaced(output)) {
+			if (const auto problem = wmprotect::replace_problem(output)) {
 				result.refused_output = output;
 				return fail(
 					StartFailure::output_exists,
-					std::format(L"{} is not a protected WarMash file. HiveWE does not replace it: choose another file name.", output.native())
+					problem == wmprotect::PathProblem::cannot_read
+						? std::format(L"{} cannot be read. It may be in use, for example by WarMash. Close it and try again.", output.native())
+						: std::format(L"{} is not a protected WarMash file. HiveWE does not replace it: choose another file name.", output.native())
 				);
 			}
 		}
@@ -910,7 +915,8 @@ export namespace wmprotect {
 			return refuse({ .reason = Refusal::packer, .packer = PackerProblem::command_too_long });
 		}
 		if (!is_packer_path_allowed(request.packer)) {
-			return refuse({ .reason = Refusal::packer, .packer = PackerProblem::not_allowed });
+			const bool semicolon = request.packer.native().contains(L';');
+			return refuse({ .reason = Refusal::packer, .packer = semicolon ? PackerProblem::folder_semicolon : PackerProblem::not_allowed });
 		}
 		const auto line = argument_line(request.arguments);
 		if (!line) {

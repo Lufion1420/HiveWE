@@ -795,6 +795,9 @@ struct WarMashBuildDialog::Flow {
 				return;
 			case BuildStatus::target_in_use:
 				text = said + "\n\n" + path_text(result.target);
+				if (result.backup) {
+					text += "\n" + path_text(*result.backup);
+				}
 				break;
 			case BuildStatus::target_not_replaced:
 				icon = QMessageBox::Warning;

@@ -9,6 +9,7 @@
 #include "warmash_restore_dialog.h"
 #include "wmprotect_setup_ui.h"
 #include "warmash_setup_qa.h"
+#include "wmprotect_check_qa.h"
 #include "test_launch_process.h"
 #include "test_program_qa.h"
 #include "theme.h"
@@ -8155,7 +8156,7 @@ void HiveWE::run_qa_warmash_build_check() {
 		};
 		const std::vector<Case> cases {
 			{ "b11", failing(3, "wrong_password"), "" },
-			{ "b12", failing(4, "output_failed"), "The map file is in use" },
+			{ "b12", failing(4, "output_failed"), "The map file or the backup file is in use" },
 			{ "b13", failing(4, "target_not_replaced"), "The backup was written, but the map file was not replaced" },
 			{ "b14", failing(3, "no_release_key"), "Not built. This wmprotect has no release engine key yet. Build with the test key." },
 			{ "b15a", failing(1, ""), "Not built. wmprotect did not start.\nCheck that the wmprotect folder is complete" },
@@ -8185,7 +8186,9 @@ void HiveWE::run_qa_warmash_build_check() {
 			const QString text = take_box(c.name, c.name, details);
 			check(text.contains(c.box), c.name + ": " + text);
 			if (c.name == "b12") {
-				check(text.contains("Nothing was replaced.") && QString(text).remove('\n').contains(".wmmap"), "b12 names the map file");
+				const QString joined = QString(text).remove('\n');
+				check(text.contains("Nothing was replaced.") && joined.contains(".wmmap") && joined.contains(".wmbak"),
+					  "b12 names the map file and the backup");
 			}
 			if (c.name == "b13") {
 				check(text.contains("New backup:") && text.contains("Old map file, unchanged:"), "b13 names both files");
@@ -8526,6 +8529,94 @@ void HiveWE::run_qa_warmash_build_check() {
 		watcher.stop();
 
 		qa_warmash_setup_checks(this, root, fs::path(qa_warmash_build_check.toStdWString()), qa_script_out, check);
+		finish();
+	});
+}
+
+void HiveWE::run_qa_wmprotect_check() {
+	if (!qa_offscreen || qa_wmprotect_check.isEmpty()) {
+		return;
+	}
+
+	// A box nobody closes must not hang the run. The packers are in jobs that end with this process.
+	QTimer::singleShot(600000, this, []() {
+		std::println("FAIL the check with the real packer did not finish within 600 s");
+		std::fflush(stdout);
+		std::_Exit(3);
+	});
+
+	QTimer::singleShot(0, this, [this]() {
+		QStringList lines;
+		bool all_passed = true;
+		const auto write_lines = [&](const bool done) {
+			if (qa_script_out.isEmpty()) {
+				return;
+			}
+			QFile file(qa_script_out);
+			if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+				file.write(lines.join(QChar('\n')).toUtf8() + (done ? "\nDONE\n" : "\n"));
+			}
+		};
+		const auto add = [&](const QString& line) {
+			lines << line;
+			std::println("{}", line.toUtf8().toStdString());
+			std::fflush(stdout);
+			write_lines(false);
+		};
+		const std::function<bool(bool, const QString&)> check = [&](const bool passed, const QString& text) {
+			add((passed ? "PASS " : "FAIL ") + text);
+			all_passed = all_passed && passed;
+			return passed;
+		};
+		const std::function<void(const QString&)> note = [&](const QString& text) { add("INFO " + text); };
+		const auto finish = [&]() {
+			write_lines(true);
+			QApplication::exit(all_passed ? 0 : 1);
+		};
+
+		const fs::path sandbox = qa_wmprotect_check.toStdWString();
+		std::error_code ec;
+		if (!check(QAccessible::installUpdateHandler(qa_silent_accessibility_update) == qa_silent_accessibility_update,
+				   "the silent accessibility handler is installed (no system sounds)")
+			|| !check(fs::is_directory(sandbox, ec), "the sandbox folder exists")) {
+			return finish();
+		}
+		const fs::path settings_folder = fs::absolute(sandbox, ec) / L"settings";
+		QSettings::setDefaultFormat(QSettings::IniFormat);
+		QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, QString::fromStdWString(settings_folder.wstring()));
+		if (!check(QDir::fromNativeSeparators(QSettings().fileName()).startsWith(QString::fromStdWString(settings_folder.generic_wstring())),
+				   "the settings of this run are in the sandbox")) {
+			return finish();
+		}
+		qa_skip_recent_maps = true;
+		qa_backup_root = QString::fromStdWString((fs::absolute(sandbox, ec) / L"backups").wstring());
+		qa_prompt_answer = QMessageBox::Discard;
+
+		const WmProtectQaHost host {
+			.window = this,
+			.build_context = [this]() { return warmash_build_context(); },
+			.open_restore =
+				[this]() {
+					open_warmash_restore();
+					return window_handler.get_open<WarMashRestoreDialog>().value_or(nullptr);
+				},
+			.load_map = [this](const fs::path& folder) { load_map(folder); },
+			.map_folder = []() { return map && map->loaded ? map->filesystem_path : fs::path(); },
+			.unsaved = [this]() { return has_unsaved_work(); },
+			.open_mpq =
+				[this](const fs::path& file, const fs::path& unpack_into) {
+					QStringList refusals;
+					qa_dialog_log = &refusals;
+					open_mpq(file, unpack_into);
+					qa_dialog_log = nullptr;
+					return refusals.join(" | ");
+				},
+		};
+		try {
+			qa_wmprotect_checks(host, sandbox, qa_script_out, check, note);
+		} catch (const std::exception& e) {
+			check(false, QString("the check threw: %1").arg(QString::fromLocal8Bit(e.what())));
+		}
 		finish();
 	});
 }

@@ -176,6 +176,11 @@ public:
 	/// and PNGs. Exit code 0 only when all pass.
 	static inline QString qa_warmash_restore_check;
 	void run_qa_warmash_restore_check();
+	/// Set by --qa-wmprotect-check <sandbox> (needs --qa-offscreen; --qa-script-out <file> optional): build, inspect, restore, failures,
+	/// cancel and awkward paths with a copy of the real packer, see wmprotect_check_qa.h. Writes PASS/FAIL lines and PNGs. Exit code 0 only
+	/// when all pass.
+	static inline QString qa_wmprotect_check;
+	void run_qa_wmprotect_check();
 	/// Set by --qa-lua-script-check (needs --qa-offscreen; --qa-script-out <file> optional): on a sandbox copy of data/test map switched to
 	/// Lua, checks the syntax check of the generated war3map.lua through Save, Save As and Export MPQ, clicking their real dialogs in-process:
 	/// a valid script, a broken map header, an unclosed header function, a broken custom-text trigger, a write failure and the fixed script.

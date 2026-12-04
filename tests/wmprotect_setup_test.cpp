@@ -21,7 +21,10 @@ using namespace std::chrono_literals;
 namespace {
 	constexpr std::wstring_view sentinel = L"SENTINEL-9c1d-пароль";
 	/// Shell metacharacters, spaces, Cyrillic and an emoji, in one folder name.
-	const std::wstring hostile_name = L"Тест 🧪 & ^%!;,'() x";
+	// No ';': a packer in such a folder is refused (the real one cannot run there).
+	const std::wstring hostile_name = L"Тест 🧪 & ^%!,'() x";
+	/// The same with ';', for folders of paths the packer is only told about.
+	const std::wstring hostile_argument_name = L"Тест 🧪 & ^%!;,'() x";
 	constexpr std::string_view version_one = R"(out={"packerVersion":"0.0.0","interface":1})";
 	constexpr std::string_view print = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567";
 
@@ -245,7 +248,7 @@ TEST_CASE("wmprotect setup: the fingerprint of a key file with a hostile path") 
 	Scratch scratch;
 	const Stub stub(scratch.root / L"packer");
 	stub.version();
-	const fs::path key = scratch.root / hostile_name / L"--help & Ключ.wmdevkey";
+	const fs::path key = scratch.root / hostile_argument_name / L"--help & Ключ.wmdevkey";
 	write_file(key, "key");
 	stub.script(L"fingerprint", { "stdin", "out=" + std::string(print), "exit=0" });
 	const auto answer = ask_fingerprint(stub.exe, key, never);
@@ -275,7 +278,7 @@ TEST_CASE("wmprotect setup: the project file is created by the packer, and an ex
 	stub.version();
 	const fs::path source = scratch.root / L"source.json";
 	write_file(source, R"({"format":"wmproject","version":1,"projectId":"3f2a9c1e5b7d4a0f8e6c2b1a9d7f5e3c","kind":"map"})");
-	const fs::path project = scratch.root / hostile_name / L"Map.w3x.wmproject.json";
+	const fs::path project = scratch.root / hostile_argument_name / L"Map.w3x.wmproject.json";
 	fs::create_directories(project.parent_path());
 
 	stub.script(L"project-init", { "copy=" + utf8(source) + "|" + utf8(project), "exit=0" });
@@ -317,7 +320,7 @@ TEST_CASE("wmprotect setup: what keeps keygen from starting") {
 	write_file(scratch.root / L"there.wmdevkey", "x");
 	CHECK((prepare_keygen(stub.exe, scratch.root / L"there.wmdevkey", map, never) == L"The file already exists. Choose another name."));
 
-	const fs::path good = scratch.root / hostile_name / L"WarMash Keys" / L"dev.wmdevkey";
+	const fs::path good = scratch.root / hostile_argument_name / L"WarMash Keys" / L"dev.wmdevkey";
 	CHECK(prepare_keygen(stub.exe, good, map, never).empty());
 	CHECK(fs::is_directory(good.parent_path()));
 
@@ -483,7 +486,7 @@ TEST_CASE("wmprotect restore: only a source backup that passes inspect is accept
 	Scratch scratch;
 	const Stub stub(scratch.root / hostile_name);
 	stub.version();
-	const fs::path backup = scratch.root / hostile_name / L"копия 日本 🧪 & ^%!.wmbak";
+	const fs::path backup = scratch.root / hostile_argument_name / L"копия 日本 🧪 & ^%!;.wmbak";
 	write_file(backup, "x");
 	const auto answer = [&](const std::vector<std::string>& lines) {
 		stub.script(L"inspect", lines);

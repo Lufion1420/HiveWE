@@ -215,6 +215,10 @@ int main(int argc, char* argv[]) {
 				"                       pickers, a build and a map change, then Settings > Testing, the version check,\n"
 				"                       Create Project Id, New Key and the fingerprint. Writes PASS/FAIL lines and,\n"
 				"                       with --qa-script-out, a PNG per state next to the file. Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
+				"  --qa-wmprotect-check <sandbox>  Needs --qa-offscreen (--qa-script-out <file> optional): Build Protected WarMash Map and Restore\n"
+				"                       Source Backup with a copy of the real wmprotect image, which must lie in <sandbox>\\packer; everything is\n"
+				"                       written below <sandbox>\\run, which must not exist. Needs about 1 GB of free space.\n"
+				"                       Run it from a sandbox working directory. Exit code 0 only when all pass.\n"
 				"  --qa-object-new-check  Needs --qa-offscreen (--qa-script-out <file> optional): drives the Object Editor's Add dialog for units without clicks: a typed\n"
 				"                       non-ASCII id (hfo+o-umlaut) must keep OK disabled and a double-click on a base unit must create nothing; a valid id is the control.\n"
 				"                       Adds one custom unit in memory, never saves. Writes PASS/FAIL lines and quits. Exit code 0 only when all pass.\n"
@@ -388,6 +392,13 @@ int main(int argc, char* argv[]) {
 				return 2;
 			}
 			HiveWE::qa_warmash_restore_check = arguments[++i];
+		} else if (arguments[i] == "--qa-wmprotect-check") {
+			// The hook replaces the loaded map and starts a packer, so it must never run in a window the user works in.
+			if (i + 1 >= arguments.size() || !arguments.contains("--qa-offscreen")) {
+				std::println(stderr, "--qa-wmprotect-check needs a sandbox folder and --qa-offscreen. See HiveWE --help.");
+				return 2;
+			}
+			HiveWE::qa_wmprotect_check = arguments[++i];
 		} else if (arguments[i] == "--qa-lua-script-check") {
 			// The hook opens and saves a sandbox map and shows real dialogs, so it must never run in a window the user works in.
 			if (!arguments.contains("--qa-offscreen")) {
@@ -636,6 +647,7 @@ int main(int argc, char* argv[]) {
 	w.run_qa_protected_open_check();
 	w.run_qa_warmash_build_check();
 	w.run_qa_warmash_restore_check();
+	w.run_qa_wmprotect_check();
 	w.run_qa_trigger_tree_check();
 	w.run_qa_test_map_check();
 	if (HiveWE::qa_offscreen && !qa_map_instances.isEmpty()) {

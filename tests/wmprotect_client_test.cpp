@@ -389,8 +389,44 @@ TEST_CASE("wmprotect client: which file may be started as the packer") {
 	// The command line (program, --stdin-args and what command_line_length adds, 14 characters) must stay under 32767.
 	const std::wstring tail = L"\\wmprotect.exe";
 	const std::wstring longest = L"D:\\" + std::wstring(32766 - 14 - 3 - tail.size(), L'a') + tail;
-	CHECK((check_packer(longest) == PackerProblem::not_found));
 	CHECK((check_packer(L"D:\\a" + longest.substr(3)) == PackerProblem::command_too_long));
+
+	CHECK((check_packer(longest) == PackerProblem::not_found));
+
+	// A missing file stays "not found" at any length.
+	CHECK((check_packer(L"D:\\" + std::wstring(300, L'a') + tail) == PackerProblem::not_found));
+	CHECK((check_packer(L"D:\\no such folder" + tail) == PackerProblem::not_found));
+
+	// The real packer's launcher starts itself without end from a folder with ';' in its path.
+	for (const wchar_t* path : { L"D:\\a;b\\wmprotect.exe", L"D:\\a ; b\\sub\\wmprotect.exe" }) {
+		CHECK_FALSE(is_packer_path_allowed(path));
+		CHECK((check_packer(path) == PackerProblem::folder_semicolon));
+	}
+}
+
+TEST_CASE("wmprotect client: a packer that is there but cannot be run from its folder is still found, with the reason") {
+	const Scratch scratch;
+	const fs::path inside = L"wmprotect\\build\\jpackage\\wmprotect\\wmprotect.exe";
+
+	const fs::path semicolon = scratch.folder(L"a ; b");
+	CHECK_FALSE(find_packer_in(semicolon).has_value());
+	const fs::path packer = scratch.file(L"a ; b" / inside);
+	REQUIRE(find_packer_in(semicolon).has_value());
+	CHECK(*find_packer_in(semicolon) == packer);
+	CHECK((check_packer(packer) == PackerProblem::folder_semicolon));
+
+	// 260 characters or more: Windows needs the \\?\ form to make or see anything there.
+	const fs::path deep = scratch.root / std::wstring(100, L'a') / std::wstring(100, L'b') / std::wstring(60, L'c');
+	const auto extended = [](const fs::path& path) { return fs::path(L"\\\\?\\" + path.native()); };
+	fs::create_directories(extended((deep / inside).parent_path()));
+	CHECK_FALSE(find_packer_in(deep).has_value());
+	std::ofstream(extended(deep / inside), std::ios::binary) << "x";
+	const auto found = find_packer_in(deep);
+	const auto problem = check_packer(deep / inside);
+	fs::remove_all(extended(scratch.root / std::wstring(100, L'a')));
+	REQUIRE(found.has_value());
+	CHECK(*found == deep / inside);
+	CHECK((problem == PackerProblem::command_too_long));
 }
 
 TEST_CASE("wmprotect client: the packer is found in a WarMash folder with a non-ANSI path") {
@@ -541,8 +577,11 @@ TEST_CASE("wmprotect client: an existing output is only replaced when it is a pr
 		// Locked by another program: it cannot be told what it is.
 		const HANDLE lock = CreateFileW(output.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 		REQUIRE(lock != INVALID_HANDLE_VALUE);
-		refused(good, role);
+		const auto locked = check_build_paths(good);
 		CloseHandle(lock);
+		REQUIRE(locked.has_value());
+		CHECK((locked->path == role));
+		CHECK((locked->problem == PathProblem::cannot_read));
 
 		fs::remove(output);
 		fs::create_directory(output);
