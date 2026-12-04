@@ -1,35 +1,36 @@
 # Session handoff
 
-Written 2026-12-04 (session 65 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator; subagents Sonnet, Opus for the step 9 first review.
-- Spawn count this session: 8 (plus resumes).
+Written 2026-12-04 (session 66 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator; subagents Sonnet, Opus for the format check.
+- Spawn count this session: 7 (plus resumes).
 
 ## Checks waiting on the user
-None.
+1. Optional: open the spell dev map in Blizzard's World Editor (not HiveWE), preview `NCOW_SFX_SoundAttack.mdx` (Object Editor, any unit, "Art - Model File"), close without saving. The blue rings should travel forward, not straight up.
 
-Passed this session (2026-12-04): click selection of a skinned waterfall doodad, a skinned unit and the converted Great Fireball effect; fireball look accepted (faint halo check declined, do not relist). Passed earlier: see this file at f776d125 and its history. Deferred by the user: `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
+Passed this session (2026-12-04): `NCOW_SFX_SlashAreaYellow` in Blizzard's World Editor (flashes once at the start). Passed earlier: see this file at 86a23f7f and its history. Deferred by the user: `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Protected build 1220968666340981: step 9 shipped in bff963cb, pushed. All plan steps done; leftovers and unverified items are in the ticket comment.
-- ParticleEmitter2 1220963799571115: approved this session, verified (all faults real), fix NOT started. Full brief in the ticket comment of 2026-12-04. A line-emitter velocity fault is part of the same fix (user told, no objection).
-- CI: check the run for bff963cb / the handoff commit (not seen at writing).
+- ParticleEmitter2 1220963799571115: shipped in d0aa7613, pushed, deployed, ticket closed. Leftovers: 1221176396876329.
+- CI: check the run for d0aa7613 (not seen at writing).
+- Protected build 1220968666340981: all steps done, still open (loading in WarMash or the game and the release engine key unverified). The user was asked whether to close it and did not answer; recommendation: keep open.
+- WarMash session (warmash-27) shipped .wmpack 1.1: filed as 1221176080680463, not started, the session was told it waits for the user.
 - Untracked stray file `512684032` in the repo root; never commit it.
-- Packer `;` respawn defect reported to WarMash session warmash-87.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. ParticleEmitter2 squirt, axes and line velocity fix 1220963799571115 (Standard track, about 1 to 1.5 hours; check models listed in the ticket comment).
+1. Effect packs read .wmpack 1.1, ticket 1221176080680463 (Risky: format code).
+2. MDX reader TXAN bug 1220968197774658 (proposed this session, not approved: the user said "ok" to item 1 only).
 
 ## Backlog only, not next steps
-Asana "Backlog" and "Harness and quality follow-ups" columns. A track with no key in the sequence uses HiveWE's static value where references use 0 (noted in the particle ticket comment). `designs/README.md` still names the old headless Chrome path.
+Asana "Backlog" and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path. User idea, not a task: a model variant of SlashAreaYellow whose flashes repeat (add a second KP2E key of 0; untested).
 
 ## Decisions
-User (2026-12-04, session 65): approved protected build step 9 and the particle bug.
-Orchestrator (2026-12-04, user may overrule): added the line-emitter velocity fault to the particle fix; fixed the locked-output message inside step 9 instead of filing it; left two minor re-review notes unfixed; B12 text names both map and backup file when backup is on.
+User (2026-12-04, session 66): approved the particle fix; match Warcraft 3 (one flash) rather than keep the repeating look.
+Orchestrator (2026-12-04, user may overrule): changed a seek test the brief had said to keep unchanged; fixed the zero-length global-track fault (ForceWall) and review minors inside the item; two or more equal keys stay silent; replaying a finished non-looping sequence not refiring a lone key was accepted and filed.
 Earlier decisions still apply: see "Decisions" in this file at f776d125.
 
 ## Retro
-Session 65: 8 spawns, 1 task shipped, 1 verified and parked; 1 review rejection (hook scan too narrow, test coverage dropped), 0 QA failures, 0 defects after approval. Minutes: step 9 cpp-dev 32 + 14, review 3 + 1, QA 10 + 2, particle verify 5. Slowest: real-packer implementation, including a `;` respawn incident (now a recorded rule). Particle fix could not run beside step 9 (shared build). One message went to the wrong agent and was withdrawn: match agent id to launch order before resuming.
+Session 66: 7 spawns, 1 task shipped, 1 review rejection (out-of-bounds read on unsorted keys), 1 QA failure (ForceWall), 0 defects after approval. Minutes: cpp-dev 41 + 27 + 14 + 8, QA 14 + 16, review 3 + 1, format check 5. Slowest: the one-key rule was taken from third-party viewers and reversed by the user's World Editor check (new brief rule in HARNESS.md). Two wrong premises in the first brief. User checks need "Blizzard's World Editor, not HiveWE" wording (memory saved).
 
 ## Scratch
-Not needed for the next step. A test copy of the check map was left at `C:\Users\mauri\Desktop\HiveWE_TestMapCheck\NcowCheck-picktest.w3x` (383 MB, safe to delete).
+Not needed for the next step.

@@ -98,6 +98,7 @@ Then the orchestrator commits and pushes, only after QA PASS (and reviewer APPRO
 - A fix brief that makes a function stricter (new throw or error result), also when it copies a reviewer's suggested fix, asks `cpp-dev` to check every caller of the result (2026-11-26: a copied "throw on failed decode" suggestion cost a QA FAIL round).
 - Build lock (2026-11-29): a `cpp-dev` report that leaves the lock behind stalls the other agents, so briefs say delete it right after each build (guardrails "Builds").
 - (2026-12-04) A brief that adds a header or validity check in front of an existing parser asks `cpp-dev` for tests of legal but rare variants of each format (for example a top-down BMP), which a stock sweep cannot show; a missed one cost a REJECT round.
+- (2026-12-04) When a change rests on behaviour taken only from third-party viewers (shared ancestry: `rules/hivewe-rendering.md`) and can change how the user's effects look, get a Blizzard World Editor observation from the user BEFORE implementing (a rule reversal cost three extra rounds).
 - Stop and ask on `NEEDS_DECISION` or `NEEDS_GAME_TEST`.
 - Keep the orchestrator's context small: subagents report under 25 lines and the orchestrator does not read build logs.
 

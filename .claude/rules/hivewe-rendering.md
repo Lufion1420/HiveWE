@@ -37,7 +37,10 @@ paths:
 ## Model Editor and preview
 
 - The Model Editor and the main-window sidebar Model Preview share `ModelEditorGLWidget`: a playback change there also changes the preview.
-- `SkeletalModelInstance::update(delta, advance_frame, wrapped)`: a caller that owns the clock must pass the loop-wrap flag itself (particle squirt emitters need it).
+- Squirt emitters never stream: they burst on KP2E keys (rule: `mdx::squirt_window` in `mdx.ixx`), not on the sequence wrap, so the `wrapped` / `sequence_just_wrapped` plumbing is unused by them. A lone key fires once and not on later loops (user observation in Blizzard's World Editor, NCOW_SFX_SlashAreaYellow). Two or more equal keys are silent in HiveWE; the game's behaviour is unknown (Needs verification).
+- `ParticleEmitter2` area: MDX length (KP2N) spans local X, width (KP2W) local Y.
+- WarMash, mdx-m3-viewer and Retera's Model Studio share ancestry on emitter behaviour: their agreement counts as one source and does not prove game behaviour. Blizzard's World Editor preview does.
+- A global-sequence track whose first key is past the sequence's end holds that key's value (WarMash `SdSequence`). `SkeletalModelInstance` and `layer_animation.ixx` each implement track windows: check both.
 - `SkeletalModelInstance::advance_keyframes` is path-dependent for tracks without interpolation: on a frame exactly on a later key, a jump and step-by-step play can give different values for as long as that frame is held. Compare states reached the same way.
 - The `ParticleEmitter2` renderer does not keep head/tail cell indices inside the texture atlas, so a black particle capture can be correct: check the filter mode (Modulate is invisible on black) and the intervals against rows x columns first.
 - `SkeletalModelInstance::sequence_index` stays 0 when a model has no sequences (only MDX load adds one, MDL does not), so `sequence_index >= 0` is no guard.

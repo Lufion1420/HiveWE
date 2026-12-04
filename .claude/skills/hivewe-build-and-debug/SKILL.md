@@ -53,6 +53,7 @@ description: >-
 - `hivewe.h` is CRLF while `hivewe.cpp` is LF; keep each as it is.
 - `doctest.h` forward-declares `std::char_traits`, so a test that only has `import std` and uses `std::string` needs `#include <string>` before `doctest.h`.
 - After restoring a source file from a backup copy (PowerShell `Copy-Item` keeps the source timestamp), touch it (set `LastWriteTime` to now) before rebuilding: the restored file can keep an old timestamp and the build skips it.
+- A `--clean-first` build once failed with C1060 (out of heap) while the user's 3D tools held memory; resuming the cleaned build (without `--clean-first`) passed (observed once).
 - Asana MCP calls can time out: check with `get_task` whether the change landed before retrying.
 
 ## Verification checklist
