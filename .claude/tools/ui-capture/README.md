@@ -31,6 +31,17 @@ Read guardrails "Real-game launches" first (when launches are allowed, what coun
 
 - World Editor route (verified 2026-11-24): `World Editor.exe -launch -loadfile "<map folder>"` from `C:\Program Files (x86)\Warcraft III\_retail_\x86_64`. UIA and PrintWindow work on it. Never save, never Test Map. Posted mouse messages do NOT click in the game main menu.
 - Game route (standing method, user 2026-11-25; used successfully 2026-11-24): WarMash `d:\Stuff\Warcraft_3_All_Assets\Projects\WarMash\.claude\tools\wc3ref\run_reference.ps1 -NoInject -Foreground -ForceKeysAfterSec 40`. It runs `Warcraft III.exe -launch -loadfile <packed .w3x> -window -nowfpause` with the saved in-game Battle.net login (no login = stuck at the login screen). The game picks a random race. A map folder must first be packed into a `.w3x` with StormLib `SFileCreateArchive` + `SFileAddFileEx` (MopaqPack-rs cannot create from nothing). For a JASS map pass `-NoStartSec 0 -StallSec 0`. The run ends by timeout (about 150 s); the map is reached after about 36 s.
+
+## Loading a protected .wmmap in WarMash (verified once 2026-12-04)
+
+- Map source: `--qa-wmprotect-check` (below) leaves its outputs in `<sandbox>\run\<Unicode folders>`; the first `.wmmap` there is a test-key map. Copy it to a path without spaces.
+- First ask the running WarMash session whether it is free, then recheck processes (an idle Gradle daemon is normal; leave it). Announce in chat first. One launch, no retry chain.
+- From `D:\Stuff\Warcraft_3_All_Assets\Projects\WarMash` (Windows-style paths without spaces; delete the jsonl before a rerun; `-qaexit` counts from map load):
+  `./gradlew desktop:runGame -Pargs="-window -loadfile C:/abs/x.wmmap -qalog C:/abs/x.jsonl -qaexit 25 -qawindowpos -2560,0" --console=plain`
+- Env: `JAVA_TOOL_OPTIONS=-Dwarmash.trustStore=<scratch file>` keeps the throwaway signer out of the user's trust store (add `-Xmx6g` for NCOW-sized maps). `ALSOFT_DRIVERS=null` was set to keep it silent (Needs verification).
+- Evidence: jsonl `protection` records (refusal code) and the `exit` event (none = crash); logs `core/assets/Logs/<millis>.out.log` / `.err.log`.
+- Do not edit or run git operations in the WarMash tree, do not touch `warsmash.ini` or `~/.gradle/gradle.properties`, no `installDist`/`packageApp`, and stop only your own game, by PID.
+
 ## Driving file-dialog flows (verified 2026-11-08, qa-verifier on HiveWE; input flows banned, see the input ban above)
 
 - Launch with a sandbox working directory (a full copy of `data/`, see `skills/hivewe-build-and-debug`).
