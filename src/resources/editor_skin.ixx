@@ -110,4 +110,41 @@ export namespace editor_skin {
 		}
 		return packed;
 	}
+
+	/// A geoset packed for the map renderer, which draws what it can of a damaged model instead of refusing it.
+	struct MapSkin {
+		std::vector<VertexSkin> skin;
+		/// The highest node a weight uses, plus 1 (at least 1): the node matrices the geoset needs.
+		std::size_t bone_count = 1;
+		/// true: the weights are 1 each and the shader averages them. false: HD weights out of 255.
+		bool average = true;
+		/// Why the whole geoset follows node 0 instead of its own skinning (geoset_problem's text), or nothing.
+		std::optional<std::string> problem;
+	};
+
+	/// pack() that never refuses a geoset: when geoset_problem reports something, every vertex follows node 0 and one line naming
+	/// `model` is logged. Not yet used by the renderer (SkinnedMesh still packs one byte per entry).
+	MapSkin pack_for_map(const mdx::Geoset& geoset, const std::size_t node_count, const std::string_view model) {
+		MapSkin result;
+		result.problem = geoset_problem(geoset, node_count);
+		if (result.problem) {
+			std::println("{}: a geoset follows node 0, {}", model, *result.problem);
+			result.skin.resize(geoset.vertices.size());
+			for (VertexSkin& vertex : result.skin) {
+				vertex.weights[0] = 1;
+			}
+			return result;
+		}
+		result.skin = pack(geoset, node_count);
+		result.average = geoset.skin.empty();
+		for (const VertexSkin& vertex : result.skin) {
+			for (std::size_t j = 0; j < max_influences; ++j) {
+				// The shaders do not read the matrix of an influence without weight.
+				if (vertex.weights[j] != 0) {
+					result.bone_count = std::max(result.bone_count, std::size_t { vertex.indices[j] } + 1);
+				}
+			}
+		}
+		return result;
+	}
 }

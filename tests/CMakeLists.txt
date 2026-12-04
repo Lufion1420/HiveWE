@@ -54,6 +54,7 @@ add_executable(HiveWE_tests
 	mdx_merge_export_test.cpp
 	model_folder_test.cpp
 	billboard_test.cpp
+	map_skin_test.cpp
 	test_launch_test.cpp
 	vscode_project_test.cpp
 	preview_view_test.cpp

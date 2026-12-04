@@ -22,13 +22,17 @@
 #include "map_instances_qa_brush.h"
 
 import std;
+import BinaryReader;
 import Camera;
 import Doodad;
 import Doodads;
+import EditorSkin;
 import Globals;
+import Hierarchy;
 import MapGlobal;
 import MDX;
 import ResourceManager;
+import Shader;
 import SkeletalModelInstance;
 import SkinnedMesh;
 import <glm/glm.hpp>;
@@ -110,7 +114,8 @@ namespace {
 		return instances;
 	}
 
-	void draw(SkinnedMesh& mesh, const std::vector<SkeletalModelInstance>& instances) {
+	/// The geosets only: draw() adds the particles, which also empties their queue.
+	void draw_geosets(SkinnedMesh& mesh, const std::vector<SkeletalModelInstance>& instances, const glm::vec3& background) {
 		glViewport(0, 0, picture_size, picture_size);
 		glEnable(GL_DEPTH_TEST);
 		glEnable(GL_CULL_FACE);
@@ -118,12 +123,16 @@ namespace {
 		glDepthMask(true);
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		glClearColor(0.18f, 0.18f, 0.18f, 1.f);
+		glClearColor(background.r, background.g, background.b, 1.f);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		for (const SkeletalModelInstance& instance : instances) {
 			map->render_manager.queue_render(mesh, instance, glm::vec3(1.f), 0);
 		}
 		map->render_manager.render(false, glm::normalize(glm::vec3(1.f, 1.f, -3.f)));
+	}
+
+	void draw(SkinnedMesh& mesh, const std::vector<SkeletalModelInstance>& instances) {
+		draw_geosets(mesh, instances, glm::vec3(0.18f));
 		map->render_manager.render_particles();
 	}
 
@@ -151,14 +160,133 @@ namespace {
 		Framebuffer(const Framebuffer&) = delete;
 		Framebuffer& operator=(const Framebuffer&) = delete;
 
-		void save(const QString& path) const {
+		/// The picture as it is now, top row first.
+		static QImage read() {
 			QImage image(picture_size, picture_size, QImage::Format_RGBX8888);
 			glReadPixels(0, 0, picture_size, picture_size, GL_RGBA, GL_UNSIGNED_BYTE, image.bits());
-			if (!image.flipped(Qt::Vertical).save(path)) {
+			return image.flipped(Qt::Vertical);
+		}
+
+		static void save(const QString& path) {
+			if (!read().save(path)) {
 				throw std::runtime_error("could not write " + path.toStdString());
 			}
 		}
 	};
+
+	/// The `skin` command: see map_instances_qa.h. Reads the model again, as SkinnedMesh drops the geometry after its upload.
+	QString run_skin(const QString& path) {
+		auto file = hierarchy.open_file(path.toStdString());
+		if (!file) {
+			throw std::runtime_error(file.error());
+		}
+		const mdx::MDX model(*file);
+		const std::size_t node_count = skeleton_node_count(model);
+		std::size_t geosets = 0;
+		std::size_t fallback = 0;
+		std::size_t bone_count = 1;
+		std::size_t influences = 0;
+		for (const mdx::Geoset& geoset : model.geosets) {
+			if (geoset.lod != 0) {
+				continue;
+			}
+			++geosets;
+			const auto packed = editor_skin::pack_for_map(geoset, node_count, path.toStdString());
+			bone_count = std::max(bone_count, packed.bone_count);
+			if (packed.problem) {
+				++fallback;
+				continue;
+			}
+			if (geoset.skin.empty()) {
+				// Before the cap of 8: the matrix group sizes of the file.
+				for (const std::uint32_t size : geoset.matrix_groups) {
+					influences = std::max<std::size_t>(influences, size);
+				}
+			} else {
+				for (const editor_skin::VertexSkin& vertex : packed.skin) {
+					influences = std::max(influences, static_cast<std::size_t>(8 - std::ranges::count(vertex.weights, 0)));
+				}
+			}
+		}
+		return QString("skin %1: %2 node slots, %3 bones (matrices uploaded per instance today), bone_count needed %4, max influences %5, "
+					   "%6 of %7 geosets fall back to node 0")
+			.arg(path)
+			.arg(node_count)
+			.arg(model.bones.size())
+			.arg(bone_count)
+			.arg(influences)
+			.arg(fallback)
+			.arg(geosets);
+	}
+
+	/// The `pick` command: see map_instances_qa.h. `picture` receives the picking colours; the drawn silhouette goes beside it.
+	QString run_pick(const QStringList& fields, const QString& picture) {
+		const auto mesh = load_mesh(fields.value(2));
+		const auto instances = place(
+			*mesh,
+			fields.value(3).toInt(),
+			fields.value(4).toInt(),
+			1,
+			0,
+			fields.size() > 5 ? fields[5].toFloat() : -90.f,
+			fields.size() > 6 ? fields[6].toFloat() : -56.f
+		);
+
+		// Magenta behind, so that dark and grey parts of the model count as drawn.
+		draw_geosets(*mesh, instances, glm::vec3(1.f, 0.f, 1.f));
+		const QImage drawn = Framebuffer::read();
+		if (!drawn.save(picture.chopped(4) + "-drawn.png")) {
+			throw std::runtime_error("could not write a picture");
+		}
+		map->render_manager.render_particles();
+
+		// As RenderManager's pick_*_id_under_mouse draw: the same shader (cached by the resource manager), no blending.
+		const auto shader = resource_manager
+								.load<Shader>(
+									{ "data/shaders/skinned_mesh_instance_color_coded.vert",
+									  "data/shaders/skinned_mesh_instance_color_coded.frag" }
+								)
+								.value();
+		glDepthMask(true);
+		glDisable(GL_BLEND);
+		glEnable(GL_DEPTH_TEST);
+		glClearColor(0.f, 0.f, 0.f, 1.f);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		shader->use();
+		// Id 0xFFFFFF draws white.
+		mesh->render_color_coded(instances.front(), 0xFFFFFF);
+		const QImage picked = Framebuffer::read();
+		glDepthMask(true);
+		glEnable(GL_BLEND);
+		if (!picked.save(picture)) {
+			throw std::runtime_error("could not write a picture");
+		}
+
+		int drawn_pixels = 0;
+		int picked_pixels = 0;
+		int both = 0;
+		for (int y = 0; y < picture_size; ++y) {
+			for (int x = 0; x < picture_size; ++x) {
+				const bool a = (drawn.pixel(x, y) & 0xFFFFFF) != 0xFF00FF;
+				const bool b = (picked.pixel(x, y) & 0xFFFFFF) != 0;
+				drawn_pixels += a;
+				picked_pixels += b;
+				both += a && b;
+			}
+		}
+		const int either = drawn_pixels + picked_pixels - both;
+		const double overlap = either == 0 ? 0.0 : 100.0 * both / either;
+		const QString result = QString("pick %1 of %2: %3 drawn pixels, %4 picked pixels, %5 in both, overlap %6 percent")
+								   .arg(fields.value(1), fields.value(2))
+								   .arg(drawn_pixels)
+								   .arg(picked_pixels)
+								   .arg(both)
+								   .arg(overlap, 0, 'f', 2);
+		if (!(overlap > 95.0)) {
+			throw std::runtime_error(result.toStdString());
+		}
+		return result;
+	}
 
 	/// Draws the map viewport again and again for `ms`: an offscreen viewport has no repaint loop of its own.
 	void pump(GLWidget& viewport, const int ms) {
@@ -454,9 +582,17 @@ namespace {
 			return result;
 		}
 
+		if (command == "skin") {
+			return run_skin(fields.value(1));
+		}
+
 		viewport.makeCurrent();
 		const Framebuffer framebuffer;
 		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.fbo);
+
+		if (command == "pick") {
+			return run_pick(fields, picture(1));
+		}
 
 		if (command == "shot") {
 			const auto mesh = load_mesh(fields.value(2));

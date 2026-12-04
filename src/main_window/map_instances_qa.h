@@ -9,6 +9,11 @@ class QWidget;
 /// saved, and only `particles` adds to the open map (in memory, removed again). One command per spec line, fields split by ';' ('#' starts a comment); pictures go beside the log:
 ///   shot;<name.png>;<model .mdx>;<sequence index>;<ms>[;<count>;<ms step>;<yaw deg>;<pitch deg>]  instance i is posed at ms + i * step
 ///   bench;<model .mdx>;<count>;<frames>        median CPU time of queue_render + render, and with glFinish
+///   skin;<model .mdx>                          reads the model and logs node slots, bones, the bone_count its skinning needs
+///     (editor_skin::pack_for_map), the most influences of a vertex and the LOD 0 geosets that would fall back to node 0
+///   pick;<name.png>;<model .mdx>;<sequence index>;<ms>[;<yaw deg>;<pitch deg>]   draws one instance's geosets on magenta
+///     (<name>-drawn.png) and with the picking shader (<name>.png), and logs the covered pixels of both. Fails unless the pixels in
+///     both are above 95 percent of the pixels in either (meant for an opaque model: picking ignores textures and blending)
 ///   viewport;<name.png>;<frames>               median time of a grabFramebuffer() of the map viewport
 ///   cycles;<model .mdx>;<n>                    n times: load the mesh, draw it, destroy it; private memory is logged
 ///   facing;<model .mdx>;<sequence index>;<ms>;<yaw deg>;<pitch deg>   poses one instance, placed as an object turned by 37 degrees,

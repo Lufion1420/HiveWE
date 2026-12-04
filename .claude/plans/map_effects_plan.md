@@ -4,7 +4,7 @@ Read-only plan, 2026-12-04, from HEAD 7a4d3211. Nothing was built or run. One UI
 
 ## Status (2026-12-04)
 
-Asana 1220963821845299. Approved by the user 2026-12-04. Step 1 (billboards on the map) done 2026-12-04; steps 2 to 5 not started.
+Asana 1220963821845299. Approved by the user 2026-12-04. Steps 1 (billboards) and 2 (skinning checks and baseline) done 2026-12-04; next is step 3; steps 4 and 5 not started.
 
 User decisions 2026-12-04:
 1. Accept about 64 MB more GPU memory for the map skin buffer.
@@ -33,11 +33,17 @@ Current (map) versus Model Editor (`src/resources/editor_skin.ixx`):
 5. Picking shader `skinned_mesh_instance_color_coded.vert`: `int(x & 0xFF000000) >> 24` sign-extends for indices of 128 and up (from reading, not run).
 
 Change:
-- `SkinnedMesh` packs with `editor_skin::pack` (24-byte `VertexSkin`: 8 u16 indices, 8 u8 weights). Add a GL-free helper in `EditorSkin` returning the packed skin plus "highest node used + 1", and a fallback (whole geoset to node 0, one log line) when `geoset_problem` reports something, so a model that draws today does not become an invalid-model box.
-- Per mesh `bone_count` = highest node used + 1 (at least 1), not all node slots: ordinary models upload no more than today. Use it at the four places in item 3.
+- `SkinnedMesh` packs with `editor_skin::pack_for_map` (`src/resources/editor_skin.ixx`, from step 2, not yet used by the renderer). It returns the 24-byte skin, `bone_count`, `average` (for `skin_average`) and the fallback reason, and logs the fallback line itself.
+- Per mesh `bone_count` = the highest over its geosets, not all node slots: ordinary models upload no more than today. Use it at the four places in item 3.
 - `skinned_mesh_globals.ixx:72-73` weight buffer stride 8 -> 24 bytes (4M vertices: 32 MB -> 96 MB, immutable storage). `skinned_mesh.ixx:308-313` offsets.
 - `DrawInfo` gets `skin_average` (SD average sum/total, HD sum/255): `skinned_mesh_globals.ixx:30-41`, `DrawEntry`, `render_manager.ixx:592-601, 714-725`, and the struct in `skinned_mesh_sd.vert` and `skinned_mesh_hd.vert`. Port `skin_matrix()` from `editable_mesh_sd.vert:62-76`.
 - Picking shader: same layout and loop; `skin_average` as a uniform set per geoset in `render_color_coded`.
+- Draw and picking shaders both keep the `weight > 0` guard: HD keeps the indices of zero-weight influences, which `bone_count` does not cover.
+- Fix and test two existing map renderer crashes on damaged models: an empty matrix group (0xC0000094, divide by zero) and a group size of 0xFFFFFFFF (0xC0000005).
+- `pack_for_map` returns `bone_count` 1 when `node_count` is 0: state that precondition or guard the upload.
+- Add a test where a helper-skinned vertex gives `bone_count > bones.size()`.
+- `skin;` with an empty or missing path logs PASS with 0 nodes: make it FAIL.
+- Remove the now unused `RenderNode::billboarded*` fields.
 - Remove `matrix_groups_as_skin_weights`, `skin_as_u8_weights`, `skin_fits_u8` if no user remains (grep first, including tests); update `mdx.ixx:381-383` comment.
 
 Risk:
@@ -47,11 +53,26 @@ Risk:
 - A `DrawInfo` layout mismatch between C++ and GLSL breaks everything: check stride in all three places.
 - `.ixx` struct layout change: build with `--clean-first` and smoke-run (build policy, stale incremental link).
 
-Proof:
-- Unit (GL-free): helper keeps indices above 255, 8 influences, non-bone nodes counted in bone_count; empty group / no vertex groups / out-of-range index fall back without throwing; ordinary model gives bone_count <= bones.size().
-- Sweep: with `HIVEWE_BROWSER_MODEL_DIR` / `HIVEWE_STORM_VFX_DIR`, count geosets that would take the fallback and models whose bone_count exceeds `bones.size()` (print counts; this also measures how common item 3 is, unknown today).
-- Hook: `skin;<model>` logs node slots, bones, uploaded bone_count, max influences, fallback geosets. `pick;<model>;<seq>;<ms>` renders `render_color_coded` into the hook framebuffer and compares covered pixels with the `shot` silhouette (PASS above e.g. 95 percent overlap on an opaque model).
-- `shot;` with count 1 and count 4 of a large-skeleton or helper-skinned model (Storm VFX, copied into the sandbox `data\overrides`), old exe vs new; stock skeletal models (footman, an HD unit if present) old vs new near-identical (differing-pixel count).
+Step 2 results (2026-12-04):
+
+Sweep:
+
+| Set | Read | LOD0 geosets | Fallback | bone_count > bones.size() | Index 128+ | Index 256+ | >4 influences |
+|---|---|---|---|---|---|---|---|
+| Stock SD | 2868 | 8320 | 0 | 0 | 20 | 4 | 137 |
+| Stock HD sample | 83 | 672 | 0 | 0 | 40 | 0 | 0 |
+| Storm VFX | 211 | 10452 | 0 | 0 | 45 | 20 | 4 |
+
+No sampled model reads past the uploaded bones (item 3); the real defect is SD index truncation above 255 (item 1). Step 3 still stands; the user was told.
+
+Baseline, from the unchanged renderer:
+- `pick` PASS: footman 99.49, HD Arthas 100, HD Antonidas 99.84 percent. Storm models with transparent quads FAIL by design (29-66 percent): judge those by old/new `shot`.
+- `bench`, median of 3, cpu / glFinish ms: footman x1000 0.90 / 1.20, x4000 3.88 / 4.87; HD Arthas x1000 5.19 / 8.49; M10 x200 12.48 / 12.65; A12 x200 35.29 / 37.54. `viewport` 1.95 ms. Spread is up to 35 percent: alternate old and new runs.
+- The baseline exe and pictures are in a session scratchpad that may vanish. The baseline is the step 2 commit's build: before step 3's first build, copy it from `build/Agent` (or rebuild that commit).
+
+Proof for step 3 (hook commands: `src/main_window/map_instances_qa.h`):
+- `skin` and `pick` on the models above; the two damaged-model cases draw without crashing.
+- `shot` with count 1 and count 4 of a large-skeleton Storm VFX model (index 256+, copied into the sandbox `data\overrides`), old exe vs new; stock skeletal models (footman, an HD unit) old vs new near-identical (differing-pixel count).
 
 ### C. Map view warning for broken skin data (user decision 2026-12-04)
 
@@ -71,19 +92,15 @@ Estimates are cpp-dev totals (reading, edits, clean build, ctest, hook runs), al
 | Step | Content | Estimate |
 |---|---|---|
 | 1 | Billboards on the map (done 2026-12-04) | 220k |
-| 2 | Skinning proof first: `skin` and `pick` commands, GL-free helper + tests + sweep counts, baseline pictures/bench from the unchanged renderer (keep a copy of the exe) | 220k |
-| 3 | Switch the map to the new skin layout, shaders, bone_count, picking; compare against step 2 baseline; remove the now unused `RenderNode::billboarded*` fields (layout change, `--clean-first`) | 280k |
-
+| 2 | Skinning checks and baseline (done 2026-12-04) | 220k |
+| 3 | Switch the map to the new skin layout, shaders, bone_count, picking; compare against step 2 baseline; the section B extras (layout changes, `--clean-first`) | 280k |
 | 4 | Warning (section C): Qt prototype and screenshot, stop for gate 2 | not estimated |
 | 5 | Warning wiring: detection before the clamp, tests | not estimated |
 
-Steps 1 to 3 total about 720k, plus QA/review about 400k. Each step is one commit. If step 2 sweep shows no affected models, step 3 still stands (Storm VFX large skeletons are the stated reason), but tell the user.
-
-### Brief 2 (cpp-dev): skinning checks and baseline
-Section B "Proof" and the helper. No renderer behaviour change. `pick`/`shot` must record the current results (expected to FAIL or look wrong for affected models: record, do not fix). Report sweep counts and baseline numbers; save the old exe copy in the scratchpad.
+Steps 1 to 3 total about 720k, plus QA/review about 400k. Each step is one commit.
 
 ### Brief 3 (cpp-dev, consider opus only if a first attempt fails): map skin layout
-Section B "Change". Clean-first build plus smoke run. Done when: ctest green, `skin`/`pick`/`shot` PASS, stock models near-identical to baseline, `bench` within about 10 percent (report if not), no GL errors. Reviewer: check C++/GLSL struct stride and every `bones.size()` use.
+Read `.claude/rules/hivewe-rendering.md`, `hivewe-core.md`, `hivewe-cpp-modules.md`, `hivewe-build-policy.md`; section B; ui-capture README "Offscreen QA runs". Offscreen, no input, no sound; build lock; Agent preset only; build and ctest on separate lines. Section B "Change" and "Proof for step 3". Clean-first build plus smoke run. Done when: ctest green, `skin`/`pick`/`shot` as in "Proof for step 3", stock models near-identical to baseline, `bench` within about 10 percent (report if not), no GL errors. Reviewer: check C++/GLSL struct stride and every `bones.size()` use.
 
 Steps 4 and 5 have no briefs yet.
 
