@@ -4,7 +4,7 @@ Asana 1220968666340981 (HiveWE side of WarMash Protection 4, parent 122096877939
 
 ## Status (2026-12-04)
 
-Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. The other implementation steps are not started. Asana 1220968666340981.
+Planning done. The user approved the mockups in `designs/proposals/protected-build/` (gate 1) and the Qt prototype of the build window (step 5, gate 2) on 2026-12-03. The prototype is reviewed and QA-passed. Step 1 (detection and refusal on open) shipped 2026-12-03 in commit 478433f1, and step 2 (client logic module) the same day in commit ff7c21bb. Step 3 (process runner) shipped 2026-12-04 in commit 1d7bb9ca. Step 6 (build flow) shipped 2026-12-04 (6634a2d3 logic, 4a4e2327 dialog wiring); the window has no menu entry until step 7. Steps 7 to 10 are not started. Asana 1220968666340981.
 
 User decisions 2026-12-03 ("ok to all"):
 - D1: maps in a VS Code project are refused for now.
@@ -258,7 +258,7 @@ Brief: section 4 of this file. Frames B1 to B16, K1, K2, O1, O2, R1 to R4, S1, F
 ### Step 5 (Sonnet): Qt prototype of the build dialog
 Brief: the real `WarMashBuildDialog` (Qt Designer `.ui` or code, as `test_launch_dialogs.cpp` does) with no logic behind Build, opened by a `--qa-...` capture hook in states B1, B4, B8, B10 under Flat Dark and Flat Light; screenshot with `.claude/tools/ui-capture/`. Stop for gate 2.
 
-### Step 6 (Sonnet, Opus review): build flow
+### Step 6 (Sonnet, Opus review): build flow (shipped 2026-12-04, 6634a2d3, 4a4e2327)
 Brief: wire the approved dialog: precondition checks (2), save via `run_sync_save_and_restore(temp, ProtectionOptions{})` in a `QTemporaryDir` on the UI thread (refuse on `script_compile_failed`), build the staging folder (D2 filter; copy, not move), start `pack` through step 3, progress, cancel, result frames B10 to B15; on success optional `inspect --json` of the output for the "Signed by" line; temp folders removed in every path (RAII). The map's unsaved state must not change (`has_unsaved_work()` before == after).
 Acceptance:
 1. Hook with the stub packer: happy path; each failure exit/code maps to its frame; cancel; `target_not_replaced` text; `temp_file_left` path shown.
@@ -267,22 +267,11 @@ Acceptance:
 4. Startup test map, New Map without folder, project map (per D1) refused before any save.
 5. A modal box from `Map::save` (Lua syntax) still leaves the build refused cleanly.
 
-Notes from step 3:
-- The `context` of `on_thread_of` must outlive the Run and destroy it on its own thread. `on_thread_of` has no test or caller yet.
-- Open minor, fix in this step: in `remove_temp_files`, a file already gone spins the full 2 s and is listed in `temp_files_left`. Count a file that no longer exists as removed and retry only sharing or access errors.
+Notes still open:
+- `on_thread_of` (step 3) has no test or caller; its `context` must outlive the Run and destroy it on its own thread.
 - Not verified: the real packer's JVM process model, and a real app quit during a run (no test).
 - The lock around the game launch in `play_test` is verified by reading only.
-
-Notes from step 2:
 - UNC output, backup and key paths are allowed: keep their disk checks off the UI thread.
-- `check_build_paths` does not check that the key or project file exists.
-- `plan_staging` only filters a listing: run it on the original map folder to catch blocking files.
-
-Carry-over from the review of the prototype (`WarMashBuildDialog`, 2026-12-03), to fix in the real implementation:
-- Long unbroken paths clip the form (its horizontal scrollbar is off): elide them and show the full path in a tooltip.
-- Esc and the title-bar close must not leave a pack running behind a hidden window: override `reject`.
-- There is no `WA_DeleteOnClose` or clear-on-close yet, so typed passwords would survive in a hidden instance (against 1.5).
-- Do not enforce the 1024-byte password limit with `setMaxLength`; validate it (1.5).
 
 ### Step 7 (Sonnet): setting, version check, project id, keygen
 Brief: Settings > Testing row; auto-detect (1.2); version check on a worker thread with a 10 s timeout (kill after); "Create Project Id" runs `project-init` and re-reads the file; "New Key..." dialog runs `keygen` (never killed by HiveWE; on failure checks whether a file now exists and says so); key path remembered; `fingerprint` shown.
@@ -291,6 +280,15 @@ Acceptance:
 2. `project-init` refuses an existing file (exit 4 `output_exists`): HiveWE then just reads it.
 3. Keygen: name over 64 bytes / control or bidi characters refused before start; password mismatch caught in HiveWE.
 4. No password ever stored: QSettings keys listed after the hook contain only paths.
+
+Added to step 7 after step 6 (2026-12-04):
+1. The menu entry (section 3; no step had it, orchestrator call).
+2. Open the window with `window_handler.create_or_raise` and `WA_DeleteOnClose`, so `close_all` drops it on a map change.
+3. After a refusal that is not about the map, call `check_now()` again, else Build stays disabled until the window is reopened (`Flow::finished`).
+4. Before the menu entry ships: an in-process hook for the developer key, output and backup Browse pickers.
+5. Check that the parentless editors (Trigger, Object Editor), which a WindowModal dialog does not block, cannot start a save or map load during a build.
+6. Not shown yet: the mockups' green "ok" lines (packer version, project id, key fingerprint) and the newer-interface frame B3b. wmprotect Browse, New Key and Create Project Id are inert.
+7. Missing tests: the "first outcome stands" guard and `temp_unchecked`. The QA hook's Lua-syntax check may pass for the wrong reason on a non-UTF-8 code page (`qputenv` `TMP` with an emoji path; check the details for "syntax").
 
 ### Step 8 (Sonnet): restore
 Brief: File > Restore Source Backup; refusal box O2 "Restore..." button; `inspect --json` to confirm kind `source` before asking for a password (if the packer is not set, say so); confirmation; target folder empty or new (check before start; packer checks again); run `restore`; offer to open the folder (normal `load_map` path, through `confirm_map_replacement`).

@@ -1,30 +1,32 @@
 # Session handoff
 
-Written 2026-12-04 (session 58 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
-- Models: main session Sonnet 5.5 as orchestrator; cpp-dev and reviewer on Opus; qa-verifier, release-manager, docs-keeper on Sonnet.
-- Spawn count this session: 5 (plus resumes). Main context at the last measurement: 124k tokens (the script's session id is the transcript folder id, not the scratchpad parent).
+Written 2026-12-04 (session 59 of the project). Overwritten at each handoff. Format: `.claude/rules/harness-guardrails.md` "Session handoff".
+- Models: main session Sonnet 5.5 as orchestrator; cpp-dev on Sonnet; reviewer on Opus; qa-verifier and docs-keeper on Sonnet.
+- Spawn count this session: 8 (plus resumes). Main context at the last measurement: 132k tokens (the script's session id is the transcript folder id).
 
 ## Checks waiting on the user
-None. (The protected-file refusal warning passed, user 2026-12-04.)
+None.
 
-Passed: unit selection in the deployed build (user, 2026-12-03). Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
+Passed: protected-file refusal warning (user, 2026-12-04); unit selection in the deployed build (user, 2026-12-03). Deferred by the user: the `SetUnitAnimationByIndex` in-game index check (do not relist). Every Warcraft III load check waits until WarMash testing is done.
 
 ## State
-- Protected build 1220968666340981: steps 1 (478433f1), 2 (ff7c21bb) and 3 (1d7bb9ca, process runner, not wired into the UI) shipped and deployed; mockups (step 4) and Qt prototype (step 5) were approved earlier. Review APPROVE, QA PASS, ctest 996/996. Real packer never run. Step 6 notes are in the plan.
-- CI: check the run for 1d7bb9ca (the later docs push uses [skip ci]).
+- Protected build 1220968666340981: steps 1 to 6 shipped, pushed and deployed (4a4e2327). The build window works with the stub packer but has no menu entry, so the user sees nothing yet; the real packer was never run. QA PASS and review APPROVE for both step 6 parts, ctest 1014/1014 (cpp-dev's run).
+- CI failed on 1d7bb9ca and 6634a2d3 (password pipe test hung on the runner, test design, cpp-dev's diagnosis partly inferred). Test-only fix 0b5ae285 pushed, ctest 1014/1014 locally; check its CI run first. CI was not checked at the step 3 handoff: check the result of the code push before closing a session.
 - Invisible effect doodads 1221153570007035: cause found, no fix; plan in the ticket comment.
 - `QDesktopServices::openUrl` in `src/model_editor` takes no process-start lock; whether it inherits handles needs verification.
 - Older open items (ticket 1221126841967568 rest, VFX Sandbox stash "vfx-sandbox gate-2 prototype" (do not drop), `designs/current/` baseline run, NCOW uncommitted `SasukeHebi.lua` fix in the user's repos, untracked png files and stray `512684032` staying uncommitted): see this file at 55eabdbe.
 
 ## Next step
 Proposal for the next session plan; start nothing without the user's OK.
-1. Protected build 1220968666340981, plan step 6 (build flow; Sonnet, Opus review). Large: consider splitting logic and dialog wiring. Give agents the plan path.
-2. Optional: draw particle emitters on the map view, 1221153570007035 (about 320k tokens; offered, not approved). Not in parallel with 1220963821845299.
+1. Particle emitters on the map view, 1221153570007035: approved by the user on 2026-12-04 in session 59 but not started (spawn budget), so propose it again. About 320k tokens. Not in parallel with 1220963821845299.
+2. Protected build 1220968666340981, plan step 7 (`.claude/plans/protected_build_plan.md`).
 
 ## Backlog only, not next steps
 Asana "Backlog" (includes 1220988768248125) and "Harness and quality follow-ups" columns. `designs/README.md` still names the old headless Chrome path (see `agents/designer.md`).
 
 ## Decisions
+User (2026-12-04, session 59): approved protected build steps 6a, 6b and the particle emitter ticket.
+Orchestrator (2026-12-04, user may overrule): menu entry goes in step 7; the protected build save step writes open editor text into the open map as Save does; a Yes on "create missing start locations" adds them to the open map; the staged `war3map.imp` drops names of files not packed.
 User (2026-12-04, session 58): approved protected build step 3 only; refusal warning check passed.
 Orchestrator (2026-12-04, user may overrule): the minor "already-gone temp file waits 2 s" is filed under step 6, not fixed.
 User (2026-12-03, session 57): approved protected build steps 1 and 2 only.
@@ -79,8 +81,7 @@ Orchestrator (2026-11-25): backups cover the files Save can change and never blo
 Orchestrator (2026-11-24): an unreadable trigger or script file refuses the map; new object ids are exactly 4 ASCII letters or digits; unsafe MPQ entry names are refused; `--resave` exit 5 means objects were dropped (exit 3 wins).
 
 ## Retro
-Session 58: 5 spawns, 1 step shipped, 0 review rejections, 0 QA failures, 1 fix round (an approved review's minors). Minutes: cpp-dev 23 + 14 (224k, 251k), review 3 + 0.4 (95k, 108k), QA 8 + 4. Longest: implementation. Cause of the fix round: dropped events after destroy and child-process cleanup were not in the first brief; for a new async wrapper ask up front for "nothing delivered after destroy" and "the child's child". Kept: QA build reuse (both rounds). A shell command with a stray `cat >` waited on stdin for 120 s: write scripts with the Write tool.
-Previous session 57: 9 spawns, 2 steps, 0 rejections.
+Session 59: 7 spawns, 2 steps shipped, 0 review rejections, 0 QA failures, 0 defects after approval, 1 fix round (hidden-folder names in `war3map.imp`, found by cpp-dev's own concern). Minutes: cpp-dev 15+9 and 29 (259k, 337k), review 3 and 3, QA 3 and 11. Longest: 6b cpp-dev (above the 300k split limit; split dialog wiring from hook coverage next time). One process slip: a ctest moved to background overlapped a hook run (now in `cpp-dev.md`). Kept: QA build reuse both rounds, review and QA in parallel.
 
 ## Scratch
-Session 58: nothing needed. Older scratch paths: this file at 55eabdbe.
+Session 59: nothing needed. Older scratch paths: this file at 55eabdbe.

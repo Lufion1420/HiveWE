@@ -30,6 +30,11 @@ HiveWE is a C++23 Warcraft III World Editor replacement (`.ixx` modules + Qt `.c
 - Editor windows must not write widget content back or normalise data unless the user edited it, or maps show as unsaved.
 - A dialog that must normalise map data on open does it through `Map::apply_as_unchanged`, never `remember_saved_state` (that also clears pending edits and resets the kept-script warning baseline).
 
+## Saving into a temporary folder
+
+- `Map::save` rewrites `info.players[].starting_position` from the start location units. A temporary-folder save must put `map->info.players` back itself: `run_sync_save_and_restore` does not. Known gap, not fixed: Map Protector's save step does not restore it either.
+- `Imports::save` lists every file of the saved folder in `war3map.imp`, hidden root folders included: a caller that packs only part of the folder must filter that list too.
+
 ## Starting external programs
 
 - Every start of an external program must hold `test_launch::process_start_mutex()`. A handle list (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) does not stop another thread's `CreateProcess` call from inheriting an inheritable pipe handle.

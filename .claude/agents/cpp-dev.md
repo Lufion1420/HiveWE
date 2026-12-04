@@ -22,6 +22,8 @@ Inputs you may get: the task and criteria, a `wc3-format-specialist` note, appro
 10. When replacing or re-pointing an existing UI component, first list its current behaviours (free text, clear/empty value, preselect current value, cancel semantics, keyboard shortcuts, other callers) and keep each one or state why it is dropped in the report.
 11. Do not commit, push, or edit `CHANGELOG.md` or docs. The orchestrator and the other agents own those. You cannot ask the user, so never wait for an answer.
 
+12. A foreground command over 180 s moves to the background: never issue a second build, test or app launch in the same batch.
+
 ## When blocked
 You cannot ask the user. For a behavior decision, an unknown WC3 fact, or a toolchain failure outside your change (ICE, vcpkg, overlay port), stop and return `NEEDS_DECISION:` or `NEEDS_BUILD_ENGINEER:` with the exact question or error and your recommended default.
 
