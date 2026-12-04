@@ -41,6 +41,31 @@ export class SkinnedMesh: public Resource {
 	bool has_mesh; // ToDo remove when added support for meshless
 	bool has_transparent_layers = false;
 
+  private:
+	/// An effect-only model's bounds radii as loaded, per sequence and for the whole model: its `mdx` bounds are grown to hold the
+	/// particles (for culling), which would make selection circles several tiles wide.
+	std::vector<float> effect_sequence_radii;
+	float effect_model_radius = 0.f;
+
+	/// An effect-only model without a radius of its own still gets a visible circle: 0.75 tiles.
+	static float effect_radius_or_default(const float radius) {
+		return radius > 0.f ? radius : 96.f;
+	}
+
+  public:
+	/// The radius, in model units, that sizes the selection circle of an object playing sequence `sequence`.
+	[[nodiscard]]
+	float selection_radius(const size_t sequence) const {
+		return sequence < effect_sequence_radii.size() ? effect_radius_or_default(effect_sequence_radii[sequence])
+													   : mdx->sequences[sequence].extent.bounds_radius;
+	}
+
+	/// selection_radius for the whole model.
+	[[nodiscard]]
+	float model_selection_radius() const {
+		return effect_sequence_radii.empty() ? mdx->extent.bounds_radius : effect_radius_or_default(effect_model_radius);
+	}
+
 	uint32_t instance_vertex_count = 0;
 
 	// Offsets into the global SkinnedMeshGlobals buffers.
@@ -156,6 +181,22 @@ export class SkinnedMesh: public Resource {
 
 		has_mesh = mdx->geosets.size();
 		if (!has_mesh) {
+			// An effect-only model: its particles still need textures, and culling needs bounds that hold them (an authored extent may
+			// not). Without emitters there is nothing to draw.
+			if (!mdx->emitters2.empty()) {
+				effect_model_radius = mdx->extent.bounds_radius;
+				for (const auto& sequence : mdx->sequences) {
+					effect_sequence_radii.push_back(sequence.extent.bounds_radius);
+				}
+				mdx->calculate_extents();
+				try {
+					load_textures(replaceable_id_override);
+				} catch (const std::exception& e) {
+					// Such a model loaded before its textures were read, so it must not turn into the invalid-model box now.
+					std::println("Error loading the particle textures of {}: {}", path.string(), e.what());
+					textures.clear();
+				}
+			}
 			return;
 		}
 
@@ -324,66 +365,7 @@ export class SkinnedMesh: public Resource {
 			}
 		}
 
-		for (size_t i = 0; i < mdx->textures.size(); i++) {
-			const mdx::Texture& texture = mdx->textures[i];
-
-			if (texture.replaceable_id != 0) {
-				// Figure out if this is an HD texture
-				// Unfortunately replaceable ID textures don't have any additional information on whether they are diffuse/normal/orm
-				// So we take a guess using the index
-				std::string suffix("");
-				bool found = false;
-				for (const auto& material : mdx->materials) {
-					for (const auto& layer : material.layers) {
-						for (size_t j = 0; j < layer.textures.size(); j++) {
-							if (layer.textures[j].id != i) {
-								continue;
-							}
-
-							found = true;
-
-							if (layer.hd) {
-								switch (j) {
-									case 0:
-										suffix = "_diffuse";
-										break;
-									case 1:
-										suffix = "_normal";
-										break;
-									case 2:
-										suffix = "_orm";
-										break;
-									case 3:
-										suffix = "_emissive";
-										break;
-								}
-							}
-							break;
-						}
-						if (found) {
-							break;
-						}
-					}
-					if (found) {
-						break;
-					}
-				}
-
-				if (replaceable_id_override && texture.replaceable_id == replaceable_id_override->first) {
-					textures.push_back(
-						resource_manager.load<GPUTexture>(replaceable_id_override->second + suffix, std::to_string(texture.flags), static_cast<int>(texture.flags)).value()
-					);
-				} else {
-					textures.push_back(resource_manager.load<GPUTexture>(
-						mdx::replaceable_id_to_texture.at(texture.replaceable_id) + suffix,
-						std::to_string(texture.flags),
-						static_cast<int>(texture.flags)
-					).value());
-				}
-			} else {
-				textures.push_back(resource_manager.load<GPUTexture>(texture.file_name, std::to_string(texture.flags), static_cast<int>(texture.flags)).value());
-			}
-		}
+		load_textures(replaceable_id_override);
 
 		// Bindless texture handles into the global texture_handles SSBO.
 		std::vector<GLuint64> handles;
@@ -551,6 +533,70 @@ export class SkinnedMesh: public Resource {
 			i.skin.shrink_to_fit();
 			i.uv_sets.clear();
 			i.uv_sets.shrink_to_fit();
+		}
+	}
+
+	/// Fills `textures`, one per model texture and in the same order.
+	void load_textures(const std::optional<std::pair<int, std::string>>& replaceable_id_override) {
+		for (size_t i = 0; i < mdx->textures.size(); i++) {
+			const mdx::Texture& texture = mdx->textures[i];
+
+			if (texture.replaceable_id != 0) {
+				// Figure out if this is an HD texture
+				// Unfortunately replaceable ID textures don't have any additional information on whether they are diffuse/normal/orm
+				// So we take a guess using the index
+				std::string suffix("");
+				bool found = false;
+				for (const auto& material : mdx->materials) {
+					for (const auto& layer : material.layers) {
+						for (size_t j = 0; j < layer.textures.size(); j++) {
+							if (layer.textures[j].id != i) {
+								continue;
+							}
+
+							found = true;
+
+							if (layer.hd) {
+								switch (j) {
+									case 0:
+										suffix = "_diffuse";
+										break;
+									case 1:
+										suffix = "_normal";
+										break;
+									case 2:
+										suffix = "_orm";
+										break;
+									case 3:
+										suffix = "_emissive";
+										break;
+								}
+							}
+							break;
+						}
+						if (found) {
+							break;
+						}
+					}
+					if (found) {
+						break;
+					}
+				}
+
+				if (replaceable_id_override && texture.replaceable_id == replaceable_id_override->first) {
+					textures.push_back(
+						resource_manager.load<GPUTexture>(replaceable_id_override->second + suffix, std::to_string(texture.flags), static_cast<int>(texture.flags)).value()
+					);
+				} else {
+					textures.push_back(resource_manager.load<GPUTexture>(
+						mdx::replaceable_id_to_texture.at(texture.replaceable_id) + suffix,
+						std::to_string(texture.flags),
+						static_cast<int>(texture.flags)
+					).value());
+				}
+			} else {
+				textures.push_back(resource_manager.load<GPUTexture>(texture.file_name, std::to_string(texture.flags), static_cast<int>(texture.flags)).value());
+			}
 		}
 	}
 

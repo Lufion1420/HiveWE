@@ -103,6 +103,9 @@ class DoodadBrush: public Brush {
 
 	void set_doodad(const std::string& id);
 
+	/// For the --qa-map-instances hook: previews `mesh` instead of the model of the doodad chosen with set_doodad.
+	void qa_set_preview_mesh(std::shared_ptr<SkinnedMesh> mesh);
+
 	void start_action(Action new_action);
 	void end_action();
 

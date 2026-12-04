@@ -124,7 +124,7 @@ export class ParticleEmitter2Renderer {
 
 			scratch.clear();
 			build_emitter_vertices(
-				e, pool, emitter_world_matrix, camera_right, camera_up, camera_forward, skeleton.particle_scale, skeleton.particle_tint
+				e, pool, emitter_world_matrix, camera_right, camera_up, camera_forward, skeleton.particle_draw_scale(), skeleton.particle_tint
 			);
 			if (scratch.empty()) {
 				continue;

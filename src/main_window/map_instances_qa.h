@@ -5,11 +5,17 @@
 class QWidget;
 
 /// --qa-map-instances <spec file> --qa-script-out <log> (needs --qa-offscreen): draws placed instances of models with the map's
-/// renderer (RenderManager and SkinnedMesh) into a framebuffer of its own in the viewport's GL context. Nothing is added to the map
-/// and nothing is saved. One command per spec line, fields split by ';' ('#' starts a comment); pictures go beside the log:
+/// renderer (RenderManager and SkinnedMesh), into a framebuffer of its own in the viewport's GL context except where noted. Nothing is
+/// saved, and only `particles` adds to the open map (in memory, removed again). One command per spec line, fields split by ';' ('#' starts a comment); pictures go beside the log:
 ///   shot;<name.png>;<model .mdx>;<sequence index>;<ms>[;<count>;<ms step>;<yaw deg>;<pitch deg>]  instance i is posed at ms + i * step
 ///   bench;<model .mdx>;<count>;<frames>        median CPU time of queue_render + render, and with glFinish
 ///   viewport;<name.png>;<frames>               median time of a grabFramebuffer() of the map viewport
 ///   cycles;<model .mdx>;<n>                    n times: load the mesh, draw it, destroy it; private memory is logged
-/// Ends the program: exit code 0 when every line ran without a load or GL error, 1 otherwise.
+///   particles;<name>;<count>;<ms1>;<ms2>;[<kind>=]<model .mdx>[;...]   puts each model on the open map, side by side, and captures the
+///     map view before and ms1 and ms2 after (<name>-before.png, -t1.png, -t2.png). Kinds: destructible (default; `count` placed
+///     LTlt records with the model), unit (`count` placed units), selected (`count` selected doodads with their selection circle),
+///     unitbrush and doodadbrush (the brush preview; at most one of the two per line, and not with selected). Fails unless placed
+///     particles live (not asked of a line with a brush) and the picture changes both times by more than twice what it changes without
+///     the objects; also logs the median frame time with and without the placed objects
+/// Ends the program: exit code 0 when every line ran without a failure or GL error, 1 otherwise.
 void run_map_instances_qa(QWidget& window, const QString& spec_file, const QString& log_file);

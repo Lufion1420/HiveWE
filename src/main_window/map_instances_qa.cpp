@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QImage>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QWidget>
 
@@ -18,9 +19,13 @@
 
 #include "glwidget.h"
 #include "map_instances_qa.h"
+#include "map_instances_qa_brush.h"
 
 import std;
 import Camera;
+import Doodad;
+import Doodads;
+import Globals;
 import MapGlobal;
 import MDX;
 import ResourceManager;
@@ -118,6 +123,7 @@ namespace {
 			map->render_manager.queue_render(mesh, instance, glm::vec3(1.f), 0);
 		}
 		map->render_manager.render(false, glm::normalize(glm::vec3(1.f, 1.f, -3.f)));
+		map->render_manager.render_particles();
 	}
 
 	struct Framebuffer {
@@ -153,6 +159,222 @@ namespace {
 		}
 	};
 
+	/// Draws the map viewport again and again for `ms`: an offscreen viewport has no repaint loop of its own.
+	void pump(GLWidget& viewport, const int ms) {
+		QElapsedTimer timer;
+		timer.start();
+		while (timer.elapsed() < ms) {
+			viewport.grabFramebuffer();
+			QThread::msleep(15);
+		}
+	}
+
+	int differing_pixels(const QImage& a, const QImage& b) {
+		int count = 0;
+		for (int y = 0; y < std::min(a.height(), b.height()); ++y) {
+			for (int x = 0; x < std::min(a.width(), b.width()); ++x) {
+				const QRgb p = a.pixel(x, y);
+				const QRgb q = b.pixel(x, y);
+				count += std::abs(qRed(p) - qRed(q)) + std::abs(qGreen(p) - qGreen(q)) + std::abs(qBlue(p) - qBlue(q)) > 12;
+			}
+		}
+		return count;
+	}
+
+	/// A doodad (not a destructible) that adds nothing of its own to the picture: no click helper, no pathing, default scale 1.
+	std::string plain_doodad_id() {
+		for (std::size_t row = 0; row < doodads_slk.index_to_row.size(); ++row) {
+			const std::string& id = doodads_slk.index_to_row.at(row);
+			if (!doodads_slk.data<bool>("useclickhelper", id) && doodads_slk.data<std::string_view>("pathtex", id).size() <= 1
+				&& doodads_slk.data<float>("defscale", id) == 1.f) {
+				return id;
+			}
+		}
+		throw std::runtime_error("no plain doodad in the doodad table");
+	}
+
+	/// The `particles` command: see map_instances_qa.h. Objects are added to the open map in memory and removed again.
+	QString run_particles(GLWidget& viewport, const QStringList& fields, const QDir& out) {
+		const QString name = fields.value(1);
+		const int count = std::clamp(fields.value(2).toInt(), 1, 5000);
+		const int first_ms = std::clamp(fields.value(3).toInt(), 100, 20'000);
+		const int second_ms = std::clamp(fields.value(4).toInt(), first_ms + 100, 40'000);
+		const QStringList models = fields.mid(5);
+		if (name.isEmpty() || QFileInfo(name).fileName() != name || models.isEmpty()) {
+			throw std::runtime_error("particles needs a plain name and at least one model");
+		}
+
+		const QStringList known_kinds = { "destructible", "unit", "unitbrush", "doodadbrush", "selected" };
+		std::vector<QString> kinds;
+		std::vector<std::shared_ptr<SkinnedMesh>> meshes;
+		viewport.makeCurrent();
+		for (const QString& entry : models) {
+			// A drive letter holds no '=', so the first one ends the kind.
+			const qsizetype split = entry.indexOf('=');
+			const QString kind = split < 0 ? QString("destructible") : entry.left(split);
+			const QString path = entry.mid(split + 1);
+			if (!known_kinds.contains(kind)) {
+				throw std::runtime_error("unknown kind of object");
+			}
+			kinds.push_back(kind);
+			auto mesh = resource_manager.load<SkinnedMesh>(path.toStdString(), "", std::nullopt);
+			if (!mesh) {
+				throw std::runtime_error(mesh.error());
+			}
+			meshes.push_back(*mesh);
+		}
+
+		const auto capture = [&](const QString& suffix) {
+			const QImage image = viewport.grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+			if (!image.save(out.filePath(name + suffix))) {
+				throw std::runtime_error("could not write a picture");
+			}
+			return image;
+		};
+
+		const auto has = [&](const char* kind) {
+			return std::ranges::contains(kinds, QString(kind));
+		};
+		const int brushes = static_cast<int>(std::ranges::count(kinds, QString("unitbrush")) + std::ranges::count(kinds, QString("doodadbrush")));
+		if (brushes > 1 || (brushes == 1 && has("selected"))) {
+			throw std::runtime_error("the map has one brush: at most one unitbrush or doodadbrush, and not with selected");
+		}
+
+		// Water and units animate by themselves, which would count as changed pixels.
+		const bool saved_water = map->render_water;
+		const bool saved_units = map->render_units;
+		map->render_water = false;
+		map->render_units = has("unit");
+		// The map's own units and items are taken off meanwhile, for the same reason.
+		decltype(map->units.units) own_units;
+		decltype(map->units.items) own_items;
+		if (has("unit")) {
+			own_units.swap(map->units.units);
+			own_items.swap(map->units.items);
+		}
+		camera.horizontal_angle = 0.f;
+		camera.vertical_angle = glm::radians(-35.f);
+		camera.distance = 22.f;
+
+		QaMapBrush brush;
+		pump(viewport, 300);
+		const QImage before = capture("-before.png");
+		pump(viewport, 300);
+		const int still = differing_pixels(before, viewport.grabFramebuffer().convertToFormat(QImage::Format_RGB32));
+
+		const std::size_t old_size = map->doodads.doodads.size();
+		const int columns = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count)))));
+		const float spacing = std::min(4.f, 24.f / static_cast<float>(columns));
+		std::vector<std::size_t> selected;
+		QStringList radii;
+		viewport.makeCurrent();
+		for (std::size_t m = 0; m < meshes.size(); ++m) {
+			const QString& kind = kinds[m];
+			const float entry_x = camera.position.x + (static_cast<float>(m) - static_cast<float>(meshes.size() - 1) * 0.5f) * 8.f;
+			if (kind == "unitbrush" || kind == "doodadbrush") {
+				input_handler.mouse_world = glm::vec3(entry_x, camera.position.y, 0.f);
+				if (kind == "unitbrush") {
+					brush.unit_preview(models[m].mid(models[m].indexOf('=') + 1).toStdString());
+				} else {
+					brush.doodad_preview(plain_doodad_id(), models[m].mid(models[m].indexOf('=') + 1).toStdString());
+				}
+				continue;
+			}
+			for (int i = 0; i < count; ++i) {
+				const float x = entry_x + (static_cast<float>(i % columns) - static_cast<float>(columns - 1) * 0.5f) * spacing;
+				const float y = camera.position.y + (static_cast<float>(i / columns) - static_cast<float>(columns - 1) * 0.5f) * spacing;
+				if (kind == "unit") {
+					Unit& unit = map->units.add_unit("hfoo", glm::vec3(x, y, map->terrain.interpolated_height(x, y, false)));
+					unit.mesh = meshes[m];
+					unit.skeleton = SkeletalModelInstance(meshes[m]->mdx);
+					unit.update();
+					continue;
+				}
+				// LTlt is a destructible.
+				const std::string id = kind == "selected" ? plain_doodad_id() : "LTlt";
+				const float z = map->terrain.interpolated_height(x, y, false);
+				Doodad& doodad = map->doodads.add_doodad(id, 0, glm::vec3(x, y, z), map->terrain);
+				doodad.mesh = meshes[m];
+				doodad.skeleton = SkeletalModelInstance(meshes[m]->mdx);
+				doodad.update(map->terrain);
+				if (kind == "selected") {
+					selected.push_back(map->doodads.doodads.size() - 1);
+				}
+			}
+			if (kind == "selected") {
+				radii << QString("selection radius %1, bounds radius %2")
+							 .arg(meshes[m]->selection_radius(0))
+							 .arg(meshes[m]->mdx->sequences.front().extent.bounds_radius);
+			}
+		}
+		// Only now: adding doodads moves them.
+		if (!selected.empty()) {
+			brush.select(selected);
+		}
+
+		pump(viewport, first_ms);
+		const QImage first = capture("-t1.png");
+		pump(viewport, second_ms - first_ms);
+		const QImage second = capture("-t2.png");
+
+		std::size_t alive = 0;
+		for (std::size_t i = old_size; i < map->doodads.doodads.size(); ++i) {
+			for (const auto& pool : map->doodads.doodads[i].skeleton.particles.pools) {
+				alive += pool.alive_count;
+			}
+		}
+		// The particles of a brush preview are the brush's own, so only the pixels show them.
+		if (has("unit")) {
+			for (const auto& unit : map->units.units) {
+				for (const auto& pool : unit.skeleton.particles.pools) {
+					alive += pool.alive_count;
+				}
+			}
+		}
+
+		const auto frame_ms = [&]() {
+			std::vector<double> times;
+			for (int i = 0; i < 30; ++i) {
+				QElapsedTimer timer;
+				timer.start();
+				viewport.grabFramebuffer();
+				times.push_back(timer.nsecsElapsed() / 1'000'000.0);
+			}
+			return median(times);
+		};
+		const double with_models = frame_ms();
+		brush.clear();
+		map->doodads.doodads.erase(map->doodads.doodads.begin() + old_size, map->doodads.doodads.end());
+		if (has("unit")) {
+			own_units.swap(map->units.units);
+			own_items.swap(map->units.items);
+		}
+		const double without_models = frame_ms();
+		map->render_water = saved_water;
+		map->render_units = saved_units;
+
+		const int appeared = differing_pixels(before, first);
+		const int changed = differing_pixels(first, second);
+		const QString result = QString(
+								   "particles %1: %2 x %3 model(s), %4 live placed particles, pixels: unchanged scene %5, appeared %6, changed %7; "
+								   "median frame %8 ms with, %9 ms without"
+		)
+								   .arg(name)
+								   .arg(count)
+								   .arg(models.size())
+								   .arg(alive)
+								   .arg(still)
+								   .arg(appeared)
+								   .arg(changed)
+								   .arg(with_models, 0, 'f', 2)
+								   .arg(without_models, 0, 'f', 2);
+		const QString full = radii.isEmpty() ? result : result + "; " + radii.join("; ");
+		if ((alive == 0 && brushes == 0) || appeared <= 2 * still + 50 || changed <= 2 * still + 50) {
+			throw std::runtime_error(full.toStdString());
+		}
+		return full;
+	}
+
 	/// Runs one spec line and returns the text of its log line.
 	QString run_line(GLWidget& viewport, const QStringList& fields, const QDir& out) {
 		const auto number = [&](const int index, const double fallback) {
@@ -181,6 +403,10 @@ namespace {
 				throw std::runtime_error("could not write " + path.toStdString());
 			}
 			return QString("viewport %1 frames, median %2 ms").arg(times.size()).arg(median(times), 0, 'f', 3);
+		}
+
+		if (command == "particles") {
+			return run_particles(viewport, fields, out);
 		}
 
 		viewport.makeCurrent();

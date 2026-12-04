@@ -197,7 +197,7 @@ export struct Doodad {
 		}
 		rotation *= glm::angleAxis(roll, glm::vec3(1, 0, 0));
 
-		skeleton.update_location(final_position(terrain), rotation, (base_scale * scale) / 128.f);
+		skeleton.update_map_location(final_position(terrain), rotation, (base_scale * scale) / 128.f);
 	}
 
 	[[nodiscard]]
@@ -312,6 +312,6 @@ export struct SpecialDoodad {
 		const float angle = doodads_slk.data<int>("fixedrot", id) / 360.f * 2.f * glm::pi<float>();
 		const glm::quat rotation = glm::angleAxis(angle, glm::vec3(0, 0, 1));
 
-		skeleton.update_location(position, rotation, glm::vec3(1.0 / 128.f));
+		skeleton.update_map_location(position, rotation, glm::vec3(1.0 / 128.f));
 	}
 };

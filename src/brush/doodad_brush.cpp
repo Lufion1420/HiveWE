@@ -557,9 +557,9 @@ void DoodadBrush::render_selection() const {
 	for (const auto& i : selections) {
 		float selection_scale = 1.f;
 		if (i->mesh->mdx->sequences.empty()) {
-			selection_scale = i->mesh->mdx->extent.bounds_radius / 128.f;
+			selection_scale = i->mesh->model_selection_radius() / 128.f;
 		} else {
-			selection_scale = i->mesh->mdx->sequences[i->skeleton.sequence_index].extent.bounds_radius / 128.f;
+			selection_scale = i->mesh->selection_radius(i->skeleton.sequence_index) / 128.f;
 		}
 
 		const bool is_doodad = doodads_slk.row_headers.contains(i->id);
@@ -570,7 +570,7 @@ void DoodadBrush::render_selection() const {
 			selection_scale = std::max(selection_scale, click_helper->mdx->extent.bounds_radius / 128.f);
 		}
 		if (selection_scale < 0.1f) { // Todo hack, what is the correct approach?
-			selection_scale = i->mesh->mdx->extent.bounds_radius / 128.f;
+			selection_scale = i->mesh->model_selection_radius() / 128.f;
 		}
 		selection_scale = std::max(selection_scale * doodad_selection_scale_padding, doodad_selection_min_scale);
 
@@ -703,6 +703,11 @@ void DoodadBrush::set_doodad(const std::string& id) {
 		set_size(glm::ivec2(aabb.width() / size_granularity, aabb.height() / size_granularity));
 	}
 	set_shape(shape);
+}
+
+void DoodadBrush::qa_set_preview_mesh(std::shared_ptr<SkinnedMesh> mesh) {
+	doodad.skeleton = SkeletalModelInstance(mesh->mdx);
+	doodad.mesh = std::move(mesh);
 }
 
 void DoodadBrush::start_action(const Action new_action) {

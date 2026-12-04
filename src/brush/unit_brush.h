@@ -72,5 +72,8 @@ class UnitBrush : public Brush {
 	void set_random_rotation();
 	void set_unit(const std::string& id);
 
+	/// For the --qa-map-instances hook: previews `preview` instead of the model of the unit chosen with set_unit.
+	void qa_set_preview_mesh(std::shared_ptr<SkinnedMesh> preview);
+
 	void unselect_id(std::string_view id) override;
 };

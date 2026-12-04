@@ -219,6 +219,9 @@ export class SkeletalModelInstance {
 	/// Multiplies emitter gravity and the drawn particle size. Model-space emitters that follow the matrix get the matrix scale on
 	/// top, so their gravity grows with the square, as in WarMash.
 	float particle_scale = 1.f;
+	/// Length of one model unit in the space `matrix` leads to: 1 in the model views, 1/128 on the map (update_map_location). It sizes
+	/// the particles and the gravity of world-space emitters; model-space gravity gets it from the matrix.
+	float particle_unit_scale = 1.f;
 	/// Multiplies the drawn particle colour and alpha.
 	glm::vec4 particle_tint = glm::vec4(1.f);
 
@@ -317,6 +320,27 @@ export class SkeletalModelInstance {
 		from_rotation_translation_scale_origin(rotation, position, scale, matrix, glm::vec3(0, 0, 0));
 	}
 
+	/// Map view units per model unit: one terrain tile is 128 model units.
+	static constexpr float map_units_per_model_unit = 1.f / 128.f;
+
+	/// update_location for a model placed on the map, where `scale` is the matrix scale (so it includes map_units_per_model_unit): the
+	/// emitters move with the instance and the particles take the object's own scale (the mean of the three axes).
+	void update_map_location(const glm::vec3 position, const glm::quat& rotation, const glm::vec3& scale) {
+		update_location(position, rotation, scale);
+		emitters_follow_matrix = true;
+		particle_unit_scale = map_units_per_model_unit;
+		particle_scale = (scale.x + scale.y + scale.z) / 3.f / map_units_per_model_unit;
+	}
+
+	void update_map_location(const glm::vec3 position, const float angle, const glm::vec3& scale) {
+		update_map_location(position, glm::angleAxis(angle, glm::vec3(0, 0, 1)), scale);
+	}
+
+	/// Multiplies a particle's size from the model file to give its drawn size.
+	float particle_draw_scale() const {
+		return particle_scale * particle_unit_scale;
+	}
+
 	/// With advance_frame false the caller owns the time: current_frame is left as set and `delta` only drives the particles.
 	/// `wrapped` tells the particle emitters that the caller's own time wrapped, since current_frame is then set before this call.
 	void update(const double delta, const bool advance_frame = true, const bool wrapped = false) {
@@ -413,7 +437,8 @@ export class SkeletalModelInstance {
 			p.speed = interpolate_keyframes(e.KP2S, e.speed);
 			p.variation = interpolate_keyframes(e.KP2R, e.variation);
 			p.latitude = glm::radians(interpolate_keyframes(e.KP2L, e.latitude));
-			p.gravity = interpolate_keyframes(e.KP2G, e.gravity) * particle_scale;
+			const bool model_space = (e.node.flags & mdx::Node::model_space) != 0;
+			p.gravity = interpolate_keyframes(e.KP2G, e.gravity) * particle_scale * (model_space ? 1.f : particle_unit_scale);
 			p.width = interpolate_keyframes(e.KP2W, e.width);
 			p.length = interpolate_keyframes(e.KP2N, e.length);
 			p.visibility = interpolate_keyframes(e.KP2V, 1.0f);

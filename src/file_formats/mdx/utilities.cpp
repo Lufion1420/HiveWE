@@ -217,7 +217,7 @@ namespace mdx {
 		}
 
 		for (const auto& emitter : emitters2) {
-			if (emitter.node.id == -1 || emitter.node.id >= static_cast<int>(pivots.size())) {
+			if (emitter.node.id < 0 || emitter.node.id >= static_cast<int>(pivots.size())) {
 				continue;
 			}
 

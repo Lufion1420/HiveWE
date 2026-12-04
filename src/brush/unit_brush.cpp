@@ -337,7 +337,7 @@ void UnitBrush::render_brush() {
 	const glm::vec3 final_scale = glm::vec3(model_scale / 128.f);
 
 	if (mesh) {
-		skeleton.update_location(final_position, glm::angleAxis(rotation, glm::vec3(0, 0, 1)), final_scale);
+		skeleton.update_map_location(final_position, rotation, final_scale);
 		skeleton.update(0.016f);
 		map->render_manager.queue_render(*mesh, skeleton, glm::vec3(1.f), 0);
 	}
@@ -350,7 +350,7 @@ void UnitBrush::render_selection() const {
 
 	for (const auto& i : selections) {
 		const float selection_scale =
-			i->id == "sloc" ? 1.25f : i->mesh->mdx->sequences[i->skeleton.sequence_index].extent.bounds_radius / 128.f;
+			i->id == "sloc" ? 1.25f : i->mesh->selection_radius(i->skeleton.sequence_index) / 128.f;
 
 		glm::mat4 model(1.f);
 		model = glm::translate(model, i->position - glm::vec3(selection_scale * 0.5f, selection_scale * 0.5f, 0.f));
@@ -383,7 +383,7 @@ void UnitBrush::render_clipboard() {
 
 		const glm::vec3 final_scale = glm::vec3(model_scale / 128.f);
 
-		i.skeleton.update_location(final_position, glm::angleAxis(i.angle, glm::vec3(0, 0, 1)), final_scale);
+		i.skeleton.update_map_location(final_position, i.angle, final_scale);
 		i.skeleton.update(0.016f);
 		map->render_manager.queue_render(*i.mesh, i.skeleton, glm::vec3(1.f), 0);
 	}
@@ -417,6 +417,11 @@ void UnitBrush::set_unit(const std::string& id) {
 	this->id = id;
 	mesh = map->units.get_mesh(id);
 	skeleton = SkeletalModelInstance(mesh->mdx, Units::get_required_animation_names(id));
+}
+
+void UnitBrush::qa_set_preview_mesh(std::shared_ptr<SkinnedMesh> preview) {
+	skeleton = SkeletalModelInstance(preview->mdx);
+	mesh = std::move(preview);
 }
 
 void UnitBrush::unselect_id(const std::string_view id) {

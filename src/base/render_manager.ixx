@@ -11,6 +11,7 @@ import SkinnedMeshGlobals;
 import LayerAnimation;
 import Shader;
 import SkeletalModelInstance;
+import ParticleEmitter2Renderer;
 import ResourceManager;
 import Timer;
 import MDX;
@@ -75,6 +76,13 @@ export class RenderManager {
 		float distance;
 	};
 
+	/// A drawn instance of a model with particle emitters, for render_particles.
+	struct ParticleInstance {
+		const SkinnedMesh* mesh;
+		const SkeletalModelInstance* skeleton;
+		float distance;
+	};
+
 	struct StartLocationMarker {
 		glm::vec3 position;
 		glm::u8vec4 color;
@@ -88,6 +96,8 @@ export class RenderManager {
 
 	std::vector<SkinnedMesh*> skinned_meshes;
 	std::vector<SkinnedInstance> skinned_transparent_instances;
+	std::vector<ParticleInstance> particle_instances;
+	ParticleEmitter2Renderer particle_renderer;
 
 	std::shared_ptr<SkinnedMesh> click_helper;
 	std::vector<SkeletalModelInstance> click_helper_instances;
@@ -118,6 +128,7 @@ export class RenderManager {
 			resource_manager.load<Shader>({"data/shaders/selection_circle.vert", "data/shaders/selection_circle.frag"}).value();
 
 		click_helper = resource_manager.load<SkinnedMesh>("Objects/InvalidObject/InvalidObject.mdx", "", std::nullopt).value();
+		particle_renderer.init();
 
 		glCreateFramebuffers(1, &color_picking_framebuffer);
 
@@ -156,6 +167,17 @@ export class RenderManager {
 		// Register for opaque drawing
 		if (skinned_mesh.render_jobs.size() == 1) {
 			skinned_meshes.push_back(&skinned_mesh);
+		}
+
+		// Register for the particle pass. Not the click helpers: their instances are gone when render() returns.
+		if (!skinned_mesh.mdx->emitters2.empty() && &skinned_mesh != click_helper.get()) {
+			particle_instances.push_back(
+				ParticleInstance {
+					.mesh = &skinned_mesh,
+					.skeleton = &skeleton,
+					.distance = glm::distance(camera.position - camera.direction * camera.distance, glm::vec3(skeleton.matrix[3])),
+				}
+			);
 		}
 
 		// Register for transparent drawing
@@ -377,6 +399,35 @@ export class RenderManager {
 		start_location_markers.clear();
 		skinned_meshes.clear();
 		skinned_transparent_instances.clear();
+	}
+
+	/// Draws the ParticleEmitter2 particles of the instances queued since the last call, farthest instance first. Call it after render()
+	/// and the water, while the queued skeletons still live.
+	void render_particles() {
+		if (particle_instances.empty()) {
+			return;
+		}
+
+		// A selected object is queued a second time for its tint: its particles are drawn once.
+		std::ranges::sort(particle_instances, std::less {}, &ParticleInstance::skeleton);
+		const auto repeated = std::ranges::unique(particle_instances, std::ranges::equal_to {}, &ParticleInstance::skeleton);
+		particle_instances.erase(repeated.begin(), repeated.end());
+		std::ranges::sort(particle_instances, std::ranges::greater {}, &ParticleInstance::distance);
+
+		GLint old_vao;
+		glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &old_vao);
+		// A mesh layer without depth test may have left it off.
+		glEnable(GL_DEPTH_TEST);
+
+		for (const auto& i : particle_instances) {
+			particle_renderer.render(
+				*i.mesh->mdx, i.mesh->textures, *i.skeleton, camera.projection_view, camera.X, camera.Y, camera.direction
+			);
+		}
+
+		glBindVertexArray(old_vao);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		particle_instances.clear();
 	}
 
 	void resize_framebuffers(const int width, const int height) {

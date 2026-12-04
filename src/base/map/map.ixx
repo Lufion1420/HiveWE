@@ -872,6 +872,8 @@ export class Map: public QObject {
 		if (render_water) {
 			terrain.render_water();
 		}
+		// After the water, which writes no depth: particles under a surface show through it.
+		render_manager.render_particles();
 
 		// physics.dynamicsWorld->debugDrawWorld();
 		// physics.draw->render();

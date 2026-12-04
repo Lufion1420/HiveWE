@@ -117,7 +117,7 @@ export struct Unit {
 		const glm::vec3 final_position = position + glm::vec3(0.f, 0.f, move_height);
 		const glm::vec3 final_scale = glm::vec3(model_scale);
 
-		skeleton.update_location(final_position, angle, final_scale);
+		skeleton.update_map_location(final_position, angle, final_scale);
 	}
 };
 

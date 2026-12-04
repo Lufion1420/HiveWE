@@ -70,6 +70,7 @@ add_executable(HiveWE_tests
 	vfx_composition_test.cpp
 	vfx_playback_test.cpp
 	vfx_effect_instance_test.cpp
+	map_particles_test.cpp
 	mdx_sequence_index_test.cpp
 )
 
