@@ -690,7 +690,8 @@ struct WarMashBuildDialog::Flow {
 			}
 		}
 
-		if (result.status == BuildStatus::refused && result.refusal) {
+		const bool refused = result.status == BuildStatus::refused && result.refusal;
+		if (refused && about_the_map(result.refusal->reason)) {
 			// As the checks would show it; nothing was saved or written.
 			if (!checked) {
 				checked.emplace();
@@ -699,6 +700,10 @@ struct WarMashBuildDialog::Flow {
 			check_pending = false;
 			present();
 		} else {
+			// What a refusal was about may be gone by now, or show in its field: the checks run again either way.
+			if (refused) {
+				notes.push_back({ .text = "Not built. " + test_launch::shown_message(to_text(result.text)), .icon = Icon::error });
+			}
 			check_pending = true;
 			present();
 			check_now();

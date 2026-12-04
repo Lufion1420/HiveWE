@@ -323,6 +323,8 @@ private:
 	/// Moves into the map what open editor windows still hold, before a save writes it.
 	void apply_open_editors();
 	/// What "Build Protected WarMash Map" builds: the open map, its save and the stored wmprotect and key paths.
+	/// Tools, "Build Protected WarMash Map...".
+	void open_warmash_build();
 	WarMashBuildDialog::Context warmash_build_context();
 	/// Test Map with "Another program", after the map was saved. Returns at once.
 	void start_test_program();

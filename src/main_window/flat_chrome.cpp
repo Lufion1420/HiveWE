@@ -113,6 +113,7 @@ void HiveWE::setup_flat_chrome() {
 	auto* asset_manager = link(ribbon->asset_manager, "Asset Manager", "asset-manager", "Open the Asset Manager");
 	auto* tooltip_editor = link(ribbon->tooltip_editor, "Tooltip Editor", "tooltip-editor");
 	auto* map_protector = link(ribbon->map_protector, "Map Protector...", "map-protector");
+	auto* warmash_build = link(ribbon->warmash_build, "Build Protected WarMash Map...", "map-protector");
 
 	// Terrain and Map
 	auto* import_heightmap = link(ribbon->import_heightmap, "Import Heightmap...", "import-heightmap", "Import a heightmap image into the terrain");
@@ -194,6 +195,7 @@ void HiveWE::setup_flat_chrome() {
 	import_objects_menu->addAction("Map folder", this, &HiveWE::import_object_data_map_folder);
 	import_objects_menu->addAction("Text package", this, &HiveWE::import_object_data_text);
 	tools_menu->addAction(map_protector);
+	tools_menu->addAction(warmash_build);
 	tools_menu->addSeparator();
 	tools_menu->addAction(switch_warcraft);
 	tools_menu->addAction(config);

@@ -336,6 +336,7 @@ MainRibbon::MainRibbon(QWidget* parent) : QRibbon(parent) {
 			 asset_manager,
 			 tooltip_editor,
 			 map_protector,
+			 warmash_build,
 			 config,
 			 export_objects,
 			 import_objects,
@@ -396,6 +397,10 @@ MainRibbon::MainRibbon(QWidget* parent) : QRibbon(parent) {
 	map_protector->setIcon(QIcon("data/icons/ribbon/saveas.png"));
 	map_protector->setText("Map\nProtector");
 	set_tooltip(map_protector, "Export the current map as a hardened, protected copy. The original map is never modified.");
+
+	warmash_build->setIcon(QIcon("data/icons/ribbon/saveas.png"));
+	warmash_build->setText("Protected\nWarMash Map");
+	set_tooltip(warmash_build, "Build a protected WarMash map from the open map. The map folder is not changed.");
 
 	config->setIcon(QIcon("data/icons/ribbon/options.png"));
 	config->setText("Config");
@@ -539,6 +544,7 @@ MainRibbon::MainRibbon(QWidget* parent) : QRibbon(parent) {
 	config_section->addWidget(export_objects);
 	config_section->addWidget(import_objects);
 	config_section->addWidget(map_protector);
+	config_section->addWidget(warmash_build);
 	config_section->addWidget(config);
 
 	home_tab->addSection(history_section);

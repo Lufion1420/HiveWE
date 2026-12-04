@@ -808,3 +808,89 @@ TEST_CASE("wmprotect build: refusal texts claim no more than is known") {
 	CHECK(build_refusal_text({ .reason = RefusalReason::key_password, .password = PasswordProblem::line_break_or_nul })
 		  == L"The password must not contain a line break or a NUL character.");
 }
+
+TEST_CASE("wmprotect build: it waits for another packer run to end before it packs") {
+	Fixture f;
+	f.script({ "oninspect=", "exit=0" });
+	// As a fingerprint check, a version check or a new project file is one.
+	const fs::path other = f.root / L"other" / L"wmprotect.exe";
+	const fs::path release = f.root / L"release";
+	fs::create_directories(other.parent_path());
+	fs::copy_file(fs::path(WMPROTECT_STUB_EXE), other);
+	write_file(fs::path(other.native() + L".script"), "waitfile=" + path_line(release) + "\nexit=0\n");
+	auto held = start(version_request(other, 30s), {}, {});
+	REQUIRE(held.has_value());
+
+	BuildRequest asked = f.request();
+	const auto packing = [&]() { return !f.stages.empty() && f.stages.back() == BuildStage::packing; };
+	const auto ended = [&]() { return !f.results.empty(); };
+
+	SUBCASE("it ends") {
+		const auto build = f.build(asked);
+		REQUIRE(f.loop.run_until(packing));
+		CHECK_FALSE(f.loop.run_until(ended, 500ms));
+		write_file(release, "x");
+		REQUIRE(f.loop.run_until(ended));
+		CHECK((f.results[0].status == BuildStatus::success));
+		CHECK(read_file(f.side(L".stdin")).contains(utf8(key_password)));
+		f.check_clean(f.results[0]);
+	}
+	SUBCASE("cancel while waiting") {
+		const auto build = f.build(asked);
+		REQUIRE(f.loop.run_until(packing));
+		build->cancel();
+		REQUIRE(f.loop.run_until(ended, 10s));
+		CHECK((f.results[0].status == BuildStatus::cancelled));
+		CHECK_FALSE(f.packer_ran());
+		f.check_clean(f.results[0]);
+	}
+	SUBCASE("it takes too long") {
+		asked.slot_wait = 200ms;
+		const auto build = f.build(asked);
+		REQUIRE(f.loop.run_until(ended, 10s));
+		CHECK((f.results[0].status == BuildStatus::failed));
+		CHECK(f.results[0].text == L"wmprotect is already running. Wait until it has finished.");
+		CHECK_FALSE(f.packer_ran());
+		f.check_clean(f.results[0]);
+	}
+}
+
+TEST_CASE("wmprotect build: the first outcome stands") {
+	Fixture f;
+	f.script({ "stdin", "progress=1", "err=error wrong_password: x", "exit=3" });
+	bool threw = false;
+	BuildEvents events = f.events();
+	// A handler with a nested event loop: the end of the packer's run is handled inside it, then the handler fails.
+	events.progress = [&](const Progress&) {
+		if (!threw) {
+			threw = true;
+			REQUIRE(f.loop.run_one(10s));
+			throw std::runtime_error("the progress handler failed");
+		}
+	};
+	const auto build = std::make_unique<Build>(f.request(false), BuildPasswords { .key = key_password }, f.save(), events, f.loop.post());
+	REQUIRE(f.loop.run_until([&]() { return !f.results.empty(); }));
+	CHECK(threw);
+	CHECK((f.results[0].status == BuildStatus::wrong_password));
+	CHECK(f.results[0].text == describe_end(Command::pack, 3, "wrong_password").text);
+	f.check_clean(f.results[0]);
+}
+
+TEST_CASE("wmprotect build: a temporary folder that cannot be looked up is refused before the save") {
+	Fixture f;
+	// A junction onto itself: it cannot be resolved.
+	const fs::path loop = f.root / L"loop";
+	const std::wstring mklink = L"mklink /J \"" + loop.native() + L"\" \"" + loop.native() + L"\" >nul 2>nul";
+	REQUIRE(_wsystem(mklink.c_str()) == 0);
+	BuildRequest asked = f.request();
+	asked.temp_root = loop;
+	f.results.clear();
+	const auto build = f.build(asked);
+	REQUIRE(f.loop.run_until([&]() { return !f.results.empty(); }));
+	CHECK((f.results[0].status == BuildStatus::refused));
+	REQUIRE(f.results[0].refusal.has_value());
+	CHECK((f.results[0].refusal->reason == RefusalReason::temp_unchecked));
+	CHECK(f.saves == 0);
+	CHECK_FALSE(f.packer_ran());
+	CHECK(RemoveDirectoryW(loop.c_str()));
+}

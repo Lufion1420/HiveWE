@@ -35,6 +35,8 @@ export namespace wmprotect {
 		EngineKey engine_key = EngineKey::release;
 		/// Where the temporary folder is made. Empty: the system's temporary folder.
 		fs::path temp_root;
+		/// How long `pack` waits for another packer run of HiveWE (a version or fingerprint check, a new project file) to end.
+		std::chrono::milliseconds slot_wait = std::chrono::seconds(30);
 	};
 
 	/// Views of what the user typed. They are copied, and the copies are zeroed as soon as the packer has them or the build ends.
@@ -564,6 +566,8 @@ namespace wmprotect_build_detail {
 		BuildResult result;
 		bool ending = false;
 		bool finished = false;
+		/// Until when `pack` waits for another packer run to end.
+		std::chrono::steady_clock::time_point slot_deadline;
 
 		using Continuation = std::function<void(State&)>;
 
@@ -741,6 +745,12 @@ namespace wmprotect_build_detail {
 			if (!enter(BuildStage::packing)) {
 				return;
 			}
+			slot_deadline = std::chrono::steady_clock::now() + request.slot_wait;
+			start_pack();
+		}
+
+		/// Starts `pack`, or tries again shortly while another run of HiveWE holds the packer.
+		void start_pack() {
 			if (cancel_requested) {
 				return fail(BuildStatus::cancelled, L"The build was cancelled.");
 			}
@@ -765,6 +775,13 @@ namespace wmprotect_build_detail {
 			};
 			run_events.ended = [this](const RunResult& end) { packed(end); };
 			auto started = start(pack_request(request.packer, request_to_pack), passwords, queued_here(std::move(run_events)));
+			// A refused start has copied no password, so they are kept for the next try.
+			if (!started && started.error().reason == Refusal::busy && std::chrono::steady_clock::now() < slot_deadline) {
+				return in_background([]() -> Continuation {
+					std::this_thread::sleep_for(std::chrono::milliseconds(50));
+					return [](State& state) { state.start_pack(); };
+				});
+			}
 			wipe_passwords();
 			if (!started) {
 				return fail(BuildStatus::failed, refusal_text(started.error()));

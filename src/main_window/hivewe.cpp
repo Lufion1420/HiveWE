@@ -79,6 +79,8 @@ import "trigger_editor.h";
 #include <QStyle>
 #include <QFileInfo>
 #include <QMenu>
+#include <QMenuBar>
+#include <QWindow>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -686,6 +688,8 @@ HiveWE::HiveWE(QWidget* parent)
 		bool created = false;
 		window_handler.create_or_raise<MapProtector>(nullptr, created);
 	});
+
+	connect(ui->ribbon->warmash_build, &QRibbonButton::clicked, this, &HiveWE::open_warmash_build);
 
 	setup_flat_chrome();
 	restore_window_state();
@@ -1329,6 +1333,19 @@ void HiveWE::apply_open_editors() {
 	// The Trigger Editor keeps typed text in its tabs until they close.
 	if (const auto editor = window_handler.get_open<TriggerEditor>()) {
 		(*editor)->save_changes();
+	}
+}
+
+void HiveWE::open_warmash_build() {
+	if (!map || !map->loaded) {
+		return;
+	}
+	// The main window is its parent: it is window modal, so no menu or shortcut of the main window works while it is open.
+	bool created = false;
+	auto* dialog = window_handler.create_or_raise<WarMashBuildDialog>(this, created);
+	if (created) {
+		dialog->open_map(warmash_build_context());
+		dialog->show();
 	}
 }
 
@@ -7549,9 +7566,9 @@ void HiveWE::run_qa_warmash_build_check() {
 			write_lines(false);
 			return passed;
 		};
-		const QByteArray original_tmp = qgetenv("TMP");
+		const std::wstring original_tmp = qEnvironmentVariable("TMP").toStdWString();
 		const auto finish = [&]() {
-			qputenv("TMP", original_tmp);
+			SetEnvironmentVariableW(L"TMP", original_tmp.c_str());
 			write_lines(true);
 			QApplication::exit(all_passed ? 0 : 1);
 		};
@@ -7680,6 +7697,7 @@ void HiveWE::run_qa_warmash_build_check() {
 
 		// Modal boxes of the save itself (the failure boxes of the window are left to the checks).
 		QStringList save_boxes;
+		QStringList save_box_texts;
 		bool destroy_dialog_at_box = false;
 		QTimer watcher;
 		connect(&watcher, &QTimer::timeout, this, [&]() {
@@ -7688,6 +7706,7 @@ void HiveWE::run_qa_warmash_build_check() {
 				return;
 			}
 			save_boxes << box->windowTitle();
+			save_box_texts << box->text();
 			if (destroy_dialog_at_box) {
 				delete dialog.data();
 			}
@@ -8135,8 +8154,8 @@ void HiveWE::run_qa_warmash_build_check() {
 		// --- A real Map::save dialog: the Lua syntax check -----------------------------------------------------------------------------
 		const fs::path tmp = root / "tmp";
 		fs::create_directories(tmp, ec);
-		// generate_map_script writes QDir::tempPath()/input.lua.
-		qputenv("TMP", QString::fromStdWString(tmp.wstring()).toLocal8Bit());
+		// generate_map_script writes QDir::tempPath()/input.lua. Set as wide text: the folder's name is outside most code pages.
+		SetEnvironmentVariableW(L"TMP", tmp.c_str());
 		if (check(open_map(map_folder), "the sandbox map is open again")) {
 			map->info.lua = true;
 			map->triggers.global_jass = "function QA_Header()\n  local broken = = 1\nend\n";
@@ -8144,9 +8163,13 @@ void HiveWE::run_qa_warmash_build_check() {
 			succeed();
 			open_dialog();
 			save_boxes.clear();
+			save_box_texts.clear();
 			if (build_to_end("Lua syntax error")) {
 				settle(100);
 				check(save_boxes == QStringList { "Lua script" }, "the save showed its Lua box: " + save_boxes.join(", "));
+				// This text is only for a syntax error, not for a script that could not be written.
+				check(save_box_texts.join(" ").contains("war3map.lua was not updated; the other map files are still saved."),
+					  "the box is about a syntax error: " + save_box_texts.join(" / "));
 				QString details;
 				const QString text = take_box("lua", "Lua syntax error", details);
 				check(text == "Not built. The map could not be saved, so nothing was built." && details.contains("script could not be generated"),
@@ -8166,8 +8189,166 @@ void HiveWE::run_qa_warmash_build_check() {
 			destroy_dialog_at_box = false;
 		}
 
-		watcher.stop();
 		close_dialog();
+		SetEnvironmentVariableW(L"TMP", original_tmp.c_str());
+
+		// --- The menu entry ------------------------------------------------------------------------------------------------------------
+		if (check(open_map(map_folder), "menu: the sandbox map is open")) {
+			QAction* entry = nullptr;
+			QString before_entry;
+			for (const QAction* menu : menuBar()->actions()) {
+				if (menu->text() != "Tools" || !menu->menu()) {
+					continue;
+				}
+				QString previous;
+				for (QAction* action : menu->menu()->actions()) {
+					if (action->text() == "Build Protected WarMash Map...") {
+						entry = action;
+						before_entry = previous;
+					}
+					previous = action->text();
+				}
+			}
+			if (!check(entry && before_entry == "Map Protector...", "menu: Tools has the entry after Map Protector: " + before_entry)) {
+				return finish();
+			}
+
+			// The other editor windows have no parent, so the build window does not block them: they must have no way to save or open a map.
+			bool created = false;
+			QPointer<TriggerEditor> trigger_editor = window_handler.create_or_raise<TriggerEditor>(nullptr, created);
+			QPointer<ObjectEditor> object_editor = window_handler.create_or_raise<ObjectEditor>(nullptr, created);
+			settle(100);
+			struct BlockWatch : QObject {
+				std::set<QObject*> blocked;
+				bool eventFilter(QObject* watched, QEvent* event) override {
+					if (event->type() == QEvent::WindowBlocked) {
+						blocked.insert(watched);
+					} else if (event->type() == QEvent::WindowUnblocked) {
+						blocked.erase(watched);
+					}
+					return false;
+				}
+			} block_watch;
+			for (QWidget* window : std::initializer_list<QWidget*> { this, trigger_editor, object_editor }) {
+				window->windowHandle()->installEventFilter(&block_watch);
+			}
+
+			const auto build_windows = [&]() { return findChildren<QDialog*>("warmashBuild").size(); };
+			const auto open_one = [&]() -> WarMashBuildDialog* {
+				return window_handler.get_open<WarMashBuildDialog>().value_or(nullptr);
+			};
+			entry->trigger();
+			dialog = open_one();
+			if (!check(dialog && dialog->isVisible() && dialog->parentWidget() == this && dialog->windowModality() == Qt::WindowModal
+						   && dialog->testAttribute(Qt::WA_DeleteOnClose) && build_windows() == 1,
+					   "menu: the entry opens the build window, window modal and deleted on close")) {
+				return finish();
+			}
+			entry->trigger();
+			ui->ribbon->warmash_build->click();
+			settle(100);
+			check(open_one() == dialog && build_windows() == 1, "menu: the entry and the ribbon button raise the one window");
+
+			// Qt does not run an application shortcut whose owner a modal window blocks (qshortcut_widgets.cpp, correctWidgetContext).
+			check(block_watch.blocked.contains(windowHandle()) && block_watch.blocked.size() == 1,
+				  "the main window is blocked, the Trigger and Object Editor are not");
+			int editor_wide = 0;
+			for (const QWidget* editor : std::initializer_list<QWidget*> { trigger_editor, object_editor }) {
+				for (const QShortcut* shortcut : editor->findChildren<QShortcut*>()) {
+					editor_wide += shortcut->context() == Qt::ApplicationShortcut;
+				}
+				for (const QAction* action : editor->findChildren<QAction*>()) {
+					editor_wide += !action->shortcut().isEmpty() && action->shortcutContext() == Qt::ApplicationShortcut;
+				}
+			}
+			check(editor_wide == 0, "the Trigger and Object Editor have no application wide shortcut");
+			QStringList main_wide;
+			bool all_owned_here = true;
+			for (const QShortcut* shortcut : findChildren<QShortcut*>()) {
+				if (shortcut->context() == Qt::ApplicationShortcut) {
+					main_wide << shortcut->key().toString();
+					all_owned_here = all_owned_here && shortcut->parent() == this;
+				}
+			}
+			check(all_owned_here && main_wide.contains("Ctrl+S") && main_wide.contains("Ctrl+Shift+S") && main_wide.contains("Ctrl+O"),
+				  "the save and open shortcuts belong to the blocked main window: " + main_wide.join(", "));
+			for (QWidget* window : std::initializer_list<QWidget*> { this, trigger_editor, object_editor }) {
+				window->windowHandle()->removeEventFilter(&block_watch);
+			}
+
+			// --- The three Browse pickers ------------------------------------------------------------------------------------------
+			checked();
+			QString answer;
+			QString picker_title;
+			QString picker_current;
+			test_launch::qa_picker = [&](const QString& title, const QString& current) {
+				picker_title = title;
+				picker_current = current;
+				return answer;
+			};
+			const fs::path picked_folder = root / L"picked Ж";
+			fs::create_directories(picked_folder, ec);
+			const fs::path picked_key = picked_folder / L"other key.wmdevkey";
+			write_file(picked_key, "key");
+			struct Picker {
+				const char* button;
+				const char* field;
+				QString title;
+				fs::path path;
+			};
+			for (const Picker& picker : { Picker { "warmashBuildKeyBrowse", "warmashBuildKey", "Developer Key", picked_key },
+										  Picker { "warmashBuildOutputBrowse", "warmashBuildOutput", "Output File", picked_folder / L"x.wmmap" },
+										  Picker { "warmashBuildBackupBrowse", "warmashBuildBackupFile", "Backup File",
+												   picked_folder / L"x.wmbak" } }) {
+				const QString old = edit(picker.field)->text();
+				const QString saved_key = QSettings().value("WarMash/devKeyPath").toString();
+				answer.clear();
+				picker_title.clear();
+				button(picker.button)->click();
+				check(picker_title == picker.title && QDir::fromNativeSeparators(picker_current) == QDir::fromNativeSeparators(old)
+						  && edit(picker.field)->text() == old && QSettings().value("WarMash/devKeyPath").toString() == saved_key,
+					  picker.title + " picker cancelled: starts at the field's path and changes nothing: " + picker_current);
+				answer = QDir::fromNativeSeparators(text_of(picker.path));
+				button(picker.button)->click();
+				check(edit(picker.field)->text() == text_of(picker.path), picker.title + " picker: sets the field: " + edit(picker.field)->text());
+			}
+			test_launch::qa_picker = nullptr;
+			check(QSettings().value("WarMash/devKeyPath").toString() == text_of(picked_key), "the picked developer key is remembered");
+
+			// --- The accepted path, with the editor's own context ------------------------------------------------------------------
+			const auto before = snapshot(map_folder);
+			script({ "stdin", "exit=0" });
+			type_passwords();
+			if (check(pump([&]() { return button("warmashBuildStart")->isEnabled(); }), "menu: Build is enabled: " + field_texts())) {
+				button("warmashBuildStart")->click();
+				check(pump([&]() { return dialog && !running(); }) && status_text().contains("Protected map built.")
+						  && status_text().contains(text_of(picked_folder / L"x.wmmap")),
+					  "menu: the map is built into the picked file: " + status_text());
+				check(!has_unsaved_work() && snapshot(map_folder) == before, "menu: map folder and unsaved state unchanged");
+			}
+
+			// --- A refusal that is not about the map: the checks run again ---------------------------------------------------------
+			type_passwords();
+			if (check(pump([&]() { return button("warmashBuildStart")->isEnabled(); }), "refused at Build: Build is enabled first")) {
+				fs::remove(picked_key, ec);
+				button("warmashBuildStart")->click();
+				check(pump([&]() { return dialog && !running() && field_texts().contains("The key file was not found."); }),
+					  "refused at Build: the field is looked at again: " + field_texts() + " / " + status_text());
+				check(status_text().contains("Not built. Choose a developer key to build."), "refused at Build: says why: " + status_text());
+				write_file(picked_key, "key");
+			}
+
+			// --- A map change drops the window -------------------------------------------------------------------------------------
+			check(open_map(map_folder), "map change: the map is loaded again");
+			check(pump([&]() { return !dialog; }, 3000) && !window_handler.get_open<WarMashBuildDialog>(),
+				  "map change: the build window is gone");
+			entry->trigger();
+			dialog = open_one();
+			check(dialog && dialog->isVisible() && build_windows() == 1, "map change: the entry opens a new window");
+			close_dialog();
+			settle(100);
+		}
+		watcher.stop();
 
 		qa_warmash_setup_checks(this, root, fs::path(qa_warmash_build_check.toStdWString()), qa_script_out, check);
 		finish();

@@ -255,6 +255,8 @@ TEST_CASE("wmprotect setup: the fingerprint of a key file with a hostile path") 
 	CHECK((read_file(stub.side(L".stdin")) == argument_line(arguments).value() + "\n"));
 
 	stub.script(L"fingerprint", { "err=error bad_key_file: x", "exit=3" });
+	// Asked again only for a changed file.
+	touch(key);
 	const auto bad = ask_fingerprint(stub.exe, key, never);
 	CHECK(bad->bad_key);
 	CHECK((bad->error == L"The developer key file is missing, damaged or not a developer key."));
@@ -392,4 +394,67 @@ TEST_CASE("wmprotect setup: destroying a keygen run does not end the packer") {
 	write_file(go, "x");
 	destroyer.join();
 	CHECK(fs::exists(finished));
+}
+
+TEST_CASE("wmprotect setup: creating the project file does not wait for ever for a busy packer") {
+	Scratch scratch;
+	const Stub stub(scratch.root / L"packer");
+	stub.version();
+	const fs::path source = scratch.root / L"source.json";
+	write_file(source, "{}");
+	const fs::path project = scratch.root / L"Map.w3x.wmproject.json";
+	stub.script(L"project-init", { "copy=" + utf8(source) + "|" + utf8(project), "exit=0" });
+
+	// Another run that does not end by itself, as a hung keygen is one.
+	const Stub other(scratch.root / L"other");
+	other.script(L"--version", { "sleep=60000" });
+	for (const bool version_known : { false, true }) {
+		CAPTURE(version_known);
+		if (version_known) {
+			CHECK(version_of(stub.exe).usable);
+		}
+		auto held = start(version_request(other.exe, 20000ms), {}, {});
+		REQUIRE(held.has_value());
+		const auto created = create_project_file(stub.exe, project, 200ms);
+		REQUIRE_FALSE(created.has_value());
+		CHECK((created.error() == L"wmprotect is busy with another task. Try again once it has finished."));
+		CHECK((stub.starts(L"project-init") == 0));
+		CHECK_FALSE(fs::exists(project));
+	}
+	CHECK(create_project_file(stub.exe, project, 200ms).has_value());
+}
+
+TEST_CASE("wmprotect setup: the fingerprint is asked again only when the key file or the packer changed") {
+	Scratch scratch;
+	const Stub stub(scratch.root / hostile_name);
+	stub.version();
+	stub.script(L"fingerprint", { "out=" + std::string(print), "exit=0" });
+	const fs::path key = scratch.root / L"dev Ключ.wmdevkey";
+	write_file(key, "key");
+	const auto ask = [&]() { return ask_fingerprint(stub.exe, key, never).value(); };
+	const std::wstring expected(print.begin(), print.end());
+
+	CHECK((ask().fingerprint == expected));
+	CHECK((ask().fingerprint == expected));
+	CHECK((stub.starts(L"fingerprint") == 1));
+	touch(key);
+	CHECK((ask().fingerprint == expected));
+	CHECK((stub.starts(L"fingerprint") == 2));
+	touch(stub.exe);
+	CHECK((ask().fingerprint == expected));
+	CHECK((stub.starts(L"fingerprint") == 3));
+
+	// "No developer key" is an answer about the file too.
+	stub.script(L"fingerprint", { "err=error bad_key_file: x", "exit=3" });
+	touch(key);
+	CHECK(ask().bad_key);
+	CHECK(ask().bad_key);
+	CHECK((stub.starts(L"fingerprint") == 4));
+
+	// Any other failure is asked again.
+	stub.script(L"fingerprint", { "err=error internal: x", "exit=6" });
+	touch(key);
+	CHECK(ask().fingerprint.empty());
+	CHECK(ask().fingerprint.empty());
+	CHECK((stub.starts(L"fingerprint") == 6));
 }

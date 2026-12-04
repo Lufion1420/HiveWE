@@ -11,6 +11,7 @@ This is the changelog for the Lufion fork of HiveWE. Versions follow the fork's 
 - **Model Editor shows each animation's index** — The Sequences panel has a new `#` column and the Sequence box puts the number before each name, starting at 0, so you can read off the value to pass to `SetUnitAnimationByIndex`.
 - **Protected WarMash files are recognised** — Opening a protected WarMash map or source backup (Open Map (MPQ) or Map Protector) now says what the file is instead of reporting a failed archive.
 - **Settings > Testing has a wmprotect path row** — It finds the packer in the WarMash folder of your "Another program" setup when the field is empty (or you can browse to `wmprotect.exe`) and shows its version, so you can see whether HiveWE can use it.
+- **You can now open Build Protected WarMash Map** — Use Tools > Build Protected WarMash Map... (Flat themes) or the Protected WarMash Map button on the Home ribbon (old themes); a build now waits for a running wmprotect check instead of failing. Tested only with a stand-in packer, not yet with the real wmprotect.
 
 ### Bug Fixes
 - **Models placed on the map now draw their layers like the Model Editor preview**, including scrolling textures and texture flipbooks.

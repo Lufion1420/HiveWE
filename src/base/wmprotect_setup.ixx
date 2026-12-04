@@ -16,6 +16,10 @@ export namespace wmprotect {
 	inline constexpr std::chrono::milliseconds version_timeout = std::chrono::seconds(10);
 	inline constexpr std::chrono::milliseconds fingerprint_timeout = std::chrono::seconds(10);
 	inline constexpr std::chrono::milliseconds project_init_timeout = std::chrono::seconds(30);
+	/// How long create_project_file waits for another packer run of HiveWE to end.
+	inline constexpr std::chrono::milliseconds project_slot_wait = std::chrono::seconds(30);
+	/// For the calls that have a cancel flag: they wait for the other run as long as the caller wants them to.
+	inline constexpr std::chrono::milliseconds no_slot_limit = std::chrono::milliseconds::max();
 
 	struct PackerCheck {
 		bool usable = false;
@@ -45,10 +49,12 @@ export namespace wmprotect {
 namespace wmprotect_setup_detail {
 	using namespace wmprotect;
 
-	/// Runs a command without passwords to its end on this thread. Waits while another run of HiveWE is going on. Empty when `cancel` was
-	/// set (the packer is then ended); the error is the text of a refused start.
-	std::optional<std::expected<RunResult, std::wstring>> run_to_end(const RunRequest& request, const std::atomic<bool>& cancel) {
+	/// Runs a command without passwords to its end on this thread. Waits while another run of HiveWE is going on, at most `slot_wait`.
+	/// Empty when `cancel` was set (the packer is then ended); the error is the text of a refused start.
+	std::optional<std::expected<RunResult, std::wstring>>
+	run_to_end(const RunRequest& request, const std::atomic<bool>& cancel, const std::chrono::milliseconds slot_wait = no_slot_limit) {
 		constexpr auto step = std::chrono::milliseconds(20);
+		const auto began = std::chrono::steady_clock::now();
 		while (!cancel) {
 			RunResult result;
 			RunEvents events;
@@ -59,6 +65,9 @@ namespace wmprotect_setup_detail {
 			if (!started) {
 				if (started.error().reason != Refusal::busy) {
 					return std::unexpected(refusal_text(started.error()));
+				}
+				if (slot_wait != no_slot_limit && std::chrono::steady_clock::now() - began >= slot_wait) {
+					return std::unexpected(L"wmprotect is busy with another task. Try again once it has finished.");
 				}
 				std::this_thread::sleep_for(step);
 				continue;
@@ -73,8 +82,24 @@ namespace wmprotect_setup_detail {
 		return std::nullopt;
 	}
 
-	/// Tells one state of a file from another. Empty when the file cannot be looked at.
-	std::optional<std::pair<fs::file_time_type, std::uintmax_t>> stamp(const fs::path& path) {
+	/// Tells one state of a file from another: time and size.
+	using Stamp = std::pair<fs::file_time_type, std::uintmax_t>;
+
+	struct Cache {
+		std::mutex mutex;
+		std::map<std::wstring, std::pair<fs::file_time_type, PackerCheck>> versions;
+		/// By packer and key file path.
+		std::map<std::pair<std::wstring, std::wstring>, std::pair<std::pair<Stamp, Stamp>, KeyFingerprint>> fingerprints;
+	};
+
+	/// Never destroyed: a detached worker can still write to it while the program ends.
+	Cache& cache() {
+		static Cache* const value = new Cache;
+		return *value;
+	}
+
+	/// Empty when the file cannot be looked at.
+	std::optional<Stamp> stamp(const fs::path& path) {
 		std::error_code ec;
 		const auto time = fs::last_write_time(path, ec);
 		if (ec) {
@@ -84,17 +109,7 @@ namespace wmprotect_setup_detail {
 		if (ec) {
 			return std::nullopt;
 		}
-		return std::pair(time, size);
-	}
-
-	struct Cache {
-		std::mutex mutex;
-		std::map<std::wstring, std::pair<fs::file_time_type, PackerCheck>> versions;
-	};
-
-	Cache& cache() {
-		static Cache value;
-		return value;
+		return Stamp(time, size);
 	}
 
 	bool ends_with_ignoring_case(const std::wstring_view text, const std::wstring_view lower_end) {
@@ -108,8 +123,10 @@ namespace wmprotect_setup_detail {
 export namespace wmprotect {
 	/// Asks the program for its version. The answer is remembered per path and modification time; a timeout or a program that did not
 	/// start is asked again next time. Empty when `cancel` was set.
-	std::optional<PackerCheck>
-	check_packer_version(const fs::path& packer, const std::atomic<bool>& cancel, const std::chrono::milliseconds timeout = version_timeout) {
+	std::optional<PackerCheck> check_packer_version(
+		const fs::path& packer, const std::atomic<bool>& cancel, const std::chrono::milliseconds timeout = version_timeout,
+		const std::chrono::milliseconds slot_wait = no_slot_limit
+	) {
 		namespace detail = wmprotect_setup_detail;
 		if (const auto problem = check_packer(packer)) {
 			return PackerCheck { .text = build_refusal_text({ .reason = RefusalReason::packer, .packer = *problem }) };
@@ -125,7 +142,7 @@ export namespace wmprotect {
 			}
 		}
 
-		const auto run = detail::run_to_end(version_request(packer, timeout), cancel);
+		const auto run = detail::run_to_end(version_request(packer, timeout), cancel, slot_wait);
 		if (!run) {
 			return std::nullopt;
 		}
@@ -164,7 +181,8 @@ export namespace wmprotect {
 		return warmash ? find_packer_in(warmash->warmash_folder) : std::nullopt;
 	}
 
-	/// The fingerprint of a developer key file. Empty when `cancel` was set.
+	/// The fingerprint of a developer key file. The answer is remembered until the key file or the packer changes; a failure other than
+	/// "no developer key" is asked again next time. Empty when `cancel` was set.
 	std::optional<KeyFingerprint> ask_fingerprint(const fs::path& packer, const fs::path& key_file, const std::atomic<bool>& cancel) {
 		namespace detail = wmprotect_setup_detail;
 		std::error_code ec;
@@ -178,6 +196,25 @@ export namespace wmprotect {
 		if (!version->usable) {
 			return KeyFingerprint { .error = version->text };
 		}
+		// Taken before the run: a file written while the packer reads it is asked about again.
+		const auto packer_stamp = detail::stamp(packer);
+		const auto key_stamp = detail::stamp(key_file);
+		const bool stamped = packer_stamp && key_stamp;
+		const std::pair<std::wstring, std::wstring> name(packer.native(), key_file.native());
+		if (stamped) {
+			const std::lock_guard lock(detail::cache().mutex);
+			const auto known = detail::cache().fingerprints.find(name);
+			if (known != detail::cache().fingerprints.end() && known->second.first == std::pair(*packer_stamp, *key_stamp)) {
+				return known->second.second;
+			}
+		}
+		const auto remembered = [&](const KeyFingerprint& answer) {
+			if (stamped) {
+				const std::lock_guard lock(detail::cache().mutex);
+				detail::cache().fingerprints[name] = { { *packer_stamp, *key_stamp }, answer };
+			}
+			return answer;
+		};
 		const auto run = detail::run_to_end(
 			[&]() {
 				RunRequest request = fingerprint_request(packer, key_file);
@@ -194,10 +231,11 @@ export namespace wmprotect {
 		}
 		const RunResult& result = **run;
 		if (result.end.outcome != Outcome::success) {
-			return KeyFingerprint { .error = result.end.text, .bad_key = result.error && result.error->code == "bad_key_file" };
+			const KeyFingerprint answer { .error = result.end.text, .bad_key = result.error && result.error->code == "bad_key_file" };
+			return answer.bad_key ? remembered(answer) : answer;
 		}
 		if (const auto fingerprint = result.output_cut ? std::nullopt : parse_fingerprint(result.output)) {
-			return KeyFingerprint { .fingerprint = *fingerprint };
+			return remembered({ .fingerprint = *fingerprint });
 		}
 		return KeyFingerprint { .error = L"wmprotect did not tell the fingerprint." };
 	}
@@ -219,9 +257,10 @@ export namespace wmprotect {
 		return parse_project_id(content);
 	}
 
-	/// Lets the packer create the project file. A file that is there already stays and counts as success: the caller reads it. The error
-	/// is the text for the user.
-	std::expected<void, std::wstring> create_project_file(const fs::path& packer, const fs::path& project_file) {
+	/// Lets the packer create the project file. A file that is there already stays and counts as success: the caller reads it. Waits at
+	/// most `slot_wait` for another packer run. The error is the text for the user.
+	std::expected<void, std::wstring>
+	create_project_file(const fs::path& packer, const fs::path& project_file, const std::chrono::milliseconds slot_wait = project_slot_wait) {
 		namespace detail = wmprotect_setup_detail;
 		if (!is_usable_path(project_file) || !detail::ends_with_ignoring_case(project_file.native(), L".wmproject.json")) {
 			return std::unexpected(L"The project file needs a full path with names Windows can use.");
@@ -231,13 +270,13 @@ export namespace wmprotect {
 			return {};
 		}
 		const std::atomic<bool> never { false };
-		const PackerCheck version = *check_packer_version(packer, never);
+		const PackerCheck version = *check_packer_version(packer, never, version_timeout, slot_wait);
 		if (!version.usable) {
 			return std::unexpected(version.text);
 		}
 		RunRequest request = project_init_request(packer, project_file);
 		request.timeout = project_init_timeout;
-		const auto run = *detail::run_to_end(request, never);
+		const auto run = *detail::run_to_end(request, never, slot_wait);
 		if (!run) {
 			return std::unexpected(run.error());
 		}
