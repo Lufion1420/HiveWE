@@ -12,7 +12,7 @@ Passed earlier: the `NCOW_SFX_SoundAttack` ring direction in Blizzard's World Ed
 ## State
 - MDX viewer leftovers 1220964770507376: shipped in 62c3f7f9, pushed, deployed, ticket closed. Leftovers: 1221193938497894. CI run 47404637652 was still running at writing (the run for f5601415 passed).
 - Storm VFX parent 1220963798672494: closed as board tidy (R0 to R4 were done).
-- Protected build 1220968666340981: all steps done, still open (loading in WarMash or the game and the release engine key unverified). Asked three times whether to close it, not answered; kept open.
+- Protected build 1220968666340981: all steps done, still open for one load of a HiveWE-built map with the test key (warmash-7c answered: the VS Code route's build loads; no release engine key exists yet; one game at a time while WarMash QA runs, ask that session first). Details in the ticket's last comment.
 - Untracked stray file `512684032` in the repo root; never commit it.
 
 ## Next step
